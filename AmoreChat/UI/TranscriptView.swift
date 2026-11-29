@@ -182,7 +182,8 @@ private struct MessageRow: View, Equatable {
         HStack(alignment: .top, spacing: 0) {
             if isUser { Spacer(minLength: 48) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
-                if !isUser, let reasoning = message.reasoning, !reasoning.isEmpty {
+                if !isUser, message.thinkingRequested != false,
+                   let reasoning = message.reasoning, !reasoning.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Button { reasoningOpen.toggle() } label: {
                             HStack(spacing: 8) {
@@ -256,7 +257,8 @@ private struct MessageRow: View, Equatable {
                                 showDeleteConfirm = true
                             }
                         }
-                } else if message.status == .streaming && message.reasoning?.isEmpty != false {
+                } else if message.status == .streaming &&
+                    (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
                     ThinkingDots()
                         .frame(minHeight: 37, alignment: .leading)
                 }
