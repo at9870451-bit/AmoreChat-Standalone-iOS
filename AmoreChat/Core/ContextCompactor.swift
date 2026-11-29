@@ -194,7 +194,7 @@ enum ContextCompactor {
                     // ignoring its disabled-thinking option and consuming output.
                     responseBytes += text.utf8.count
                     guard responseBytes <= maximumResponseBytes else { throw CompactionError.invalidResponse }
-                case .sources: break
+                case .sources, .skills: break
                 }
                 await Task.yield()
             }

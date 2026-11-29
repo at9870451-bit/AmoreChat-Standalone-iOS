@@ -57,10 +57,12 @@ struct OpenAICompatibleBackend: ChatBackend {
         request.httpBody = body
         // Never follow a Location header with the bearer token to another origin.
         let transport = session
+        let acceptsSkillReceipts = profile.provider == .amoreServer
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await Self.receive(request: request, session: transport, continuation: continuation)
+                    try await Self.receive(request: request, session: transport,
+                                           acceptsSkillReceipts: acceptsSkillReceipts, continuation: continuation)
                     continuation.finish()
                 } catch {
                     if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
@@ -262,7 +264,7 @@ struct OpenAICompatibleBackend: ChatBackend {
         }
     }
 
-    private static func receive(request: URLRequest, session: URLSession,
+    private static func receive(request: URLRequest, session: URLSession, acceptsSkillReceipts: Bool,
                                 continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) async throws {
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
@@ -300,6 +302,9 @@ struct OpenAICompatibleBackend: ChatBackend {
             try emit(json: json, payloadKey: "message", status: http.statusCode, state: &state, to: continuation)
             guard state.didStop else { throw AdapterError.interrupted }
             guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
+            if acceptsSkillReceipts, let receipts = SkillInjectionReceipt.parse(json["amore_skills"]) {
+                continuation.yield(.skills(receipts))
+            }
             return
         }
         guard mediaType == "text/event-stream" else { throw AdapterError.invalidResponse }
@@ -311,7 +316,8 @@ struct OpenAICompatibleBackend: ChatBackend {
             byteCount += 1
             guard byteCount <= 16 * 1_024 * 1_024 else { throw AdapterError.invalidResponse }
             if let data = try parser.accept(byte) {
-                try consume(data: data, status: http.statusCode, state: &state, to: continuation)
+                try consume(data: data, status: http.statusCode, acceptsSkillReceipts: acceptsSkillReceipts,
+                            state: &state, to: continuation)
                 if state.didStop || state.didReceiveDone {
                     guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
                     return
@@ -323,7 +329,8 @@ struct OpenAICompatibleBackend: ChatBackend {
         // A recognized stop/[DONE] has already returned above; otherwise a
         // transport failure propagates without claiming successful completion.
         if let data = try parser.finish() {
-            try consume(data: data, status: http.statusCode, state: &state, to: continuation)
+            try consume(data: data, status: http.statusCode, acceptsSkillReceipts: acceptsSkillReceipts,
+                        state: &state, to: continuation)
         }
         guard state.didStop || state.didReceiveDone else { throw AdapterError.interrupted }
         guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
@@ -336,7 +343,8 @@ struct OpenAICompatibleBackend: ChatBackend {
         var didReceiveDone = false
     }
 
-    private static func consume(data: String, status: Int, state: inout CompletionState,
+    private static func consume(data: String, status: Int, acceptsSkillReceipts: Bool,
+                                state: inout CompletionState,
                                 to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) throws {
         if data == "[DONE]" {
             guard state.didReceiveChoice, state.didReceiveOutput else { throw AdapterError.invalidResponse }
@@ -345,7 +353,18 @@ struct OpenAICompatibleBackend: ChatBackend {
         }
         guard let json = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any]
         else { throw AdapterError.invalidResponse }
+        // Optional skill-only events cannot establish output or completion. Ignore
+        // them (even malformed ones); only a successful terminal frame is trusted.
+        if acceptsSkillReceipts, json["amore_skills"] != nil, json["choices"] == nil,
+           json["error"] == nil, json["code"] == nil, WebSourceParser.sources(in: json).isEmpty {
+            return
+        }
         try emit(json: json, payloadKey: "delta", status: status, state: &state, to: continuation)
+        // Must run before receive() returns on finish_reason in this same SSE frame.
+        if acceptsSkillReceipts, state.didStop, state.didReceiveOutput,
+           let receipts = SkillInjectionReceipt.parse(json["amore_skills"]) {
+            continuation.yield(.skills(receipts))
+        }
     }
 
     private static func responseError(data: Data, status: Int) -> AdapterError {

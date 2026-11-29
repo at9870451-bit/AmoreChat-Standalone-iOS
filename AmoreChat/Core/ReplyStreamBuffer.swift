@@ -53,6 +53,7 @@ final class ReplyStreamBuffer {
             if thinkingStart == nil && !answering { thinkingStart = now }
             if reasoning == nil { reasoning = "" }
             reasoning?.append(text)
+        case .skills: break // The controller records request metadata, never text/timing.
         case .sources(let incoming):
             for source in WebSource.sanitized(incoming) where sources.count < 64 {
                 guard sourceURLs.insert(source.url).inserted else { continue }

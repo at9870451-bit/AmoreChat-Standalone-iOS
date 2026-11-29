@@ -57,6 +57,13 @@ import CryptoKit
     private(set) var serverAccessToken: String?
     var backendReady: Bool { backend.isConfigured }
     var selectedModelName: String? { injectedBackend ? injectedModelName : catalog.active?.label }
+    /// Current route only; never inferred as provenance for older transcript rows.
+    var modelSourceHint: String? {
+        guard !injectedBackend, let profile = catalog.active else { return nil }
+        return profile.provider == .amoreServer
+            ? "服务器 API · 每次请求重新附加适用 Skills"
+            : "自有 API 直连 · 不经过服务器 Skills"
+    }
     var supportsThinking: Bool { backendReady && backend.supportsThinking }
     var supportsWebSearch: Bool { backendReady && backend.supportsWebSearch }
     private(set) var modeConfigurationID = UUID()
@@ -254,6 +261,7 @@ import CryptoKit
                 for j in stored[i].messages.indices where stored[i].messages[j].status == .streaming {
                     stored[i].messages[j].status = .failed
                     stored[i].messages[j].failureReason = .interrupted
+                    stored[i].messages[j].injectedSkills = nil
                     recoveredInterruptedReply = true
                 }
             }
@@ -538,6 +546,7 @@ import CryptoKit
         }
         reply.status = .streaming
         reply.failureReason = nil
+        reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
         // This is still the same reply. Keep its original thinkingRequested flag,
         // even if today's request options differ; do not rewrite earlier provenance.
         sessions[index].messages[sessions[index].messages.count - 1] = reply
@@ -569,6 +578,7 @@ import CryptoKit
                                    attachments: original.attachments, createdAt: original.createdAt, status: original.status)
             copy.reasoningDuration = original.reasoningDuration
             copy.sources = original.sources
+            copy.injectedSkills = original.injectedSkills
             copy.failureReason = original.failureReason
             return copy
         }
@@ -712,6 +722,7 @@ import CryptoKit
             mutateReply(reply.id, in: id) {
                 $0.status = status
                 $0.failureReason = failure
+                if status != .complete { $0.injectedSkills = nil }
             }
             if status == .complete, let answer = replyBuffer?.answer,
                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -811,6 +822,7 @@ import CryptoKit
         mutateReply(buffer.replyID, in: buffer.sessionID) {
             $0.status = .failed
             $0.failureReason = reason
+            $0.injectedSkills = nil
         }
         if let i = sessions.firstIndex(where: { $0.id == buffer.sessionID }),
            let j = sessions[i].messages.lastIndex(where: { $0.id == buffer.replyID }),
@@ -843,6 +855,14 @@ import CryptoKit
 
     private func receive(_ chunk: BackendChunk) {
         guard let buffer = replyBuffer else { return }
+        if case .skills(let receipts) = chunk {
+            // The loop has already checked the request identity. Metadata neither
+            // counts as output nor enters the text buffer or reasoning timer.
+            mutateReply(buffer.replyID, in: buffer.sessionID) {
+                $0.injectedSkills = SkillInjectionReceipt.validated(receipts)
+            }
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         buffer.append(chunk, now: now)
         let elapsed = buffer.lastPublication.map { now - $0 } ?? replyPublicationInterval

@@ -45,6 +45,38 @@ struct ChatAttachment: Codable, Identifiable, Sendable, Equatable {
     }
 }
 
+/// Server-reported request metadata, not proof that a model followed the instructions.
+/// Never sent as model history or uploaded as a chat record.
+struct SkillInjectionReceipt: Codable, Identifiable, Sendable, Equatable {
+    let id: Int
+    let name: String
+    let version: Int
+
+    private var isValid: Bool {
+        id > 0 && version > 0 && !name.isEmpty && name.unicodeScalars.count <= 64
+            && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+            && !name.unicodeScalars.contains {
+                CharacterSet.controlCharacters.contains($0) || CharacterSet.illegalCharacters.contains($0)
+                    || $0.properties.generalCategory == .format
+            }
+    }
+
+    /// Fail the whole optional receipt closed, never turn malformed data into [].
+    static func validated(_ receipts: [Self]) -> [Self]? {
+        guard receipts.count <= 8, receipts.allSatisfy(\.isValid),
+              Set(receipts.map(\.id)).count == receipts.count else { return nil }
+        return receipts
+    }
+
+    static func parse(_ raw: Any?) -> [Self]? {
+        guard let array = raw as? [Any], array.count <= 8,
+              let data = try? JSONSerialization.data(withJSONObject: array),
+              let receipts = try? JSONDecoder().decode([Self].self, from: data)
+        else { return nil }
+        return validated(receipts)
+    }
+}
+
 struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let role: ChatRole
@@ -55,6 +87,8 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     var reasoningDuration: TimeInterval? = nil
     /// Explicit backend citations only; optional for archives predating source support.
     var sources: [WebSource]? = nil
+    /// nil = no trustworthy receipt (including old archives); [] = evaluated, none attached.
+    var injectedSkills: [SkillInjectionReceipt]? = nil
     var attachments: [ChatAttachment]
     let createdAt: Date
     var status: MessageStatus
@@ -119,6 +153,7 @@ enum BackendChunk: Sendable {
     case text(String)
     case reasoning(String)
     case sources([WebSource])
+    case skills([SkillInjectionReceipt])
 }
 
 /// Streams model text/reasoning from a selected user-provided service.

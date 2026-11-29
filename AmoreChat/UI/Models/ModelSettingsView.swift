@@ -55,7 +55,7 @@ struct ModelSettingsView: View {
                         } header: {
                             Text("服务器 API")
                         } footer: {
-                            Text("使用账户 token 额度，无需填写 API Key。")
+                            Text("使用账户 token 额度，无需填写 API Key。服务器按当前配置在每次请求（含切换模型后）重新附加适用的 Skills；聊天记录仍保存在本机。Skills 回执只含名称、版本及编号，不含聊天正文或密钥，也不代表模型保证遵循。")
                         }
                     }
                     Section("当前使用") {
@@ -65,6 +65,10 @@ struct ModelSettingsView: View {
                                     Text(current.label).font(.body.weight(.semibold))
                                     Text(current.provider == .amoreServer ? "AmoreChat 模型" : current.modelID)
                                         .font(.subheadline).foregroundStyle(.secondary)
+                                    if let hint = controller.modelSourceHint {
+                                        Text(hint).font(.caption).foregroundStyle(.secondary)
+                                            .accessibilityIdentifier("model.current.source")
+                                    }
                                 }
                             } icon: {
                                 Image(systemName: "checkmark.circle.fill")
@@ -90,7 +94,7 @@ struct ModelSettingsView: View {
                     } header: {
                         Text("以自己的 API 连接")
                     } footer: {
-                        Text("自己的 API 密钥由本机 Keychain 保存，请求直接发送到所填的 HTTPS 地址；这类请求不扣服务器 token。")
+                        Text("自己的 API 密钥由本机 Keychain 保存，请求直接发送到所填的 HTTPS 地址，不经过 AmoreChat 服务器，也不会附加服务器 Skills；这类请求不扣服务器 token。")
                     }
 
                     if controller.isGenerating {

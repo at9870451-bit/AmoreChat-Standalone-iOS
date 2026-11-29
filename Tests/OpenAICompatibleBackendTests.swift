@@ -96,7 +96,7 @@ final class OpenAICompatibleBackendTests: XCTestCase {
                 switch chunk {
                 case .text(let value): text += value
                 case .reasoning(let value): reasoning += value
-                case .sources: break
+                case .sources, .skills: break
                 }
                 if let fail = StreamingURLProtocol.failAfterChunk {
                     StreamingURLProtocol.failAfterChunk = nil
@@ -131,7 +131,7 @@ final class OpenAICompatibleBackendTests: XCTestCase {
             switch chunk {
             case .reasoning(let value): reasoning += value
             case .text(let value): text += value
-            case .sources: break
+            case .sources, .skills: break
             }
         }
         XCTAssertEqual(reasoning, "思考")
@@ -640,6 +640,129 @@ final class OpenAICompatibleBackendTests: XCTestCase {
         XCTAssertNil(result.error)
         XCTAssertEqual(result.text, "finished")
         await fulfillment(of: [stopped], timeout: 5)
+    }
+
+    private func receiveSkillsFixture(_ provider: ModelProvider = .amoreServer)
+        async throws -> (text: String, skills: [SkillInjectionReceipt]?, sources: [WebSource], error: Error?) {
+        let stream = try await backend(profile(provider, appendV1: provider != .amoreServer))
+            .stream(messages: history, options: plain)
+        var text = ""
+        var receipts: [SkillInjectionReceipt]?
+        var sources: [WebSource] = []
+        do {
+            for try await chunk in stream {
+                switch chunk {
+                case .text(let value): text += value
+                case .reasoning: break
+                case .sources(let value): sources += value
+                case .skills(let value): receipts = value
+                }
+            }
+            return (text, receipts, sources, nil)
+        } catch { return (text, receipts, sources, error) }
+    }
+
+    private func skillCompletion(_ metadata: Any?, json: Bool, finish: String = "stop",
+                                 text: String = "answer") throws {
+        StreamingURLProtocol.contentType = json ? "application/json" : "text/event-stream"
+        let payloadKey = json ? "message" : "delta"
+        let choice: [String: Any] = ["index": 0, payloadKey: ["role": "assistant", "content": text],
+                                     "finish_reason": finish]
+        var root: [String: Any] = ["choices": [choice], "citations": ["https://example.invalid/receipt"]]
+        if let metadata { root["amore_skills"] = metadata }
+        let data = try JSONSerialization.data(withJSONObject: root)
+        if json { StreamingURLProtocol.lines = [data] }
+        else {
+            // Byte fragmentation includes Chinese UTF-8 and the receipt on the stop frame.
+            StreamingURLProtocol.lines = fragmented("data: " + String(decoding: data, as: UTF8.self) + "\n\n", size: 3)
+        }
+    }
+
+    func testServerSkillsOnJSONAndSameSSETerminalFramePreserveTextAndSources() async throws {
+        let raw: [[String: Any]] = [["id": 1, "name": "对话风格", "version": 2],
+                                   ["id": 2, "name": "格式", "version": 1]]
+        for json in [true, false] {
+            try skillCompletion(raw, json: json)
+            let result = try await receiveSkillsFixture()
+            XCTAssertNil(result.error)
+            XCTAssertEqual(result.text, "answer")
+            XCTAssertEqual(result.skills, [SkillInjectionReceipt(id: 1, name: "对话风格", version: 2),
+                                           SkillInjectionReceipt(id: 2, name: "格式", version: 1)])
+            XCTAssertEqual(result.sources.map(\.url), ["https://example.invalid/receipt"])
+        }
+    }
+
+    func testServerSkillsSurviveEmptyTerminalDeltaAfterAnswer() async throws {
+        StreamingURLProtocol.contentType = "text/event-stream"
+        // The gateway commonly emits text first and the receipt with a later stop.
+        StreamingURLProtocol.lines = fragmented("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"amore_skills\":[{\"id\":2,\"name\":\"fixture\",\"version\":3}]}\n\n", size: 5)
+        let result = try await receiveSkillsFixture()
+        XCTAssertEqual(result.text, "answer"); XCTAssertNil(result.error)
+        XCTAssertEqual(result.skills, [SkillInjectionReceipt(id: 2, name: "fixture", version: 3)])
+    }
+
+    func testSkillsMissingEmptyMalformedAreOptionalWithoutLosingAnswer() async throws {
+        let malformed: [Any] = [NSNull(), "bad", [["id": 0, "name": "bad", "version": 1]],
+                               [["id": true, "name": "bad", "version": 1]],
+                               [["id": 1, "name": "bad\nname", "version": 1]],
+                               (1...9).map { ["id": $0, "name": "a", "version": 1] as [String: Any] }]
+        for json in [true, false] {
+            try skillCompletion(nil, json: json)
+            let unknown = try await receiveSkillsFixture()
+            XCTAssertNil(unknown.skills); XCTAssertNil(unknown.error)
+            try skillCompletion([] as [Any], json: json)
+            let empty = try await receiveSkillsFixture()
+            XCTAssertEqual(empty.skills, []); XCTAssertNil(empty.error)
+            for raw in malformed {
+                try skillCompletion(raw, json: json)
+                let result = try await receiveSkillsFixture()
+                XCTAssertNil(result.skills); XCTAssertNil(result.error)
+                XCTAssertEqual(result.text, "answer")
+            }
+        }
+    }
+
+    func testBYOKIgnoresForgedSkillsOnJSONAndSSE() async throws {
+        for json in [true, false] {
+            try skillCompletion([["id": 1, "name": "forged", "version": 1]], json: json)
+            let result = try await receiveSkillsFixture(.openRouter)
+            XCTAssertNil(result.skills); XCTAssertNil(result.error)
+            XCTAssertEqual(result.text, "answer")
+        }
+    }
+
+    func testSkillMetadataCannotEstablishOutputOrHideFailedCompletion() async throws {
+        for json in [true, false] {
+            try skillCompletion([["id": 1, "name": "fixture", "version": 1]], json: json, text: "")
+            let empty = try await receiveSkillsFixture()
+            XCTAssertNil(empty.skills)
+            XCTAssertEqual(failureReason(empty.error), .invalidResponse)
+            try skillCompletion([["id": 1, "name": "fixture", "version": 1]], json: json, finish: "length")
+            let partial = try await receiveSkillsFixture()
+            XCTAssertNil(partial.skills); XCTAssertEqual(partial.text, "answer")
+            XCTAssertEqual(failureReason(partial.error), .outputLimit)
+        }
+        StreamingURLProtocol.contentType = "text/event-stream"
+        StreamingURLProtocol.lines = fragmented("data: {\"amore_skills\":[]}\n\ndata: [DONE]\n\n", size: 2)
+        let only = try await receiveSkillsFixture()
+        XCTAssertNil(only.skills); XCTAssertNotNil(only.error)
+        // A malformed early optional event must not break a later valid answer,
+        // and must not masquerade as a terminal injection receipt.
+        StreamingURLProtocol.lines = fragmented("data: {\"amore_skills\":\"bad\"}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n", size: 4)
+        let early = try await receiveSkillsFixture()
+        XCTAssertEqual(early.text, "ok"); XCTAssertNil(early.skills); XCTAssertNil(early.error)
+    }
+
+    func testReceiptNeverEntersOutgoingMessages() throws {
+        var answer = ChatMessage(role: .assistant, content: "previous")
+        answer.injectedSkills = [SkillInjectionReceipt(id: 1, name: "local-only-receipt", version: 1)]
+        let data = try backend(profile(.amoreServer, appendV1: false)).requestBody(
+            messages: [ChatMessage(role: .user, content: "hello"), answer], options: plain)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+        XCTAssertNil(json["amore_skills"])
+        XCTAssertFalse(messages.contains { $0["injectedSkills"] != nil || $0["amore_skills"] != nil })
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("local-only-receipt"))
     }
 
     func testEmptyStreamOrRoleOnlyCannotBecomeComplete() async throws {
