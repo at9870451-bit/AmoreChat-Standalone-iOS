@@ -1,7 +1,7 @@
 import XCTest
 
 final class AuthUITests: XCTestCase {
-    private enum Mode: Int {
+    private enum Mode {
         case login, register
         var identifier: String { self == .login ? "auth.mode.login" : "auth.mode.register" }
     }
@@ -110,13 +110,13 @@ final class AuthUITests: XCTestCase {
     }
 
     private func modeButton(_ mode: Mode, in app: XCUIApplication) -> XCUIElement {
-        let button = app.buttons[mode.identifier]
-        if button.waitForExistence(timeout: 2) { return button }
-        // Retain native Picker support without depending on localized segment titles.
-        let picker = app.segmentedControls["auth.mode"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), "Missing auth mode buttons or auth.mode Picker")
-        XCTAssertEqual(picker.buttons.count, 2, "Expected login then register segments")
-        return picker.buttons.element(boundBy: mode.rawValue)
+        // These are custom buttons, not a native segmented Picker. Require each
+        // stable identifier so a container ID cannot silently replace both again.
+        let matches = app.buttons.matching(identifier: mode.identifier)
+        let button = matches.firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(mode.identifier) button")
+        XCTAssertEqual(matches.count, 1, "Each auth mode must have a unique identifier")
+        return button
     }
 
     private func selectMode(_ mode: Mode, in app: XCUIApplication) {
@@ -127,6 +127,9 @@ final class AuthUITests: XCTestCase {
         }
         XCTAssertTrue(button.isHittable, "The requested auth mode must be accessible")
         button.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed,
+                       "The requested auth mode must become selected")
     }
 
     private func enter(_ text: String, into field: XCUIElement) {

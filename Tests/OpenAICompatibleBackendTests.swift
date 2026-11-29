@@ -122,8 +122,8 @@ final class OpenAICompatibleBackendTests: XCTestCase {
         // Deliberately split the UTF-8 event data across URLProtocol deliveries.
         let fixture = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"思考\",\"content\":\"答案\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n"
         let raw = Data(fixture.utf8)
-        StreamingURLProtocol.lines = [Data(bytes: raw.prefix(10)), Data(bytes: raw.dropFirst(10).prefix(17)),
-                                      Data(bytes: raw.dropFirst(27))]
+        StreamingURLProtocol.lines = [Data(raw.prefix(10)), Data(raw.dropFirst(10).prefix(17)),
+                                      Data(raw.dropFirst(27))]
         let stream = try await backend(profile()).stream(messages: history,
             options: ChatOptions(deepThinking: true, webSearch: true))
         var reasoning = "", text = ""
@@ -567,9 +567,12 @@ final class OpenAICompatibleBackendTests: XCTestCase {
             ChatMessage(role: index.isMultiple(of: 2) ? .user : .assistant, content: "turn-\(index)")
         }
         StreamingURLProtocol.lines = [Data("data: {\"choices\":[{\"delta\":{\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}]}\n\n".utf8)]
-        let adapter = backend(profile(.amoreServer))
+        // Server URLs already include /api/v1/ai; never append another /v1.
+        let adapter = backend(profile(.amoreServer, appendV1: false))
         let stream = try await adapter.stream(messages: conversation, options: plain)
         for try await _ in stream {}
+        XCTAssertEqual(StreamingURLProtocol.capturedRequest?.url?.absoluteString,
+                       BackendConfig.apiURL("api/v1/ai/chat/completions").absoluteString)
         XCTAssertGreaterThanOrEqual(StreamingURLProtocol.capturedRequest?.timeoutInterval ?? 0, 180)
         XCTAssertEqual(StreamingURLProtocol.capturedRequest?.value(forHTTPHeaderField: "Accept"),
                        "text/event-stream, application/json")

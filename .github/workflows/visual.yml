@@ -1,5 +1,5 @@
 name: Standalone iOS UI Screens
-# Manual-only per user preference: package first, device testing is performed by the user.
+# Manual-only. Interaction suites are opted into explicitly and use offline fixtures.
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [auth, chat, dark, light, files18]
+        suite: [unit, unit18, auth, chat, interaction, interaction18, dark, light, files18]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -23,13 +23,11 @@ jobs:
         run: brew install xcodegen
       - name: Generate project
         run: xcodegen generate --spec project.yml
-      - name: Build for iOS Simulator
-        run: xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - name: Boot iPhone simulator
         env:
           SUITE: ${{ matrix.suite }}
         run: |
-          if [ "$SUITE" = files18 ]; then
+          if [[ "$SUITE" == *18 ]]; then
             DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for key in sorted(devices, reverse=True) if ".iOS-18-" in key for d in devices[key] if d["name"] == "iPhone 16"))')
           else
             DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for key in sorted(devices, reverse=True) for d in devices[key] if d["name"] == "iPhone 17"))')
@@ -50,8 +48,10 @@ jobs:
         run: |
           set -euo pipefail
           case "$SUITE" in
+            unit|unit18) style=light; filters=(-only-testing:AmoreChatStandaloneTests) ;;
+            interaction|interaction18) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/InteractionUITests) ;;
             auth) style=dark; filters=(-only-testing:AmoreChatStandaloneUITests/AuthUITests) ;;
-            chat) style=light; filters=(-skip-testing:AmoreChatStandaloneUITests/AuthUITests -skip-testing:AmoreChatStandaloneUITests/AppearanceUITests -skip-testing:AmoreChatStandaloneUITests/DocumentPickerUITests/testPickChatFileAndHistoryZIP) ;;
+            chat) style=light; filters=(-skip-testing:AmoreChatStandaloneTests -skip-testing:AmoreChatStandaloneUITests/InteractionUITests -skip-testing:AmoreChatStandaloneUITests/AuthUITests -skip-testing:AmoreChatStandaloneUITests/AppearanceUITests -skip-testing:AmoreChatStandaloneUITests/DocumentPickerUITests/testPickChatFileAndHistoryZIP) ;;
             files18) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/DocumentPickerUITests/testPickChatFileAndHistoryZIP) ;;
             dark) style=dark; filters=(-only-testing:AmoreChatStandaloneUITests/AppearanceUITests/testAgainstDarkSystem) ;;
             light) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/AppearanceUITests/testAgainstLightSystem) ;;
@@ -68,6 +68,9 @@ jobs:
           mkdir -p screenshots
           if [ -d "$RUNNER_TEMP/AmoreChatScreens.xcresult" ]; then
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --output-path screenshots || true
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --format json > screenshots/test-summary.json || true
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --format json > screenshots/test-results.json || true
+            xcrun xcresulttool export metrics --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --output-path screenshots/metrics || true
           fi
       - name: Export synthetic Files diagnostics on failure
         if: failure() && matrix.suite == 'files18' && env.SIMULATOR_ID != ''

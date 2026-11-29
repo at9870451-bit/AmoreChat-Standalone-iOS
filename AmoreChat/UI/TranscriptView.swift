@@ -11,7 +11,9 @@ struct TranscriptView: View {
     var onBackgroundTap: () -> Void = {}
     var forceBottomSignal: Int = 0
     var jump: HistoryJump? = nil
+    var isInteractionSuspended = false
     @Environment(\.scenePhase) private var scenePhase
+    @State private var feedback = MessageFeedbackStore()
     @State private var nearBottom = true
     @State private var followsLatest = true
     @State private var userInteracting = false
@@ -38,6 +40,7 @@ struct TranscriptView: View {
                             }
                             .font(.footnote).foregroundStyle(ChatTheme.accent)
                             .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("transcript.earlier")
                         }
                         ForEach(storedMessages.suffix(visibleLimit)) { message in
                             MessageHost(controller: controller, stored: message,
@@ -57,6 +60,7 @@ struct TranscriptView: View {
                         requestLatest()
                     }
                 }
+                .accessibilityIdentifier("transcript.scroll")
                 .scrollPosition($position)
                 .defaultScrollAnchor(.top)
                 .scrollDismissesKeyboard(.interactively)
@@ -104,6 +108,7 @@ struct TranscriptView: View {
                             .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                     }
                     .accessibilityLabel("跳转到最新消息")
+                    .accessibilityIdentifier("transcript.latest")
                     .padding(18)
                 }
             }
@@ -120,8 +125,13 @@ struct TranscriptView: View {
                 followsLatest = true
                 requestLatest(replace: true)
             }
+            .onChange(of: isInteractionSuspended) { _, suspended in
+                if suspended { cancelScroll() }
+                else { requestLatest(replace: true) }
+            }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { requestLatest(replace: true) }
+                if phase == .active { feedback.reload(); requestLatest(replace: true) }
+                else { cancelScroll() }
             }
             .task(id: ScrollTarget(sessionID: controller.currentID, jump: jump)) {
                 cancelScroll()
@@ -141,6 +151,7 @@ struct TranscriptView: View {
             }
             .onDisappear(perform: cancelScroll)
         }
+        .environment(feedback)
     }
 
     private func cancelScroll() {
@@ -150,7 +161,8 @@ struct TranscriptView: View {
     }
 
     private func requestLatest(replace: Bool = false) {
-        guard followsLatest, !userInteracting, !controller.storedMessages.isEmpty else { return }
+        guard followsLatest, !userInteracting, !isInteractionSuspended, scenePhase == .active,
+              !controller.storedMessages.isEmpty else { return }
         if replace { cancelScroll() }
         guard scrollUpdate == nil else { return }
         scrollGeneration &+= 1
@@ -162,7 +174,8 @@ struct TranscriptView: View {
             // stale estimated sentinel rect, arbitrary sleep or animated row ID.
             await Task.yield()
             guard !Task.isCancelled, generation == scrollGeneration,
-                  controller.currentID == sessionID, followsLatest, !userInteracting else { return }
+                  controller.currentID == sessionID, followsLatest, !userInteracting,
+                  !isInteractionSuspended, scenePhase == .active else { return }
             var transaction = Transaction()
             transaction.animation = nil
             transaction.disablesAnimations = true
@@ -226,10 +239,10 @@ private struct MessageRow: View, Equatable {
     @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var reasoningLabelSize: CGFloat = 15.5
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
-    @AppStorage("standalone.chat.feedback.v1") private var feedbackBlob = "{}"
+    @Environment(MessageFeedbackStore.self) private var feedback
     private var isUser: Bool { message.role == .user }
     private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
-    @State private var vote = 0
+    private var vote: Int { feedback.value(for: message.id) }
 
     private var thinkingTitle: Text {
         if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
@@ -309,6 +322,7 @@ private struct MessageRow: View, Equatable {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming)
                                 .equatable()
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("message.assistant.content")
                         }
                     }
                 } else if message.status == .streaming &&
@@ -368,8 +382,6 @@ private struct MessageRow: View, Equatable {
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
-        .onAppear { vote = decodeFeedback()[message.id.uuidString] ?? 0 }
-        .onChange(of: feedbackBlob) { _, _ in vote = decodeFeedback()[message.id.uuidString] ?? 0 }
         .sheet(item: $selection) { request in
             MessageTextSelectionView(text: request.text, title: request.title)
         }
@@ -445,16 +457,7 @@ private struct MessageRow: View, Equatable {
         .accessibilityValue(vote == value ? "已选择" : "未选择")
         .accessibilityHint("仅保存在本机，不会发送给服务")
     }
-    private func decodeFeedback() -> [String: Int] {
-        guard let data = feedbackBlob.data(using: .utf8) else { return [:] }
-        return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
-    }
     private func setFeedback(_ value: Int) {
-        var data = decodeFeedback()
-        let key = message.id.uuidString
-        if data[key] == value { data.removeValue(forKey: key) } else { data[key] = value }
-        if let encoded = try? JSONEncoder().encode(data), let text = String(data: encoded, encoding: .utf8) {
-            feedbackBlob = text
-        }
+        feedback.toggle(value, for: message.id)
     }
 }

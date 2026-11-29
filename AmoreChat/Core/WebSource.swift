@@ -38,8 +38,9 @@ struct WebSource: Codable, Equatable, Identifiable, Sendable {
               var parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
               parts.user == nil, parts.password == nil,
-              let url = parts.url, let host = url.host?.lowercased(), validHost(host),
+              let url = parts.url, let rawHost = url.host?.lowercased(), validHost(canonicalHost(rawHost)),
               parts.port == nil || (1...65535).contains(parts.port ?? 0) else { return nil }
+        let host = canonicalHost(rawHost)
         parts.scheme = scheme
         // URL.host supplies the ASCII/IDNA representation on supported iOS versions.
         parts.host = host
@@ -47,6 +48,13 @@ struct WebSource: Codable, Equatable, Identifiable, Sendable {
             parts.port = nil
         }
         return parts.url
+    }
+
+    private static func canonicalHost(_ host: String) -> String {
+        // URL.host may omit RFC 3986 IPv6 brackets on recent Foundation builds,
+        // while URLComponents.host requires them when rebuilding the URL.
+        if host.contains(":"), !host.hasPrefix("[") { return "[\(host)]" }
+        return host
     }
 
     private static func validHost(_ host: String) -> Bool {

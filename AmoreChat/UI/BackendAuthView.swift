@@ -108,7 +108,8 @@ struct BackendAuthView: View {
         .padding(3)
         .background(Color(red: 0.12, green: 0.13, blue: 0.17).opacity(0.85), in: Capsule())
         .overlay { Capsule().strokeBorder(.white.opacity(0.035), lineWidth: 1) }
-        .accessibilityIdentifier("auth.mode")
+        // Do not set an identifier on this non-element HStack: SwiftUI propagates
+        // it to both buttons, overriding their distinct auth.mode.* identifiers.
     }
 
     private func modeButton(_ label: String, value: Mode, identifier: String) -> some View {

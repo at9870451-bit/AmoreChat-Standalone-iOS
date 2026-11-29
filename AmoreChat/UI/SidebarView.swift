@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Every row is backed by ChatController's persisted sessions, never a mock timeline.
 @MainActor struct SidebarView: View {
@@ -20,8 +21,9 @@ import SwiftUI
     @State private var renameText = ""
     @State private var deletionID: UUID?
     @State private var showsAvatarEditor = false
-
-    private let groupTitles = ["置顶", "今天", "昨天", "7 天内", "30 天内", "更早"]
+    @State private var timelineClock = Date.now
+    @State private var timelineCache = SidebarSnapshot.Cache()
+    @Environment(\.scenePhase) private var scenePhase
 
     private var selectedBackground: Color {
         colorScheme == .dark
@@ -30,22 +32,6 @@ import SwiftUI
     }
 
     private var canDelete: Bool { !controller.isImporting && !controller.isGenerating }
-
-    private var orderedSessions: [ChatSession] {
-        controller.sessions.sorted {
-            if $0.isPinned != $1.isPinned { return $0.isPinned }
-            return $0.updatedAt > $1.updatedAt
-        }
-    }
-    private func bucket(_ session: ChatSession) -> Int {
-        if session.isPinned { return 0 }
-        if Calendar.current.isDateInToday(session.updatedAt) { return 1 }
-        if Calendar.current.isDateInYesterday(session.updatedAt) { return 2 }
-        let age = Date().timeIntervalSince(session.updatedAt)
-        if age < 7*86400 { return 3 }
-        if age < 30*86400 { return 4 }
-        return 5
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,24 +93,23 @@ import SwiftUI
     }
 
     private var timeline: some View {
-        let groups = Dictionary(grouping: orderedSessions, by: bucket)
-        let firstGroup = groupTitles.indices.first { groups[$0] != nil }
+        // Cache only metadata; rows never capture full histories.
+        let snapshot = timelineCache.snapshot(for: controller.sessions, now: .now, calendar: .current)
+        let firstGroup = snapshot.sections.first?.id
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if groups.isEmpty {
+                if snapshot.sections.isEmpty {
                     Text("暂无历史对话")
                         .font(.system(size: itemFontSize))
                         .foregroundStyle(ChatTheme.muted)
                         .padding(.leading, 6)
                         .padding(.top, 20)
                 }
-                ForEach(groupTitles.indices, id: \.self) { group in
-                    if let sessions = groups[group] {
-                        dateHeader(groupTitles[group], showsManage: group == firstGroup)
-                            .padding(.top, group == firstGroup ? 0 : 16)
-                        ForEach(sessions) { session in row(session) }
-                    }
+                ForEach(snapshot.sections) { section in
+                    dateHeader(SidebarSnapshot.titles[section.id], showsManage: section.id == firstGroup)
+                        .padding(.top, section.id == firstGroup ? 0 : 16)
+                    ForEach(section.items) { session in row(session) }
                 }
             }
             .padding(.leading, 10)
@@ -133,6 +118,26 @@ import SwiftUI
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .task(id: [snapshot.generatedAt, timelineClock]) {
+            let delay = snapshot.nextRefresh.timeIntervalSinceNow
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            timelineClock = .now
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { timelineClock = .now }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            timelineClock = .now
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            timelineClock = .now
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+            timelineClock = .now
+        }
     }
 
     private func dateHeader(_ title: String, showsManage: Bool) -> some View {
@@ -197,7 +202,7 @@ import SwiftUI
             .contentShape(Rectangle())
     }
 
-    private func row(_ session: ChatSession) -> some View {
+    private func row(_ session: SidebarSnapshot.Item) -> some View {
         let selected = controller.currentID == session.id
         let title = session.title.isEmpty ? "新对话" : session.title
         let height = max(44, rowHeight)
@@ -246,7 +251,7 @@ import SwiftUI
     }
 
     @ViewBuilder
-    private func sessionActions(_ session: ChatSession) -> some View {
+    private func sessionActions(_ session: SidebarSnapshot.Item) -> some View {
         Button("重命名", systemImage: "pencil") {
             renameText = session.title
             renameID = session.id

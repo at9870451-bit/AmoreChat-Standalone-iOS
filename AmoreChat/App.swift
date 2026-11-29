@@ -229,7 +229,8 @@ struct RootView: View {
                         if reader.isSpeaking { reader.stop() }
                         else { reader.read(text, voiceID: readerVoiceID) }
                     }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
-                                   forceBottomSignal: forceBottomSignal, jump: historyJump)
+                                   forceBottomSignal: forceBottomSignal, jump: historyJump,
+                                   isInteractionSuspended: sidebarOpen || settingsOpen || modelSettingsOpen || historySearchOpen)
                 }
                 ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
                              onInputFocus: { forceBottomSignal &+= 1 },

@@ -32,6 +32,15 @@ final class WebSourceTests: XCTestCase {
         XCTAssertEqual(safe.first?.title, "Title")
     }
 
+    func testIPv6NormalizationKeepsValidSourcesAndRejectsMalformedHosts() {
+        let urls = ["https://[::1]/a", "https://[2001:db8::1]:443/b", "https://[::ffff:192.0.2.1]/c"]
+        XCTAssertEqual(WebSource.sanitized(urls.map { WebSource(url: $0) }).map(\.url),
+                       ["https://[::1]/a", "https://[2001:db8::1]/b", "https://[::ffff:192.0.2.1]/c"])
+        for url in ["https://[2001:::1]/", "https://[2001:xyz::1]/", "https://[1:2:3:4:5:6:7:8:9]/"] {
+            XCTAssertTrue(WebSource.sanitized([WebSource(url: url)]).isEmpty, url)
+        }
+    }
+
     func testDeduplicatesCanonicalURLAndCapsAt64WithoutNetwork() {
         var sources = [WebSource(url: "https://EXAMPLE.com:443/0"), WebSource(url: "https://example.com/0")]
         sources += (1...100).map { WebSource(url: "https://example.com/\($0)") }

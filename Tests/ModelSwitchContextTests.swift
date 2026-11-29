@@ -114,6 +114,9 @@ final class ModelSwitchContextTests: XCTestCase {
             XCTAssertEqual(controller.messages, before)
             XCTAssertEqual(controller.draft, "continue-\(step)")
             XCTAssertEqual(controller.attachments, [file, image])
+            // Live composer edits merge into sessions at navigation/save boundaries.
+            await controller.flushLocalState()
+            XCTAssertEqual(controller.sessions.first?.draft, "continue-\(step)")
             XCTAssertEqual(controller.sessions.first?.draftAttachments, [file, image])
             XCTAssertEqual(Array(controller.messages.prefix(original.count)), original)
             XCTAssertFalse(controller.webSearchEnabled, "Paid search consent resets on switch")
@@ -212,6 +215,9 @@ final class ModelSwitchContextTests: XCTestCase {
             XCTAssertEqual(controller.messages, before)
             XCTAssertEqual(controller.draft, "server continue \(step)")
             XCTAssertEqual(controller.attachments, [attachment])
+            // Live composer edits merge into sessions at navigation/save boundaries.
+            await controller.flushLocalState()
+            XCTAssertEqual(controller.sessions.first?.draft, "server continue \(step)")
             XCTAssertEqual(controller.sessions.first?.draftAttachments, [attachment])
             if remote.supportsThinking { XCTAssertTrue(controller.setThinking(true)) }
             controller.send()
