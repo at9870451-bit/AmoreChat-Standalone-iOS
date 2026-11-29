@@ -102,15 +102,22 @@ final class DeviceAuthSessionPersistence: AuthSessionPersistence {
     }
 
     func saveSnapshot(_ snapshot: AuthSessionSnapshot) throws {
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
-                                        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        #if os(iOS)
+        attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attributes)
         var dir = directory
         var exclusion = URLResourceValues()
         exclusion.isExcludedFromBackup = true
         try dir.setResourceValues(exclusion)
         let data = try JSONEncoder().encode(snapshot)
         guard data.count <= 2_097_152 else { throw BackendError.responseTooLarge }
-        try data.write(to: snapshotURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var options: Data.WritingOptions = [.atomic]
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try data.write(to: snapshotURL, options: options)
         var file = snapshotURL
         try file.setResourceValues(exclusion)
     }

@@ -133,17 +133,6 @@ import Security
     }
 }
 
-/// Prevent cross-host redirects from forwarding the user's bearer token.
-final class ModelNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared = ModelNoRedirect()
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 @MainActor private struct ModelSecrets: ModelCredentialStore {
     private let service = "app.amorechat.standalone.models"
     func read(for id: UUID) -> String? {

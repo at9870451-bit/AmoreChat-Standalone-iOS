@@ -41,3 +41,18 @@ xcrun --sdk macosx swiftc \
   -module-name AmoreChatNativeSelfCheck \
   "${SOURCES[@]}" -o "$WORK/native-selfcheck"
 "$WORK/native-selfcheck" "$WORK/synthetic.zip" "$WORK"
+
+# Compile the production auth state machine and bounded HTTP client. URLProtocol
+# intercepts every request; in-memory persistence contains synthetic values only.
+xcrun --sdk macosx swiftc \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" \
+  -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatNativeAuthSelfCheck \
+  "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
+  "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
+  "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
+  "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
+  "$ROOT/scripts/native_auth_selfcheck.swift" -o "$WORK/native-auth-selfcheck"
+"$WORK/native-auth-selfcheck"
