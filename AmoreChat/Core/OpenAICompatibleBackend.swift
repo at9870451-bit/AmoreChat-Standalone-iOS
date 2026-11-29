@@ -20,7 +20,7 @@ struct OpenAICompatibleBackend: ChatBackend {
     var supportsThinking: Bool { profile.allowsThinking }
     var supportsWebSearch: Bool { profile.allowsWebSearch }
 
-    func stream(messages: [ChatMessage], options: ChatOptions) async throws -> AsyncThrowingStream<BackendChunk, Error> {
+    nonisolated func stream(messages: [ChatMessage], options: ChatOptions) async throws -> AsyncThrowingStream<BackendChunk, Error> {
         try Task.checkCancellation()
         let url = try endpoint()
         guard !apiKey.isEmpty, apiKey == apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -29,7 +29,20 @@ struct OpenAICompatibleBackend: ChatBackend {
         guard !messages.isEmpty else { throw AdapterError.emptyConversation }
         guard !options.webSearch || supportsWebSearch else { throw AdapterError.unsupportedWebSearch }
         guard !options.deepThinking || profile.allowsThinking else { throw AdapterError.unsupportedThinking }
-        let body = try requestBody(messages: messages, options: options)
+        // A nonisolated async call alone may inherit its caller's executor on newer
+        // Swift runtimes. Detach the synchronous file/PDF/image/JSON work explicitly.
+        // Cancellation is forwarded; the request never starts after a cancelled encode.
+        let encoder = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let data = try self.requestBody(messages: messages, options: options)
+            try Task.checkCancellation()
+            return data
+        }
+        let body = try await withTaskCancellationHandler {
+            try await encoder.value
+        } onCancel: {
+            encoder.cancel()
+        }
         try Task.checkCancellation()
 
         var request = URLRequest(url: url)
@@ -106,18 +119,27 @@ struct OpenAICompatibleBackend: ChatBackend {
             "stream": true,
             "messages": encodedMessages
         ]
-        switch profile.thinkingProtocol {
-        case .deepSeekSwitch:
-            payload["thinking"] = ["type": options.deepThinking ? "enabled" : "disabled"]
-        case .reasoningEffort:
-            if options.deepThinking { payload["reasoning_effort"] = "high" }
-        case .openRouterReasoning:
-            payload["reasoning"] = ["enabled": options.deepThinking]
-        case nil: break
+        if profile.provider == .amoreServer {
+            // The gateway reads these booleans explicitly, including false. Do not
+            // infer enabled state merely from a vendor field's presence.
+            payload["amore_thinking"] = options.deepThinking
+            payload["amore_web_search"] = options.webSearch
+        } else {
+            // Preserve the existing provider-specific BYOK wire protocol.
+            switch profile.thinkingProtocol {
+            case .deepSeekSwitch:
+                payload["thinking"] = ["type": options.deepThinking ? "enabled" : "disabled"]
+            case .reasoningEffort:
+                if options.deepThinking { payload["reasoning_effort"] = "high" }
+            case .openRouterReasoning:
+                payload["reasoning"] = ["enabled": options.deepThinking]
+            case nil: break
+            }
+            if options.webSearch && profile.allowsWebSearch {
+                payload["plugins"] = [["id": "web"]]
+            }
         }
-        if options.webSearch && profile.allowsWebSearch {
-            payload["plugins"] = [["id": "web"]]
-        }
+        try Task.checkCancellation()
         guard let body = try? JSONSerialization.data(withJSONObject: payload)
         else { throw AdapterError.invalidRequest }
         return body
@@ -131,6 +153,7 @@ struct OpenAICompatibleBackend: ChatBackend {
     private func requestMessages(_ messages: [ChatMessage]) throws -> [[String: Any]] {
         var result = [[String: Any]]()
         for message in messages {
+            try Task.checkCancellation()
             let hasText = !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard hasText || !message.attachments.isEmpty else { continue }
             let encoded = try encodeMessage(message)
@@ -160,8 +183,9 @@ struct OpenAICompatibleBackend: ChatBackend {
         if message.role == .assistant {
             guard message.attachments.isEmpty else { throw AdapterError.unsupportedAttachment }
             result["content"] = message.content
-            // This plain chat adapter does not send tool calls. Previously
-            // displayed reasoning (including imported history) stays local.
+            // Explicitly encode role/content only: source metadata stays local and
+            // never enters model history. This adapter does not send tool calls.
+            // Previously displayed reasoning (including imported history) stays local.
             // It need not be echoed across models to continue a text chat.
             return result
         }
@@ -181,6 +205,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             guard let bytes = try? Data(contentsOf: attachment.localURL, options: .mappedIfSafe),
                   !bytes.isEmpty
             else { throw AdapterError.attachmentReadFailure }
+            try Task.checkCancellation()
             if imageTypes.contains(mime) {
                 let uploadBytes: Data
                 let uploadType: String
@@ -239,6 +264,7 @@ struct OpenAICompatibleBackend: ChatBackend {
 
     private static func receive(request: URLRequest, session: URLSession,
                                 continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) async throws {
+        try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
         // stop/[DONE] may precede a connection that the service keeps open.
         // Cancel this task only (never the caller's shared session) on every exit.
@@ -353,11 +379,21 @@ struct OpenAICompatibleBackend: ChatBackend {
                              to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) throws {
         // Check errors before any content, including HTTP 200 error envelopes.
         if json["error"] != nil || json["code"] != nil { throw responseError(json: json, status: status) }
-        guard let choices = json["choices"] as? [[String: Any]] else { throw AdapterError.invalidResponse }
+        guard let choices = json["choices"] as? [[String: Any]] else {
+            // Some gateways send a separate metadata-only SSE event. It cannot
+            // establish a choice/output/stop, so all completion guards still apply.
+            let sources = WebSourceParser.sources(in: json)
+            guard payloadKey == "delta", json["choices"] == nil, !sources.isEmpty
+            else { throw AdapterError.invalidResponse }
+            continuation.yield(.sources(sources))
+            return
+        }
         if choices.isEmpty {
             // OpenAI stream_options.include_usage sends a final choices:[] chunk.
             guard payloadKey == "delta", state.didReceiveChoice,
                   json["usage"] is [String: Any] else { throw AdapterError.invalidResponse }
+            let sources = WebSourceParser.sources(in: json)
+            if !sources.isEmpty { continuation.yield(.sources(sources)) }
             return
         }
         let primary = choices.filter { ($0["index"] as? Int ?? 0) == 0 }
@@ -395,6 +431,11 @@ struct OpenAICompatibleBackend: ChatBackend {
             if let calls = payload["tool_calls"], !(calls is NSNull),
                (calls as? [Any])?.isEmpty != true { throw AdapterError.unsupportedToolCall }
             if let call = payload["function_call"], !(call is NSNull) { throw AdapterError.unsupportedToolCall }
+            // Emit only explicit, sanitized metadata before a terminal stop/error.
+            // A source (even a nonempty one) is not answer/reasoning output and must
+            // never make an otherwise empty response or premature [DONE] succeed.
+            let sources = WebSourceParser.sources(in: json)
+            if !sources.isEmpty { continuation.yield(.sources(sources)) }
             if let reason = choice["finish_reason"] as? String {
                 // Only Chat Completions terminal values; no unverified vendor aliases.
                 switch reason.lowercased() {

@@ -1,0 +1,203 @@
+import Foundation
+import Observation
+
+/// Immutable, view-local render data. No transcript, disk, or process-wide message cache.
+struct MessageRenderSnapshot: Sendable {
+    struct Block: Identifiable, Sendable {
+        let id: UUID
+        let source: String
+        let content: Content
+    }
+    enum Content: Sendable {
+        case text(AttributedString)
+        case blank
+        case code(language: String, source: String, highlighted: AttributedString)
+        case table(rows: [[AttributedString]], columns: Int)
+        case formula(source: String, display: Bool, html: String?)
+
+        fileprivate var kind: Int {
+            switch self {
+            case .text: return 0
+            case .blank: return 1
+            case .code: return 2
+            case .table: return 3
+            case .formula: return 4
+            }
+        }
+    }
+    let source: String
+    let utf8Count: Int
+    let blocks: [Block]
+
+    /// Byte prefixes also handle a combining mark/emoji modifier appended to the last grapheme.
+    /// Replacements retain the old render until ready, rather than duplicating unrelated content.
+    func tail(for updatedSource: String) -> String {
+        guard updatedSource.utf8.count > utf8Count, updatedSource.utf8.starts(with: source.utf8) else { return "" }
+        return String(decoding: updatedSource.utf8.dropFirst(utf8Count), as: UTF8.self)
+    }
+}
+
+/// Each visible RichTextView owns one actor. Parsing never runs on MainActor.
+actor MessageRenderPipeline {
+    func render(_ source: String, previous: MessageRenderSnapshot? = nil) throws -> MessageRenderSnapshot {
+        try Task.checkCancellation()
+        if let previous, previous.source == source { return previous }
+        let lines = source.components(separatedBy: "\n")
+        var blocks: [MessageRenderSnapshot.Block] = []
+        var index = 0
+        func append(_ raw: String, kind: Int, build: () -> MessageRenderSnapshot.Content) {
+            let old = previous.flatMap { blocks.count < $0.blocks.count ? $0.blocks[blocks.count] : nil }
+            if let old, old.source == raw, old.content.kind == kind {
+                blocks.append(old)
+            } else {
+                let id = old.flatMap { $0.content.kind == kind ? $0.id : nil } ?? UUID()
+                blocks.append(.init(id: id, source: raw, content: build()))
+            }
+        }
+        while index < lines.count {
+            try Task.checkCancellation()
+            let start = index
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                let marker = trimmed.first!
+                let fence = String(trimmed.prefix(while: { $0 == marker }))
+                let language = String(trimmed.dropFirst(fence.count)).trimmingCharacters(in: .whitespaces)
+                index += 1
+                let codeStart = index
+                while index < lines.count && !Self.closesFence(lines[index], fence: fence) {
+                    if index.isMultiple(of: 128) { try Task.checkCancellation() }
+                    index += 1
+                }
+                let code = lines[codeStart..<index].joined(separator: "\n")
+                if index < lines.count { index += 1 }
+                let raw = lines[start..<index].joined(separator: "\n")
+                append(raw, kind: 2) { .code(language: language, source: code,
+                                             highlighted: CodeHighlighter.render(code, language: language)) }
+            } else if index + 1 < lines.count, line.contains("|"), Self.isRule(lines[index + 1]) {
+                var rows = [Self.cells(line)]
+                index += 2
+                while index < lines.count && lines[index].contains("|") {
+                    if index.isMultiple(of: 128) { try Task.checkCancellation() }
+                    rows.append(Self.cells(lines[index])); index += 1
+                }
+                let raw = lines[start..<index].joined(separator: "\n")
+                append(raw, kind: 3) {
+                    .table(rows: rows.map { $0.map(Self.markdown) }, columns: rows.map(\.count).max() ?? 0)
+                }
+            } else if trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
+                let opener = trimmed.hasPrefix("$$") ? "$$" : "\\["
+                let closer = opener == "$$" ? "$$" : "\\]"
+                var formula = String(trimmed.dropFirst(opener.count)); index += 1
+                while !formula.trimmingCharacters(in: .whitespaces).hasSuffix(closer) && index < lines.count {
+                    if index.isMultiple(of: 128) { try Task.checkCancellation() }
+                    formula += "\n" + lines[index]; index += 1
+                }
+                formula = formula.trimmingCharacters(in: .whitespacesAndNewlines)
+                if formula.hasSuffix(closer) { formula = String(formula.dropLast(closer.count)) }
+                let input = formula.trimmingCharacters(in: .whitespacesAndNewlines)
+                let raw = lines[start..<index].joined(separator: "\n")
+                append(raw, kind: 4) { .formula(source: input, display: true, html: MathMarkup.html(input, display: true)) }
+            } else {
+                index += 1
+                if line.isEmpty {
+                    append(line, kind: 1) { .blank }
+                } else if MathMarkup.containsInlineMath(line) {
+                    append(line, kind: 4) { .formula(source: line, display: false, html: MathMarkup.html(line, display: false)) }
+                } else {
+                    append(line, kind: 0) { .text(Self.markdown(line)) }
+                }
+            }
+        }
+        try Task.checkCancellation()
+        return .init(source: source, utf8Count: source.utf8.count, blocks: blocks)
+    }
+
+    private static func markdown(_ source: String) -> AttributedString {
+        (try? AttributedString(markdown: source)) ?? AttributedString(source)
+    }
+    private static func closesFence(_ line: String, fence: String) -> Bool {
+        let value = line.trimmingCharacters(in: .whitespaces)
+        guard let marker = fence.first else { return false }
+        return value.hasPrefix(fence) && value.dropFirst(fence.count).allSatisfy { $0 == marker || $0.isWhitespace }
+    }
+    private static func cells(_ line: String) -> [String] {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("|") { text.removeFirst() }
+        if text.hasSuffix("|") { text.removeLast() }
+        return text.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    private static func isRule(_ line: String) -> Bool {
+        let columns = cells(line)
+        return !columns.isEmpty && columns.allSatisfy {
+            let value = $0.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "")
+            return value.count >= 3 && value.allSatisfy { $0 == "-" }
+        }
+    }
+}
+
+/// A coalescing worker, not a cancel/restart debounce: a continuous 30 Hz stream cannot starve it.
+/// It retains only the current snapshot, the latest input, and at most one in-flight result.
+@MainActor @Observable final class MessageRenderState {
+    private(set) var snapshot: MessageRenderSnapshot?
+    private(set) var tail = ""
+    @ObservationIgnored private let pipeline = MessageRenderPipeline()
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var source = ""
+    @ObservationIgnored private var isStreaming = false
+    @ObservationIgnored private var revision: UInt64 = 0
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var lastRender: ContinuousClock.Instant?
+
+    func update(source: String, isStreaming: Bool) {
+        if self.source != source || self.isStreaming != isStreaming {
+            self.source = source
+            self.isStreaming = isStreaming
+            revision &+= 1
+        }
+        tail = snapshot?.tail(for: source) ?? source
+        guard worker == nil, snapshot?.source != source else { return }
+        generation &+= 1
+        let token = generation
+        worker = Task { [weak self] in
+            guard let self else { return }
+            await self.drain(generation: token)
+        }
+    }
+
+    func stop() {
+        worker?.cancel()
+        worker = nil
+        generation &+= 1
+        revision &+= 1
+        // Do not blank a valid snapshot when SwiftUI temporarily takes the row off screen.
+    }
+
+    private func drain(generation token: UInt64) async {
+        defer { if generation == token { worker = nil } }
+        while !Task.isCancelled && generation == token {
+            do {
+                // Throttle even when the previous parse was faster than the incoming 30 Hz tick.
+                // Checking in short slices lets completion bypass the remaining streaming delay.
+                while isStreaming, let lastRender, lastRender.duration(to: .now) < .milliseconds(120) {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                try Task.checkCancellation()
+                let input = source
+                let inputRevision = revision
+                let wasStreaming = isStreaming
+                let next = try await pipeline.render(input, previous: snapshot)
+                try Task.checkCancellation()
+                guard generation == token else { return }
+                lastRender = .now
+                // Append-only intermediate results remain useful while the stream continues.
+                // Replacements and completion must never publish an obsolete result.
+                if inputRevision == revision || (wasStreaming && isStreaming && source.utf8.starts(with: input.utf8)) {
+                    snapshot = next
+                    tail = next.tail(for: source)
+                }
+            } catch { return }
+            if snapshot?.source == source { return }
+        }
+    }
+}

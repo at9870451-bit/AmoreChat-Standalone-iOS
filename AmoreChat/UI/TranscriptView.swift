@@ -12,24 +12,21 @@ struct TranscriptView: View {
     @State private var nearBottom = true
     @State private var visibleLimit = 80
     @State private var scrollUpdate: Task<Void, Never>?
+    @State private var userInteracting = false
     private let bottomID = "transcript-bottom"
     private struct ScrollTarget: Equatable {
         let sessionID: UUID?
         let jump: HistoryJump?
     }
-    private var visibleMessages: [ChatMessage] { Array(controller.messages.suffix(visibleLimit)) }
+    private var visibleMessages: ArraySlice<ChatMessage> { controller.storedMessages.suffix(visibleLimit) }
 
-    private var revision: String {
-        guard let last = controller.messages.last else { return "empty" }
-        return "\(last.id)-\(last.content.utf8.count)-\(last.reasoning?.utf8.count ?? 0)-\(last.status.rawValue)"
-    }
 
     var body: some View {
         GeometryReader { viewport in
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    if controller.messages.isEmpty {
+                    if controller.storedMessages.isEmpty {
                         VStack(spacing: 22) {
                             WhaleMark(size: 34)
                             Text("你好，有什么我能帮你的吗？")
@@ -41,33 +38,34 @@ struct TranscriptView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: max(230, viewport.size.height - 45), alignment: .center)
                     }
-                    if controller.messages.count > visibleLimit {
+                    if controller.storedMessages.count > visibleLimit {
                         Button("加载更早的消息") { visibleLimit += 80 }
                             .font(.footnote).foregroundStyle(ChatTheme.accent)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     ForEach(visibleMessages) { message in
-                        MessageRow(message: message,
-                                   onReadAloud: onReadAloud,
-                                   onDeleteFrom: { controller.deleteFromMessage(message.id) },
-                                   onRegenerate: { controller.regenerate() },
-                                   canRegenerate: controller.backendReady && !controller.isGenerating
-                                       && controller.messages.last?.id == message.id && message.role == .assistant)
+                        MessageHost(controller: controller, stored: message,
+                                    isLast: controller.storedMessages.last?.id == message.id,
+                                    onReadAloud: onReadAloud)
                             .id(message.id)
                     }
                     Color.clear.frame(height: 1).id(bottomID)
                 }
                 .frame(maxWidth: 780).frame(maxWidth: .infinity)
                 .padding(.leading, 23).padding(.trailing, 20)
-                .padding(.top, controller.messages.isEmpty ? 22 : 32).padding(.bottom, 22)
+                .padding(.top, controller.storedMessages.isEmpty ? 22 : 32).padding(.bottom, 22)
             }
+            .scrollDismissesKeyboard(.interactively)
             .contentShape(Rectangle())
+            .onScrollPhaseChange { _, phase in
+                userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
+            }
             .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 90
             } action: { _, isAtBottom in nearBottom = isAtBottom }
             .overlay(alignment: .bottomTrailing) {
-                if !nearBottom && !controller.messages.isEmpty {
+                if !nearBottom && !controller.storedMessages.isEmpty {
                     Button {
                         withAnimation(.easeOut(duration: 0.25)) { reader.scrollTo(bottomID, anchor: .bottom) }
                     } label: {
@@ -79,38 +77,30 @@ struct TranscriptView: View {
                     .padding(18)
                 }
             }
-            .onChange(of: revision) { _, _ in
-                // Do not force users back down while they read earlier turns. Stream updates
-                // are coalesced and use no overlapping layout animations.
-                guard nearBottom else { return }
-                if controller.messages.last?.status != .streaming {
-                    scrollUpdate?.cancel(); scrollUpdate = nil
-                    reader.scrollTo(bottomID, anchor: .bottom)
-                    return
-                }
-                guard scrollUpdate == nil else { return }
-                scrollUpdate = Task { @MainActor in
-                    do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
-                    guard !Task.isCancelled, nearBottom else { scrollUpdate = nil; return }
-                    reader.scrollTo(bottomID, anchor: .bottom)
-                    scrollUpdate = nil
-                }
+            .onChange(of: controller.transcriptRevision) { _, _ in
+                guard nearBottom, !userInteracting else { return }
+                scheduleBottom(reader, delay: controller.isGenerating ? .milliseconds(85) : .milliseconds(10))
             }
             .onDisappear { scrollUpdate?.cancel(); scrollUpdate = nil }
-            .onChange(of: controller.messages.last?.id) { _, _ in
-                guard controller.isGenerating || controller.messages.last?.role == .user else { return }
+            .onChange(of: controller.sentTurnRevision) { _, _ in
                 nearBottom = true
-                scrollUpdate?.cancel(); scrollUpdate = nil
-                reader.scrollTo(bottomID, anchor: .bottom)
+                userInteracting = false
+                // First publish the real user row and stable assistant row, then scroll
+                // after the lazy stack and keyboard have completed a layout pass.
+                scheduleBottom(reader, delay: .milliseconds(30), replace: true)
+            }
+            .onChange(of: viewport.size.height) { _, _ in
+                guard nearBottom, !userInteracting else { return }
+                scheduleBottom(reader, delay: .milliseconds(60), replace: true)
             }
             .onChange(of: forceBottomSignal) { _, _ in
-                reader.scrollTo(bottomID, anchor: .bottom)
                 nearBottom = true
+                scheduleBottom(reader, delay: .milliseconds(60), replace: true)
             }
             .task(id: ScrollTarget(sessionID: controller.currentID, jump: jump)) {
                 if let jump, jump.sessionID == controller.currentID,
-                   let index = controller.messages.firstIndex(where: { $0.id == jump.messageID }) {
-                    visibleLimit = max(80, controller.messages.count - index)
+                   let index = controller.storedMessages.firstIndex(where: { $0.id == jump.messageID }) {
+                    visibleLimit = max(80, controller.storedMessages.count - index)
                     nearBottom = false
                     // Give the lazy list one layout pass after extending its visible suffix.
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -118,16 +108,53 @@ struct TranscriptView: View {
                 } else {
                     visibleLimit = 80
                     nearBottom = true
-                    await Task.yield()
+                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
                     if !Task.isCancelled { reader.scrollTo(bottomID, anchor: .bottom) }
                 }
             }
         }
         }
     }
+
+    private func scheduleBottom(_ reader: ScrollViewProxy, delay: Duration, replace: Bool = false) {
+        if replace { scrollUpdate?.cancel(); scrollUpdate = nil }
+        guard scrollUpdate == nil else { return }
+        let sessionID = controller.currentID
+        scrollUpdate = Task { @MainActor in
+            defer { if !Task.isCancelled { scrollUpdate = nil } }
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, controller.currentID == sessionID,
+                  nearBottom, !userInteracting else { return }
+            var transaction = Transaction()
+            transaction.animation = nil
+            withTransaction(transaction) { reader.scrollTo(bottomID, anchor: .bottom) }
+        }
+    }
 }
 
-private struct MessageRow: View {
+/// Observe the live assistant at row scope, never by copying the whole conversation.
+@MainActor
+private struct MessageHost: View {
+    @Bindable var controller: ChatController
+    let stored: ChatMessage
+    let isLast: Bool
+    let onReadAloud: (String) -> Void
+
+    var body: some View {
+        let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
+        MessageRow(message: message, onReadAloud: onReadAloud,
+                   onDeleteFrom: { controller.deleteFromMessage(message.id) },
+                   onRegenerate: { controller.regenerate() },
+                   canRegenerate: isLast && controller.backendReady && !controller.isGenerating
+                       && message.role == .assistant)
+            .equatable()
+    }
+}
+
+private struct MessageRow: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
+    }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
     let onDeleteFrom: () -> Void
@@ -141,7 +168,7 @@ private struct MessageRow: View {
     @AppStorage("standalone.chat.feedback.v1") private var feedbackBlob = "{}"
     private var isUser: Bool { message.role == .user }
     private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
-    private var vote: Int { (decodeFeedback()[message.id.uuidString] ?? 0) }
+    @State private var vote = 0
 
     private var thinkingTitle: Text {
         if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
@@ -180,7 +207,7 @@ private struct MessageRow: View {
                         .accessibilityValue(reasoningOpen ? "已展开" : "已折叠")
                         if reasoningOpen {
                             HStack(alignment: .top, spacing: 11) {
-                                RichTextView(source: reasoning, isReasoning: true)
+                                RichTextView(source: reasoning, isReasoning: true, isStreaming: isThinking)
                                     .equatable()
                                     .foregroundStyle(ChatTheme.muted)
                                     .padding(.leading, 14)
@@ -216,7 +243,7 @@ private struct MessageRow: View {
                                 .frame(maxWidth: 300, alignment: .trailing)
                                 .accessibilityIdentifier("message.user.bubble")
                         } else {
-                            RichTextView(source: message.content)
+                            RichTextView(source: message.content, isStreaming: message.status == .streaming)
                                 .equatable()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -238,6 +265,9 @@ private struct MessageRow: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("分享附件：\(item.name)")
                         .accessibilityIdentifier("message.attachment")
+                }
+                if !isUser, let sources = message.sources, !sources.isEmpty {
+                    WebSourcesChip(sources: sources)
                 }
                 if !isUser {
                     HStack(spacing: 19) {
@@ -279,6 +309,8 @@ private struct MessageRow: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
+        .onAppear { vote = decodeFeedback()[message.id.uuidString] ?? 0 }
+        .onChange(of: feedbackBlob) { _, _ in vote = decodeFeedback()[message.id.uuidString] ?? 0 }
         .confirmationDialog("删除这条及之后的消息？", isPresented: $showDeleteConfirm,
                             titleVisibility: .visible) {
             Button("删除后续消息", role: .destructive, action: onDeleteFrom)

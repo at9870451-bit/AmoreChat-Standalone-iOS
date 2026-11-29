@@ -28,17 +28,28 @@ struct ComposerView: View {
     @State private var showingFileImporter = false
     @State private var showingImportFolder = false
     @State private var confirmPaidSearch = false
+    @State private var acceptedSearchContext: SearchConsentContext?
+    @State private var pendingSearchContext: SearchConsentContext?
     @State private var inputError: String?
     @State private var modeNotice: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(BackendAuthStore.self) private var account
+
+    private struct SearchConsentContext: Equatable {
+        let accountID: Int64?
+        let configurationID: UUID
+    }
+    private var searchContext: SearchConsentContext {
+        SearchConsentContext(accountID: account.user?.id, configurationID: controller.modeConfigurationID)
+    }
     @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var chipSize: CGFloat = 13.5
 
     private var hasText: Bool { !controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var hasContent: Bool { hasText || !controller.attachments.isEmpty }
-    private var modesLocked: Bool { controller.isLoading || controller.isImporting || controller.isGenerating }
+    private var modesLocked: Bool { controller.isLoading || controller.isImporting }
     private var showSend: Bool { hasContent && !voiceMode && !speechInputActive && !controller.isGenerating }
-    private var showVoice: Bool { !showSend || !controller.attachments.isEmpty }
+    private var showVoice: Bool { !controller.isGenerating && (!showSend || !controller.attachments.isEmpty) }
 
     private var canSend: Bool {
         controller.backendReady && !controller.isLoading && !controller.isImporting && !controller.isAttachingFile
@@ -87,9 +98,7 @@ struct ComposerView: View {
                             .onChange(of: messageFocused) { _, focused in
                                 if focused { onInputFocus() }
                             }
-                            .onSubmit {
-                                if canSend { controller.send(); messageFocused = false }
-                            }
+                            .onSubmit { sendMessage() }
                             .font(.system(size: inputSize, weight: .regular))
                             .tint(ComposerColors.blue)
                             .foregroundStyle(ComposerColors.text)
@@ -113,7 +122,8 @@ struct ComposerView: View {
                 HStack(spacing: 0) {
                     ScrollView(.horizontal) {
                         HStack(spacing: 7) {
-                            modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled) {
+                            modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled,
+                                     supported: controller.supportsThinking) {
                                 modeNotice = nil
                                 if !controller.setThinking(!controller.thinkingEnabled) {
                                     modeNotice = controller.backendReady
@@ -121,13 +131,19 @@ struct ComposerView: View {
                                         : "请先在设置中添加可用的 AI 模型。"
                                 }
                             }
-                            modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled) {
+                            modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled,
+                                     supported: controller.supportsWebSearch) {
                                 modeNotice = nil
                                 if controller.webSearchEnabled { controller.setWebSearch(false) }
                                 else if !controller.backendReady {
                                     modeNotice = "请先在设置中添加可用的 AI 模型。"
                                 } else if controller.supportsWebSearch {
-                                    confirmPaidSearch = true
+                                    if acceptedSearchContext == searchContext {
+                                        controller.setWebSearch(true)
+                                    } else {
+                                        pendingSearchContext = searchContext
+                                        confirmPaidSearch = true
+                                    }
                                 } else {
                                     modeNotice = "此模型不支持网页搜索。请选择 OpenRouter 或已声明网页搜索协议的兼容接口。"
                                 }
@@ -197,12 +213,20 @@ struct ComposerView: View {
         .padding(.bottom, max(10, bottomSafeAreaInset))
         .alert("联网搜索可能产生额外费用", isPresented: $confirmPaidSearch) {
             Button("开启联网搜索") {
-                guard controller.setWebSearch(true) else { return }
+                guard pendingSearchContext == searchContext, controller.setWebSearch(true) else { return }
+                acceptedSearchContext = searchContext
+                pendingSearchContext = nil
                 modeNotice = nil
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { pendingSearchContext = nil }
         } message: {
             Text("会把网页搜索选项和聊天请求发送到当前配置的模型接口。搜索可能额外计费，后续发送也会使用，直到关闭或更改模型。兼容接口是否实际支持搜索，以服务商为准。")
+        }
+        .onChange(of: searchContext) { _, _ in
+            acceptedSearchContext = nil
+            pendingSearchContext = nil
+            confirmPaidSearch = false
+            modeNotice = nil
         }
         .onChange(of: controller.selectedModelName) { _, _ in modeNotice = nil }
         .onChange(of: controller.backendReady) { _, _ in modeNotice = nil }
@@ -306,11 +330,19 @@ struct ComposerView: View {
         .accessibilityIdentifier("composer.stop")
     }
 
+    private func sendMessage() {
+        guard canSend else { return }
+        var transaction = Transaction()
+        transaction.animation = nil
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { controller.send() }
+        // End editing after the synchronous user/assistant rows have been published.
+        messageFocused = false
+        attachmentsOpen = false
+    }
+
     private var sendAction: some View {
-        Button {
-            controller.send()
-            messageFocused = false
-        } label: {
+        Button(action: sendMessage) {
             roundAction("arrow.up", active: canSend)
         }
         .buttonStyle(.plain)
@@ -448,15 +480,13 @@ struct ComposerView: View {
     }
 
     private func modeChip(_ title: String, id: String, symbol: String, isOn: Bool,
-                          action: @escaping () -> Void) -> some View {
+                          supported: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if id != "thinking" || isOn {
-                    Image(systemName: symbol)
-                        .font(.system(size: 16, weight: isOn ? .medium : .regular))
-                        .symbolEffect(.bounce, value: isOn && !reduceMotion)
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .regular))
+                    .frame(width: 19, height: 20)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: chipSize, weight: .regular))
                     .fixedSize()
@@ -471,12 +501,14 @@ struct ComposerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ModePressStyle())
-        .disabled(modesLocked)
+        .opacity(supported ? 1 : 0.42)
+        .disabled(modesLocked || !supported)
         .accessibilityLabel(title)
         .accessibilityIdentifier("composer.mode.\(id)")
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
         .accessibilityValue(isOn ? "已开启" : "已关闭")
-        .accessibilityHint("双击\(isOn ? "关闭" : "开启")\(title)")
+        .accessibilityHint(!supported ? "当前模型不支持此模式" :
+            (controller.isGenerating ? "切换只应用于下一条消息" : "双击\(isOn ? "关闭" : "开启")\(title)"))
     }
 
     private func errorRow(_ message: String) -> some View {

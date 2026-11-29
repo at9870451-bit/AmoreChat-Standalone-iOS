@@ -96,6 +96,7 @@ final class OpenAICompatibleBackendTests: XCTestCase {
                 switch chunk {
                 case .text(let value): text += value
                 case .reasoning(let value): reasoning += value
+                case .sources: break
                 }
                 if let fail = StreamingURLProtocol.failAfterChunk {
                     StreamingURLProtocol.failAfterChunk = nil
@@ -130,6 +131,7 @@ final class OpenAICompatibleBackendTests: XCTestCase {
             switch chunk {
             case .reasoning(let value): reasoning += value
             case .text(let value): text += value
+            case .sources: break
             }
         }
         XCTAssertEqual(reasoning, "思考")

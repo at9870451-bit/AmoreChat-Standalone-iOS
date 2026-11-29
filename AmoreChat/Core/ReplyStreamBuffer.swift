@@ -7,6 +7,7 @@ final class ReplyStreamBuffer {
         let content: String
         let reasoning: String?
         let reasoningDuration: TimeInterval?
+        let sources: [WebSource]?
     }
 
     let sessionID: UUID
@@ -18,6 +19,9 @@ final class ReplyStreamBuffer {
     private var reasoningDuration: TimeInterval?
     private var thinkingStart: TimeInterval?
     private var answering = false
+    private var sources: [WebSource] = []
+    private var sourceURLs: Set<String> = []
+    private var sourcesChanged = false
 
     init(sessionID: UUID, replyID: UUID) {
         self.sessionID = sessionID
@@ -25,7 +29,7 @@ final class ReplyStreamBuffer {
     }
 
     var hasPending: Bool {
-        !content.isEmpty || reasoning != nil || reasoningDuration != nil
+        !content.isEmpty || reasoning != nil || reasoningDuration != nil || sourcesChanged
     }
 
     func append(_ chunk: BackendChunk, now: TimeInterval) {
@@ -41,6 +45,12 @@ final class ReplyStreamBuffer {
             if thinkingStart == nil && !answering { thinkingStart = now }
             if reasoning == nil { reasoning = "" }
             reasoning?.append(text)
+        case .sources(let incoming):
+            for source in WebSource.sanitized(incoming) where sources.count < 64 {
+                guard sourceURLs.insert(source.url).inserted else { continue }
+                sources.append(source)
+                sourcesChanged = true
+            }
         }
     }
 
@@ -52,7 +62,9 @@ final class ReplyStreamBuffer {
 
     func takePending(now: TimeInterval) -> Delta {
         let delta = Delta(content: content, reasoning: reasoning,
-                          reasoningDuration: reasoningDuration)
+                          reasoningDuration: reasoningDuration,
+                          sources: sourcesChanged ? sources : nil)
+        sourcesChanged = false
         content = ""
         reasoning = nil
         reasoningDuration = nil

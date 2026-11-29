@@ -1,11 +1,14 @@
 import Foundation
 import Observation
+import CryptoKit
 
 @MainActor @Observable final class ChatController {
     var sessions: [ChatSession] = []
     var currentID: UUID?
     var draft = "" {
         didSet {
+            guard !restoringComposer else { return }
+            localEditRevision &+= 1
             if currentID == nil, !draft.isEmpty {
                 let session = ChatSession(draft: draft)
                 sessions.insert(session, at: 0)
@@ -13,15 +16,15 @@ import Observation
                 persist()
                 return
             }
-            guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-            if sessions[index].draft != draft {
-                sessions[index].draft = draft
-                persist()
-            }
+            // The composer owns live input. Merge it at navigation/save boundaries,
+            // not into the large sessions value for every keystroke.
+            persist()
         }
     }
     var attachments: [ChatAttachment] = [] {
         didSet {
+            guard !restoringComposer else { return }
+            localEditRevision &+= 1
             if currentID == nil, !attachments.isEmpty {
                 let session = ChatSession(draftAttachments: attachments)
                 sessions.insert(session, at: 0)
@@ -29,11 +32,7 @@ import Observation
                 persist()
                 return
             }
-            guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-            if sessions[index].draftAttachments != attachments {
-                sessions[index].draftAttachments = attachments
-                persist()
-            }
+            persist()
         }
     }
     private(set) var thinkingEnabled = false
@@ -52,10 +51,37 @@ import Observation
     var selectedModelName: String? { injectedBackend ? injectedModelName : catalog.active?.label }
     var supportsThinking: Bool { backendReady && backend.supportsThinking }
     var supportsWebSearch: Bool { backendReady && backend.supportsWebSearch }
-    var messages: [ChatMessage] {
+    private(set) var modeConfigurationID = UUID()
+    private(set) var sentTurnRevision = 0
+    private(set) var transcriptRevision = 0
+    /// Stable stored rows for the transcript; the one live assistant is observed separately.
+    var storedMessages: [ChatMessage] {
         guard let currentID else { return [] }
         return sessions.first(where: { $0.id == currentID })?.messages ?? []
     }
+    var activeStreamedReply: ChatMessage? {
+        replyBuffer?.sessionID == currentID ? streamedReply : nil
+    }
+    var messages: [ChatMessage] {
+        var values = storedMessages
+        if replyBuffer?.sessionID == currentID, let streamedReply,
+           let index = values.lastIndex(where: { $0.id == streamedReply.id }) {
+            values[index] = streamedReply
+        }
+        return values
+    }
+
+    // Only the current assistant value is live during streaming. The session list
+    // remains stable until a turn boundary; there is no second transcript cache.
+    private var streamedReply: ChatMessage?
+    @ObservationIgnored private var restoringComposer = false
+    @ObservationIgnored private var localEditRevision = 0
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var didLoad = false
+    @ObservationIgnored private var modeProfile: ModelProfile?
+    @ObservationIgnored private var modeWasReady = false
+    @ObservationIgnored private var modeCredentialDigest: Data?
+    @ObservationIgnored private var backendRefreshPending = false
 
     private let archive: ChatArchive
     private let catalog: ModelCatalog
@@ -89,45 +115,66 @@ import Observation
 
     func refreshBackend() {
         guard !injectedBackend else { return }
-        guard !isGenerating else { errorText = "请先停止生成，再切换模型。"; return }
+        guard !isGenerating else { backendRefreshPending = true; return }
+        backendRefreshPending = false
         let profile = catalog.active
+        var credentialDigest: Data?
+        var routeMissing = false
         if let profile, profile.provider == .amoreServer {
-            if let models = availableServerModels,
-               !models.contains(where: { remote in
-                   String(remote.id) == profile.modelID && profile.serverModelName == remote.model
-               }) {
-                backend = UnconfiguredBackend()
-                webSearchEnabled = false
-                thinkingEnabled = false
-                errorText = "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。"
-                return
-            }
-            if let token = serverAccessToken, !token.isEmpty {
+            routeMissing = availableServerModels.map { models in
+                !models.contains { String($0.id) == profile.modelID && profile.serverModelName == $0.model }
+            } ?? false
+            if !routeMissing, let token = serverAccessToken, !token.isEmpty {
                 backend = OpenAICompatibleBackend(profile: profile, apiKey: token, session: modelSession)
             } else {
                 backend = UnconfiguredBackend()
             }
         } else if let profile, let key = catalog.apiKey(for: profile.id), !key.isEmpty {
             backend = OpenAICompatibleBackend(profile: profile, apiKey: key, session: modelSession)
+            // An in-memory digest invalidates BYOK consent after a key edit without
+            // publishing a key/token or persisting any additional credential data.
+            credentialDigest = Data(SHA256.hash(data: Data(key.utf8)))
         } else {
             backend = UnconfiguredBackend()
         }
-        // Paid search consent applies to the current configuration, not a new key/model.
-        webSearchEnabled = false
-        if !supportsThinking || !backendReady { thinkingEnabled = false }
-        errorText = nil
+        let changed = !sameModeConfiguration(modeProfile, profile)
+            || credentialDigest != modeCredentialDigest
+            || (modeWasReady && !backendReady)
+        if changed {
+            modeConfigurationID = UUID()
+            thinkingEnabled = false
+            webSearchEnabled = false
+        }
+        modeProfile = profile
+        modeCredentialDigest = credentialDigest
+        modeWasReady = backendReady
+        if !supportsThinking { thinkingEnabled = false }
+        if !supportsWebSearch { webSearchEnabled = false }
+        errorText = routeMissing ? "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。" : nil
+    }
+
+    private func sameModeConfiguration(_ lhs: ModelProfile?, _ rhs: ModelProfile?) -> Bool {
+        guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        let leftEndpoint = try? ModelEndpoint.root(lhs.baseURL, appendV1: lhs.appendV1)
+        let rightEndpoint = try? ModelEndpoint.root(rhs.baseURL, appendV1: rhs.appendV1)
+        let sameModel = lhs.provider == .amoreServer
+            ? lhs.serverModelName == rhs.serverModelName && lhs.id == rhs.id
+            : lhs.id == rhs.id && lhs.modelID == rhs.modelID
+        return sameModel && lhs.provider == rhs.provider && leftEndpoint == rightEndpoint
+            && lhs.format == rhs.format && lhs.thinkingProtocol == rhs.thinkingProtocol
+            && lhs.allowsWebSearch == rhs.allowsWebSearch
     }
 
     @discardableResult
     func setThinking(_ enabled: Bool) -> Bool {
-        guard !isLoading, !isImporting, !isGenerating, !enabled || supportsThinking else { return false }
+        guard !isLoading, !isImporting, !enabled || supportsThinking else { return false }
         thinkingEnabled = enabled
         return true
     }
 
     @discardableResult
     func setWebSearch(_ enabled: Bool) -> Bool {
-        guard !isLoading, !isImporting, !isGenerating, !enabled || supportsWebSearch else { return false }
+        guard !isLoading, !isImporting, !enabled || supportsWebSearch else { return false }
         webSearchEnabled = enabled
         return true
     }
@@ -163,7 +210,21 @@ import Observation
     }
 
     func load() async {
-        defer { isLoading = false }
+        if let loadTask { await loadTask.value; return }
+        guard !didLoad else { return }
+        let revision = localEditRevision
+        let task = Task { await self.restoreArchive(startingAt: revision) }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    private func restoreArchive(startingAt revision: Int) async {
+        var needsSave = false
+        defer {
+            didLoad = true; isLoading = false
+            if needsSave { persist() }
+        }
         do {
             var stored = try await archive.load()
             var recoveredInterruptedReply = false
@@ -174,16 +235,50 @@ import Observation
                     recoveredInterruptedReply = true
                 }
             }
-            if sessions.isEmpty {
+            // A user may type/create a chat before disk IO returns. Keep those live
+            // IDs/drafts and merge older history instead of discarding either side.
+            if localEditRevision == revision, sessions.isEmpty, currentID == nil {
                 sessions = stored.sorted(by: order)
                 currentID = sessions.first?.id
-                draft = sessions.first?.draft ?? ""
-                attachments = sessions.first?.draftAttachments ?? []
-                if recoveredInterruptedReply { persist() }
+                restoreComposer(from: sessions.first)
+            } else {
+                needsSave = !sessions.isEmpty
+                let liveIDs = Set(sessions.map(\.id))
+                sessions.append(contentsOf: stored.filter { !liveIDs.contains($0.id) })
+                sessions.sort(by: order)
             }
+            transcriptRevision &+= 1
+            needsSave = needsSave || recoveredInterruptedReply || localEditRevision != revision
         } catch {
             errorText = "读取本地会话失败：\(error.localizedDescription)"
         }
+    }
+
+    private func restoreComposer(from session: ChatSession?) {
+        restoringComposer = true
+        draft = session?.draft ?? ""
+        attachments = session?.draftAttachments ?? []
+        restoringComposer = false
+    }
+
+    private func syncComposer() {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        if sessions[index].draft != draft { sessions[index].draft = draft }
+        if sessions[index].draftAttachments != attachments { sessions[index].draftAttachments = attachments }
+    }
+
+    private func snapshot() -> [ChatSession] {
+        var values = sessions
+        if let currentID, let index = values.firstIndex(where: { $0.id == currentID }) {
+            values[index].draft = draft
+            values[index].draftAttachments = attachments
+        }
+        if let buffer = replyBuffer, let streamedReply,
+           let i = values.firstIndex(where: { $0.id == buffer.sessionID }),
+           let j = values[i].messages.lastIndex(where: { $0.id == streamedReply.id }) {
+            values[i].messages[j] = streamedReply
+        }
+        return values
     }
 
     private func order(_ lhs: ChatSession, _ rhs: ChatSession) -> Bool {
@@ -193,11 +288,13 @@ import Observation
 
     func newChat() {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
+        syncComposer()
+        localEditRevision &+= 1
         let session = ChatSession()
         sessions.insert(session, at: 0)
         currentID = session.id
-        draft = ""
-        attachments = []
+        restoreComposer(from: session)
+        transcriptRevision &+= 1
         errorText = nil
         persist()
     }
@@ -205,9 +302,11 @@ import Observation
     func open(_ id: UUID) {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         guard sessions.contains(where: { $0.id == id }) else { return }
+        syncComposer()
+        localEditRevision &+= 1
         currentID = id
-        draft = sessions.first(where: { $0.id == id })?.draft ?? ""
-        attachments = sessions.first(where: { $0.id == id })?.draftAttachments ?? []
+        restoreComposer(from: sessions.first(where: { $0.id == id }))
+        transcriptRevision &+= 1
         errorText = nil
     }
 
@@ -225,11 +324,13 @@ import Observation
 
     func delete(_ id: UUID) {
         guard !isImporting, !isGenerating, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        syncComposer()
+        localEditRevision &+= 1
         let removed = sessions.remove(at: i)
         if currentID == id {
             currentID = sessions.first?.id
-            draft = sessions.first?.draft ?? ""
-            attachments = sessions.first?.draftAttachments ?? []
+            restoreComposer(from: sessions.first)
+            transcriptRevision &+= 1
         }
         persist()
         Task {
@@ -244,7 +345,7 @@ import Observation
             .appendingPathComponent("AmoreChat-会话-\(UUID().uuidString).json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(sessions).write(to: url, options: .atomic)
+        try encoder.encode(snapshot()).write(to: url, options: .atomic)
         return url
     }
 
@@ -259,6 +360,7 @@ import Observation
         saveTask = nil
         // Join any already-enqueued checkpoint/final write before the atomic import.
         if let pending = archiveWriteTask { await pending.value }
+        syncComposer()
         let merged = result.merging(into: sessions)
         guard merged.sessions.count <= 10_000 else {
             throw DeepSeekImportError.unsafeArchive("合并后的会话过多")
@@ -269,19 +371,21 @@ import Observation
         sessions = merged.sessions.sorted(by: order)
         if currentID == nil, let first = sessions.first {
             currentID = first.id
-            draft = first.draft
-            attachments = first.draftAttachments
+            restoreComposer(from: first)
         }
+        transcriptRevision &+= 1
         return (merged.added, merged.duplicates)
     }
 
     func deleteAllSessions() {
         guard !isImporting && !isGenerating else { errorText = "请先停止生成或等待导入完成。"; return }
+        syncComposer()
+        localEditRevision &+= 1
         let previous = sessions
         currentID = nil
         sessions = []
-        draft = ""
-        attachments = []
+        restoreComposer(from: nil)
+        transcriptRevision &+= 1
         errorText = nil
         persist()
         Task {
@@ -334,39 +438,64 @@ import Observation
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        let selectedAttachments = attachments
-        if currentID == nil { newChat() }
-        guard let id = currentID else { return }
-        let message = ChatMessage(role: .user, content: text, attachments: selectedAttachments)
-        let history = (sessions.first(where: { $0.id == id })?.messages ?? []) + [message]
-        draft = ""; attachments = []; errorText = nil
-        append(message, to: id)
-        startResponse(in: id, history: history)
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch)
+        if currentID == nil {
+            let session = ChatSession()
+            sessions.insert(session, at: 0)
+            currentID = session.id
+        }
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let message = ChatMessage(role: .user, content: text, attachments: attachments)
+        let reply = ChatMessage(role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking, status: .streaming)
+        var session = sessions[index]
+        session.messages.append(contentsOf: [message, reply])
+        session.draft = ""; session.draftAttachments = []
+        session.updatedAt = .now
+        if session.title == "新对话", !text.isEmpty { session.title = String(text.prefix(24)) }
+        sessions[index] = session
+        sessions.sort(by: order)
+        restoreComposer(from: nil)
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options)
     }
 
     func retry() {
         guard !isImporting, !isGenerating, backendReady, let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        var history = sessions[index].messages
-        guard history.last?.role == .assistant, history.last?.status == .failed,
-              history.dropLast().last?.role == .user else { return }
-        history.removeLast()
-        errorText = nil
-        sessions[index].messages = history
-        startResponse(in: id, history: history)
+        guard sessions[index].messages.last?.role == .assistant,
+              sessions[index].messages.last?.status == .failed,
+              sessions[index].messages.dropLast().last?.role == .user else { return }
+        restartResponse(in: id, at: index)
     }
 
     func regenerate() {
         guard !isImporting, !isGenerating, backendReady, let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        var history = sessions[index].messages
-        guard history.last?.role == .assistant else { return }
-        history.removeLast()
-        guard history.last?.role == .user else { return }
-        sessions[index].messages = history
+        guard sessions[index].messages.last?.role == .assistant,
+              sessions[index].messages.dropLast().last?.role == .user else { return }
+        restartResponse(in: id, at: index)
+    }
+
+    private func restartResponse(in id: UUID, at index: Int) {
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch)
+        let old = sessions[index].messages[sessions[index].messages.count - 1]
+        let reply = ChatMessage(id: old.id, role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking,
+                                createdAt: old.createdAt, status: .streaming)
+        sessions[index].messages[sessions[index].messages.count - 1] = reply
+        sessions[index].updatedAt = .now
         errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
         persist()
-        startResponse(in: id, history: history)
+        startResponse(in: id, reply: reply, options: options)
     }
 
     /// Delete a suffix, not one arbitrary message from model-facing history.
@@ -378,6 +507,7 @@ import Observation
         let removed = Array(sessions[index].messages[offset...])
         sessions[index].messages.removeSubrange(offset...)
         sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
         persist()
         Task {
             for attachment in removed.flatMap(\.attachments) {
@@ -388,21 +518,23 @@ import Observation
 
     func stop() { streamTask?.cancel() }
 
-    private func startResponse(in id: UUID, history: [ChatMessage]) {
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch)
-        let reply = ChatMessage(role: .assistant, content: "",
-                                thinkingRequested: options.deepThinking, status: .streaming)
-        append(reply, to: id)
+    private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions) {
         isGenerating = true
         completedReplyText = nil
+        streamedReply = reply
         replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id)
         startStreamCheckpoints(for: reply.id)
+        let requestBackend = backend
         streamTask = Task {
+            // Publish the atomic user+placeholder transaction before any history
+            // copying, attachment decoding, request encoding or transport work.
+            await Task.yield()
             var status: MessageStatus = .complete
             var failure: MessageFailureReason?
             do {
-                let chunks = try await backend.stream(messages: history, options: options)
+                try Task.checkCancellation()
+                let history = Array((sessions.first(where: { $0.id == id })?.messages ?? []).dropLast())
+                let chunks = try await requestBackend.stream(messages: history, options: options)
                 for try await chunk in chunks {
                     try Task.checkCancellation()
                     receive(chunk)
@@ -433,12 +565,19 @@ import Observation
             }
             replyFlushTask?.cancel(); replyFlushTask = nil
             streamCheckpointTask?.cancel(); streamCheckpointTask = nil
+            if let i = sessions.firstIndex(where: { $0.id == id }),
+               let j = sessions[i].messages.lastIndex(where: { $0.id == reply.id }),
+               let streamedReply {
+                sessions[i].messages[j] = streamedReply
+            }
+            streamedReply = nil
             replyBuffer = nil
             isGenerating = false; streamTask = nil
             if let models = pendingServerModels {
                 pendingServerModels = nil
                 updateServerModels(models)
             }
+            if backendRefreshPending { refreshBackend() }
             persistImmediately()
         }
     }
@@ -475,6 +614,7 @@ import Observation
                 value.reasoning = (value.reasoning ?? "") + reasoning
             }
             if let duration = delta.reasoningDuration { value.reasoningDuration = duration }
+            if let sources = delta.sources { value.sources = sources }
         }
     }
 
@@ -492,19 +632,12 @@ import Observation
         }
     }
 
-    private func append(_ message: ChatMessage, to id: UUID) {
-        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
-        sessions[i].messages.append(message); sessions[i].updatedAt = .now
-        if message.role == .user && sessions[i].title == "新对话" && !message.content.isEmpty {
-            sessions[i].title = String(message.content.prefix(24))
-        }
-        sessions.sort(by: order); persist()
-    }
-
     private func mutateReply(_ replyID: UUID, in id: UUID, _ edit: (inout ChatMessage) -> Void) {
-        guard let i = sessions.firstIndex(where: { $0.id == id }),
-              let j = sessions[i].messages.firstIndex(where: { $0.id == replyID }) else { return }
-        edit(&sessions[i].messages[j]); sessions[i].updatedAt = .now
+        guard replyBuffer?.sessionID == id, streamedReply?.id == replyID else { return }
+        // Mutate only one assistant value. No nested sessions/messages COW,
+        // updatedAt changes or sidebar ordering work on each publication.
+        edit(&streamedReply!)
+        transcriptRevision &+= 1
     }
 
     /// Publishes in-memory deltas and waits for this snapshot and older writes.
@@ -538,7 +671,10 @@ import Observation
     }
 
     private func enqueueSnapshot() {
-        let snapshot = sessions
+        // Never let an early composer save overwrite history still being read.
+        guard didLoad else { return }
+        syncComposer()
+        let snapshot = snapshot()
         let previous = archiveWriteTask
         let archive = archive
         // Once enqueued a snapshot is never canceled. Explicitly join its predecessor

@@ -52,6 +52,8 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     /// nil identifies legacy/imported messages; infer only from their own nonempty reasoning.
     var thinkingRequested: Bool? = nil
     var reasoningDuration: TimeInterval? = nil
+    /// Explicit backend citations only; optional for archives predating source support.
+    var sources: [WebSource]? = nil
     var attachments: [ChatAttachment]
     let createdAt: Date
     var status: MessageStatus
@@ -95,6 +97,7 @@ struct ChatOptions: Sendable {
 enum BackendChunk: Sendable {
     case text(String)
     case reasoning(String)
+    case sources([WebSource])
 }
 
 /// Streams model text/reasoning from a selected user-provided service.

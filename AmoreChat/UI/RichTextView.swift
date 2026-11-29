@@ -5,94 +5,51 @@ import WebKit
 /// A deliberately small, offline Markdown renderer; unsupported LaTeX remains readable.
 struct RichTextView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.isReasoning == rhs.isReasoning
+        lhs.source == rhs.source && lhs.isReasoning == rhs.isReasoning && lhs.isStreaming == rhs.isStreaming
     }
     let source: String
     var isReasoning = false
+    var isStreaming = false
+    @State private var rendering = MessageRenderState()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var reasoningSize: CGFloat = 15.5
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { item in
-                switch item.element {
-                case .prose(let text): prose(text)
-                case .code(let language, let code): codeBlock(language, code)
-                case .table(let rows): table(rows)
-                case .math(let formula): formulaView(formula, display: true)
+            if let snapshot = rendering.snapshot {
+                ForEach(snapshot.blocks) { block in
+                    switch block.content {
+                    case .text(let text): prose(Text(text))
+                    case .blank: Spacer(minLength: 4).frame(height: 4)
+                    case .code(let language, let code, let highlighted):
+                        codeBlock(language, code, highlighted: highlighted)
+                    case .table(let rows, let columns): table(rows, columns: columns)
+                    case .formula(let input, let display, let html): formulaView(input, display: display, html: html)
+                    }
                 }
             }
+            // A first render and every append stay readable while the actor prepares Markdown.
+            // Never clear a valid snapshot to show a placeholder or spinner.
+            let pending = rendering.snapshot == nil ? source : rendering.tail
+            if !pending.isEmpty { prose(Text(verbatim: pending)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: source, initial: true) { _, value in
+            rendering.update(source: value, isStreaming: isStreaming)
+        }
+        .onChange(of: isStreaming) { _, value in
+            rendering.update(source: source, isStreaming: value)
+        }
+        .onAppear { rendering.update(source: source, isStreaming: isStreaming) }
+        .onDisappear { rendering.stop() }
     }
 
-    private enum Block { case prose(String), code(String, String), table([[String]]), math(String) }
-    private var blocks: [Block] {
-        let lines = source.components(separatedBy: "\n")
-        var result: [Block] = [], paragraph: [String] = [], index = 0
-        func flush() {
-            if !paragraph.isEmpty { result.append(.prose(paragraph.joined(separator: "\n"))); paragraph = [] }
-        }
-        while index < lines.count {
-            let line = lines[index], trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                flush(); let fence = String(trimmed.prefix(3)), language = String(trimmed.dropFirst(3))
-                index += 1; var code: [String] = []
-                while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
-                    code.append(lines[index]); index += 1
-                }
-                result.append(.code(language, code.joined(separator: "\n")))
-                if index < lines.count { index += 1 }
-            } else if index + 1 < lines.count, line.contains("|"), isRule(lines[index + 1]) {
-                flush(); var rows = [cells(line)]; index += 2
-                while index < lines.count && lines[index].contains("|") {
-                    rows.append(cells(lines[index])); index += 1
-                }
-                result.append(.table(rows))
-            } else if trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
-                flush(); let opener = trimmed.hasPrefix("$$") ? "$$" : "\\["
-                let closer = opener == "$$" ? "$$" : "\\]"
-                var math = String(trimmed.dropFirst(opener.count)); index += 1
-                while !math.hasSuffix(closer) && index < lines.count {
-                    math += "\n" + lines[index]; index += 1
-                }
-                if math.hasSuffix(closer) { math = String(math.dropLast(closer.count)) }
-                result.append(.math(math.trimmingCharacters(in: .whitespacesAndNewlines)))
-            } else { paragraph.append(line); index += 1 }
-        }
-        flush(); return result
+    private func prose(_ text: Text) -> some View {
+        text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
+            .lineSpacing(isReasoning ? 6 : 8)
+            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    private func cells(_ line: String) -> [String] {
-        var text = line.trimmingCharacters(in: .whitespaces)
-        if text.hasPrefix("|") { text.removeFirst() }
-        if text.hasSuffix("|") { text.removeLast() }
-        return text.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-    }
-    private func isRule(_ line: String) -> Bool {
-        let columns = cells(line)
-        return !columns.isEmpty && columns.allSatisfy {
-            let value = $0.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "")
-            return value.count >= 3 && value.allSatisfy { $0 == "-" }
-        }
-    }
-    @ViewBuilder private func prose(_ text: String) -> some View {
-        let pattern = #"(?<!\\)\$([^$\n]+)\$|\\\((.+?)\\\)"#
-        let regex = try? NSRegularExpression(pattern: pattern)
-        ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { item in
-            let line = item.element
-            let range = NSRange(line.startIndex..<line.endIndex, in: line)
-            if let regex, regex.firstMatch(in: line, range: range) != nil {
-                formulaView(line, display: false)
-            } else if !line.isEmpty {
-                Text((try? AttributedString(markdown: line)) ?? AttributedString(line))
-                    .font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
-                    .lineSpacing(isReasoning ? 6 : 8)
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            } else { Spacer(minLength: 4).frame(height: 4) }
-        }
-    }
-    private func codeBlock(_ language: String, _ code: String) -> some View {
+    private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language.isEmpty ? "代码" : language).font(.caption).foregroundStyle(.secondary)
@@ -101,20 +58,20 @@ struct RichTextView: View, Equatable {
                     .accessibilityLabel("复制代码")
             }.padding(.horizontal, 12).padding(.vertical, 8)
             ScrollView(.horizontal) {
-                Text(CodeHighlighter.render(code, language: language))
+                Text(highlighted)
                     .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false).padding(12)
             }
         }.background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
-    private func table(_ rows: [[String]]) -> some View {
+    private func table(_ rows: [[AttributedString]], columns: Int) -> some View {
         ScrollView(.horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(rows.indices, id: \.self) { row in
                     GridRow {
-                        ForEach(0..<(rows.map(\.count).max() ?? 0), id: \.self) { column in
-                            let cell = column < rows[row].count ? rows[row][column] : ""
-                            Text((try? AttributedString(markdown: cell)) ?? AttributedString(cell))
+                        ForEach(0..<columns, id: \.self) { column in
+                            let cell = column < rows[row].count ? rows[row][column] : AttributedString("")
+                            Text(cell)
                                 .font(.subheadline).frame(minWidth: 70, alignment: .leading)
                                 .padding(9).background(row == 0 ? ChatTheme.accentWash : ChatTheme.surface)
                                 .overlay(alignment: .bottom) { ChatTheme.line.frame(height: 0.5) }
@@ -124,8 +81,8 @@ struct RichTextView: View, Equatable {
             }.clipShape(RoundedRectangle(cornerRadius: 10))
         }.accessibilityLabel("表格，共\(rows.count)行")
     }
-    @ViewBuilder private func formulaView(_ input: String, display: Bool) -> some View {
-        if let html = MathMarkup.html(input, display: display) {
+    @ViewBuilder private func formulaView(_ input: String, display: Bool, html: String?) -> some View {
+        if let html {
             MathWebView(html: html).frame(height: display ? 72 : 42)
                 .accessibilityLabel("数学公式：\(input)")
         } else {
@@ -158,7 +115,14 @@ private struct MathWebView: UIViewRepresentable {
 }
 
 /// Only a documented subset is converted. No remote assets, scripts, or raw HTML enter the view.
-private enum MathMarkup {
+enum MathMarkup {
+    private static let inlineMath = try? NSRegularExpression(pattern: #"(?<!\\)\$([^$\n]+)\$|\\\((.+?)\\\)"#)
+
+    static func containsInlineMath(_ input: String) -> Bool {
+        guard input.contains("$") || input.contains("\\(") else { return false }
+        return inlineMath?.firstMatch(in: input, range: NSRange(input.startIndex..<input.endIndex, in: input)) != nil
+    }
+
     static func escape(_ value: String) -> String {
         value.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -167,7 +131,7 @@ private enum MathMarkup {
             .replacingOccurrences(of: "'", with: "&#39;")
     }
     static func html(_ input: String, display: Bool) -> String? {
-        let regex = try? NSRegularExpression(pattern: #"(?<!\\)\$([^$\n]+)\$|\\\((.+?)\\\)"#)
+        let regex = inlineMath
         let rendered: String
         if display {
             var parser = Parser(input)

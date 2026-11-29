@@ -75,7 +75,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BackendAuthStore.self) private var backend
-    @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 16
 
     private var appearanceMode: AppearanceMode { AppearanceMode(storedValue: appearance) }
     private var displayTextSize: DynamicTypeSize {
@@ -322,61 +321,8 @@ struct RootView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Button { setSidebar(!sidebarOpen) } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Capsule().frame(width: 17, height: 1.65)
-                    Capsule().frame(width: 9, height: 1.65)
-                }
-                .frame(width: 44, height: 44)
-                .background(ChatTheme.surface, in: Circle())
-                .overlay { Circle().strokeBorder(ChatTheme.line.opacity(0.68), lineWidth: 0.5) }
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("打开历史对话")
-            .accessibilityIdentifier("root.sidebar.open")
-            if !controller.messages.isEmpty {
-                Button { modelSettingsOpen = true } label: {
-                    Text(controller.sessions.first(where: { $0.id == controller.currentID })?.title ?? "新对话")
-                        .font(.system(size: headerTitleSize, weight: .regular)).lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("点按选择模型")
-                .accessibilityIdentifier("root.model.select")
-            } else {
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 1) {
-                Button {
-                    readerMuted.toggle()
-                    if readerMuted { reader.stop() }
-                } label: {
-                    Image(systemName: readerMuted ? "speaker.slash" : "speaker.wave.2")
-                        .font(.system(size: 19))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(readerMuted ? "开启朗读" : "静音朗读")
-                .accessibilityIdentifier("root.reader.mute")
-                Button { controller.newChat() } label: {
-                    Image(systemName: "plus.message")
-                        .font(.system(size: 20))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("新建对话")
-                .accessibilityIdentifier("root.chat.new")
-            }
-            .buttonStyle(.plain)
-            .background(ChatTheme.surface, in: Capsule())
-            .overlay { Capsule().strokeBorder(ChatTheme.line.opacity(0.68), lineWidth: 0.5).allowsHitTesting(false) }
-        }
-        .foregroundStyle(ChatTheme.text)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
+                       onSidebar: { setSidebar(!sidebarOpen) },
+                       onModels: { modelSettingsOpen = true })
     }
 }
