@@ -20,7 +20,10 @@ struct WebSource: Codable, Equatable, Identifiable, Sendable {
             guard let url = safeURL(source.url) else { continue }
             let value = url.absoluteString
             guard seen.insert(value).inserted else { continue }
-            let title = source.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = source.title.map { raw in
+                let scalars = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(512)
+                return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             result.append(WebSource(url: value, title: title?.isEmpty == false ? title : nil))
             if result.count == 64 { break }
         }
@@ -29,7 +32,7 @@ struct WebSource: Codable, Equatable, Identifiable, Sendable {
 
     private static func safeURL(_ value: String) -> URL? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty,
+        guard !text.isEmpty, text.utf8.count <= 4096,
               !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !text.contains("\\"),
               var parts = URLComponents(string: text),

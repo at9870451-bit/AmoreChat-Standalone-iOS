@@ -19,7 +19,7 @@ struct RichTextView: View, Equatable {
             if let snapshot = rendering.snapshot {
                 ForEach(snapshot.blocks) { block in
                     switch block.content {
-                    case .text(let text): prose(Text(text))
+                    case .text(let text): prose(Text(text) + Text(verbatim: inlineTail(for: block)))
                     case .blank: Spacer(minLength: 4).frame(height: 4)
                     case .code(let language, let code, let highlighted):
                         codeBlock(language, code, highlighted: highlighted)
@@ -30,7 +30,7 @@ struct RichTextView: View, Equatable {
             }
             // A first render and every append stay readable while the actor prepares Markdown.
             // Never clear a valid snapshot to show a placeholder or spinner.
-            let pending = rendering.snapshot == nil ? source : rendering.tail
+            let pending = rendering.snapshot == nil ? source : (canAppendTailInline ? "" : rendering.tail)
             if !pending.isEmpty { prose(Text(verbatim: pending)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -42,6 +42,16 @@ struct RichTextView: View, Equatable {
         }
         .onAppear { rendering.update(source: source, isStreaming: isStreaming) }
         .onDisappear { rendering.stop() }
+    }
+
+    private var canAppendTailInline: Bool {
+        guard !rendering.tail.isEmpty, let last = rendering.snapshot?.blocks.last else { return false }
+        if case .text = last.content { return true }
+        return false
+    }
+
+    private func inlineTail(for block: MessageRenderSnapshot.Block) -> String {
+        canAppendTailInline && rendering.snapshot?.blocks.last?.id == block.id ? rendering.tail : ""
     }
 
     private func prose(_ text: Text) -> some View {
