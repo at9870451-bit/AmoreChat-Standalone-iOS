@@ -39,7 +39,12 @@ import CryptoKit
     private(set) var webSearchEnabled = false
     var isGenerating = false
     var isLoading = true
-    var canRetry: Bool { backendReady && !isGenerating && messages.last?.status == .failed && messages.last?.role == .assistant }
+    var canRetry: Bool {
+        guard backendReady, !isGenerating, let latest = storedMessages.last else { return false }
+        return latest.status == .failed && latest.role == .assistant
+    }
+    /// Busy/readiness only; row views already own a stable message and need no history search.
+    var messageActionsAvailable: Bool { canStartMessageAction }
     private var canStartMessageAction: Bool {
         backendReady && !isGenerating && !isLoading && !isImporting && !isAttachingFile
     }

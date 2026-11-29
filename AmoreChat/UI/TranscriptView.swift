@@ -23,16 +23,15 @@ struct TranscriptView: View {
         let sessionID: UUID?
         let jump: HistoryJump?
     }
-    private var visibleMessages: ArraySlice<ChatMessage> {
-        controller.storedMessages.suffix(visibleLimit)
-    }
 
     var body: some View {
+        let storedMessages = controller.storedMessages
+        let latestID = storedMessages.last?.id
         GeometryReader { viewport in
             ZStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        if controller.storedMessages.count > visibleLimit {
+                        if storedMessages.count > visibleLimit {
                             Button("加载更早的消息") {
                                 followsLatest = false
                                 visibleLimit += 80
@@ -40,9 +39,9 @@ struct TranscriptView: View {
                             .font(.footnote).foregroundStyle(ChatTheme.accent)
                             .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        ForEach(visibleMessages) { message in
+                        ForEach(storedMessages.suffix(visibleLimit)) { message in
                             MessageHost(controller: controller, stored: message,
-                                        isLast: controller.storedMessages.last?.id == message.id,
+                                        isLast: latestID == message.id,
                                         onReadAloud: onReadAloud)
                                 .id(message.id)
                         }
@@ -50,8 +49,8 @@ struct TranscriptView: View {
                     .scrollTargetLayout()
                     .frame(maxWidth: 780).frame(maxWidth: .infinity)
                     .padding(.leading, 23).padding(.trailing, 20)
-                    .padding(.top, controller.storedMessages.isEmpty ? 0 : 28)
-                    .padding(.bottom, controller.storedMessages.isEmpty ? 0 : 22)
+                    .padding(.top, storedMessages.isEmpty ? 0 : 28)
+                    .padding(.bottom, storedMessages.isEmpty ? 0 : 22)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
                         // Markdown swaps, reasoning fold and streaming text can change
                         // height independently of the network revision. Follow actual layout.
@@ -78,7 +77,7 @@ struct TranscriptView: View {
                     if userInteracting { followsLatest = isAtBottom }
                 }
 
-                if controller.storedMessages.isEmpty {
+                if storedMessages.isEmpty {
                     VStack(spacing: 22) {
                         WhaleMark(size: 34)
                         Text("你好，有什么我能帮你的吗？")
@@ -94,7 +93,7 @@ struct TranscriptView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !nearBottom && !controller.storedMessages.isEmpty {
+                if !nearBottom && !storedMessages.isEmpty {
                     Button {
                         followsLatest = true
                         userInteracting = false
@@ -175,11 +174,6 @@ struct TranscriptView: View {
 /// Observe the live assistant at row scope, never by copying the whole conversation.
 @MainActor
 private struct MessageHost: View {
-    @State private var speechText: SpeechRequest?
-    private struct SpeechRequest: Identifiable {
-        let id = UUID()
-        let text: String
-    }
     @Bindable var controller: ChatController
     let stored: ChatMessage
     let isLast: Bool
@@ -188,7 +182,6 @@ private struct MessageHost: View {
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
         MessageRow(message: message, onReadAloud: onReadAloud,
-                   onAPISpeech: { speechText = SpeechRequest(text: message.content) },
                    onDeleteFrom: { controller.deleteFromMessage(message.id) },
                    onRegenerate: { controller.regenerate() },
                    onContinue: { controller.continueResponse(message.id) },
@@ -196,19 +189,12 @@ private struct MessageHost: View {
                    canRegenerate: isLast && controller.backendReady && !controller.isGenerating
                        && message.role == .assistant,
                    showContinue: isLast && message.role == .assistant && message.status == .failed,
-                   canContinue: controller.canContinueResponse(message.id),
-                   canReexecute: controller.canReexecuteMessage(message.id))
+                   canContinue: isLast && message.role == .assistant && message.status == .failed
+                       && controller.canContinueResponse(message.id),
+                   canReexecute: message.role == .user && controller.messageActionsAvailable
+                       && (!message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                           || !message.attachments.isEmpty))
             .equatable()
-            .sheet(item: $speechText) { request in
-                NavigationStack {
-                    MediaToolsView(controller: controller, initialKind: .speech, initialText: request.text)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("完成") { speechText = nil }
-                            }
-                        }
-                }
-            }
     }
 }
 
@@ -220,7 +206,6 @@ private struct MessageRow: View, Equatable {
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
-    let onAPISpeech: () -> Void
     let onDeleteFrom: () -> Void
     let onRegenerate: () -> Void
     let onContinue: () -> Void
@@ -438,10 +423,6 @@ private struct MessageRow: View, Equatable {
                 .accessibilityIdentifier("message.reexecute")
                 .accessibilityHint("从这条消息创建新对话分支，原会话保留")
         } else {
-            if !message.content.isEmpty {
-                Button("用 API 生成语音", systemImage: "waveform", action: onAPISpeech)
-                    .accessibilityHint("打开语音工具，确认费用后才会调用接口")
-            }
             if showContinue {
                 Button("继续", systemImage: "play.fill", action: onContinue).disabled(!canContinue)
             }

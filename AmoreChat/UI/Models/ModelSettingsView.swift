@@ -1,77 +1,11 @@
 import SwiftUI
 
-/// One navigation home for all capabilities. Stores and request protocols stay separate.
-@MainActor
-struct ModelSettingsView: View {
-    let controller: ChatController
-    private let showsTools: Bool
-    @Environment(\.dismiss) private var dismiss
-    @State private var category: ModelManagementCategory
-
-    init(controller: ChatController, initialCategory: ModelManagementCategory = .chat,
-         showsTools: Bool = true) {
-        self.controller = controller
-        self.showsTools = showsTools
-        _category = State(initialValue: initialCategory)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            categories
-            Group {
-                if let kind = category.mediaKind {
-                    MediaServicesView(controller: controller, kind: kind, showsTools: showsTools)
-                        .id(kind)
-                } else {
-                    ChatModelSettingsContent(controller: controller)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(ChatTheme.settingsBackground.ignoresSafeArea())
-        .navigationTitle("添加模型 / 服务商")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("关闭") { dismiss() }
-                    .accessibilityIdentifier("model.close")
-            }
-        }
-    }
-
-    private var categories: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(ModelManagementCategory.allCases) { value in
-                    Button { category = value } label: {
-                        Text(value.title)
-                            .font(.subheadline.weight(category == value ? .semibold : .regular))
-                            .foregroundStyle(category == value ? ChatTheme.accent : ChatTheme.text)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background(category == value ? ChatTheme.accentWash : ChatTheme.surface, in: Capsule())
-                            .overlay { Capsule().strokeBorder(category == value ? ChatTheme.accent.opacity(0.5) : ChatTheme.line, lineWidth: 0.6) }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(value.title)
-                    .accessibilityValue(category == value ? "当前分类" : "未选择")
-                    .accessibilityAddTraits(category == value ? .isSelected : [])
-                    .accessibilityIdentifier("model.category.\(value.rawValue)")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .scrollIndicators(.hidden)
-        .accessibilityIdentifier("model.categories")
-    }
-}
-
 /// BYOK model configuration for the standalone app. All stored data and credentials
 /// go through ModelCatalog; this view never persists an API key itself.
 @MainActor
-private struct ChatModelSettingsContent: View {
+struct ModelSettingsView: View {
     let controller: ChatController
+    @Environment(\.dismiss) private var dismiss
 
     @State private var catalog = ModelCatalog.shared
     @Environment(BackendAuthStore.self) private var backend
@@ -171,7 +105,13 @@ private struct ChatModelSettingsContent: View {
             }
         }
         .background(ChatTheme.canvas.ignoresSafeArea())
+        .navigationTitle("模型与服务商")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("关闭") { dismiss() }
+                    .accessibilityIdentifier("model.close")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     editor = EditorRequest(profile: nil)

@@ -43,9 +43,6 @@ struct BackendGateView: View {
         }
         .environment(auth)
         .task { await auth.start() }
-        .task(id: auth.currentAccessToken) {
-            await MediaServiceStore.shared.refreshServerModels(token: auth.isSignedIn && !auth.isTestMode ? auth.currentAccessToken : nil)
-        }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
         }

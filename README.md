@@ -4,6 +4,10 @@
 
 ## 当前可用
 
+- 0.5.18：按用户最新要求撤下外部图片生成、API 配音、API 识别和分轮语音对话，删除对应网络客户端、录放工具、配置页和分类导航，启动不再请求媒体目录。「添加模型」恢复纯聊天。系统 SpeechInput、系统朗读、本机头像、照片/文件附件、完整历史、Skills、思考/搜索、继续/重新执行与局部复制保留；不删除旧 GeneratedMedia 或 Keychain 数据。消息列表一次读取稳定历史，操作按钮使用当前行值而非逐帧扫描整段历史，最新失败行才计算继续条件；兼容快照 API 仍保留。只做设备编译与包体验证，不声称真机性能已验收。
+
+### 历史版本（0.5.16/17 的媒体接入已撤下）
+
 - 0.5.17：将「语音与图片接口」「图片生成与语音工具」统一到「添加模型 / 服务商」。同一页面分类管理聊天模型、图片生成、语音合成、语音识别，每种媒体分类内可选择服务器/自有接口、添加编辑配置并打开相应工具；工具内配置按钮返回对应分类。设置页移除两个分散媒体项，输入栏和消息配音快捷入口保留。仅调整前端导航，不迁移已有配置或 Keychain，不改后端、额度、CDN、聊天或生成文件，不自动触发媒体调用。
 
 - 0.5.16：新增独立图片生成、文字配音和语音识别接口，支持后台服务器配置与自己的 OpenAI 兼容 HTTPS API，密钥只存 Keychain。设置页和输入栏加号均有入口；长按 AI 回复可「用 API 生成语音」，系统朗读不自动变成付费调用。分轮语音对话为手动录音→确认识别→编辑并发送到原会话→可选合成真实回复，不是实时双向通话。每次媒体调用确认费用，服务器按配置固定额度结算，不伪造供应商 Token；生成结果仅本机保存，服务器内存转发、不记录内容，不自动重试或抓远程图片链接。尚未配置专用媒体接口时明确禁用；未做真实供应商媒体生成或真机录放验收。
@@ -50,7 +54,7 @@
 
 ## 构建
 
-需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.17`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
+需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.18`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
 
 项目结构：`AmoreChat/App.swift` App 入口与导航；`Core/ChatModels.swift` 数据与后端协议；`Core/ChatController.swift` 状态与流式生命周期；`Core/ChatArchive.swift` 本地原子持久化；`Core/SpeechInput.swift` 原生语音服务；`UI/` 全部独立 SwiftUI 组件。原创应用图标由 `scripts/make_icon.py` 生成。
 
