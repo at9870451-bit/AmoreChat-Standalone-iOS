@@ -117,11 +117,15 @@ private final class AuthProbeProtocol: URLProtocol, @unchecked Sendable {
         }
         let rotatedSaved = try saved(expired: true), rotated = BackendAuthStore(client: client(), persistence: rotatedSaved)
         await rotated.start()
+        guard let liveAuthorization = rotated.chatAuthorization else { throw Failure(code: 15) }
+        let chatPreflight = Task { try await liveAuthorization.accessToken() }
         let simultaneous = Task { await rotated.loadServerModels() }
         try await wait(9) { AuthProbeProtocol.count("/refresh") == 1 }
         try require(rotatedSaved.credentials?.refreshPending == true, 10)
         AuthProbeProtocol.release(.json(200, authJSON))
         await simultaneous.value
+        let chatToken = try await chatPreflight.value
+        try require(chatToken == "new-access", 16)
         try await wait(11) { rotated.canUseServer }
         try require(AuthProbeProtocol.count("/refresh") == 1 && rotatedSaved.credentials?.refreshToken == "new-refresh"
             && rotatedSaved.credentials?.accessToken == "new-access" && rotatedSaved.credentials?.refreshPending == false, 12)
@@ -136,6 +140,6 @@ private final class AuthProbeProtocol: URLProtocol, @unchecked Sendable {
         AuthProbeProtocol.release(.json(200, authJSON))
         try await Task.sleep(for: .milliseconds(80))
         try require(late.user == nil && late.currentAccessToken == nil && lateSaved.credentials == nil && !late.isSignedIn, 14)
-        print("native_auth_selfcheck cases=5 passed=5 network=intercepted credentials=synthetic-only simulator=false")
+        print("native_auth_selfcheck cases=5 passed=5 chatPreflightRotation=true network=intercepted credentials=synthetic-only simulator=false")
     }
 }

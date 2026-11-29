@@ -55,6 +55,11 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
   "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
   "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
+  "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
   "$ROOT/scripts/native_auth_selfcheck.swift" -o "$WORK/native-auth-selfcheck"
 "$WORK/native-auth-selfcheck"
 
@@ -83,3 +88,24 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift" \
   "$ROOT/scripts/native_context_selfcheck.swift" -o "$WORK/native-context-selfcheck"
 "$WORK/native-context-selfcheck"
+
+# Native user-bubble paging; this is not a SwiftUI geometry screenshot test.
+xcrun --sdk macosx swiftc -O -D USER_BUBBLE_SYNTHETIC \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/UI/VisibleMessageWindow.swift" \
+  "$ROOT/AmoreChat/UI/UserMessageBubblePaging.swift" \
+  "$ROOT/Tests/UserMessageBubbleSynthetic.swift" -o "$WORK/native-bubble-selfcheck"
+"$WORK/native-bubble-selfcheck"
+
+# Production failure classification and no-output-only authorization recovery.
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
+  "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
+  "$ROOT/scripts/native_chat_auth_selfcheck.swift" -o "$WORK/native-chat-auth-selfcheck"
+"$WORK/native-chat-auth-selfcheck"

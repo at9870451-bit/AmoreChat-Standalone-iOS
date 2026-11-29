@@ -73,6 +73,8 @@ struct OpenAICompatibleBackend: ChatBackend {
                         continuation.finish(throwing: CancellationError())
                     } else if (error as? URLError)?.code == .timedOut {
                         continuation.finish(throwing: AdapterError.networkTimeout)
+                    } else if let failure = error as? ChatHTTPFailure {
+                        continuation.finish(throwing: failure)
                     } else if let safe = error as? AdapterError {
                         continuation.finish(throwing: safe)
                     } else {
@@ -285,6 +287,10 @@ struct OpenAICompatibleBackend: ChatBackend {
                 guard data.count < 16 * 1_024 else { break }
                 data.append(byte)
             }
+            if let failure = ChatHTTPFailurePolicy.classify(status: http.statusCode,
+                mediaType: http.value(forHTTPHeaderField: "Content-Type"), data: data, isServer: acceptsSkillReceipts) {
+                throw failure
+            }
             throw responseError(data: data, status: http.statusCode)
         }
         let mediaType = http.value(forHTTPHeaderField: "Content-Type")?
@@ -300,6 +306,8 @@ struct OpenAICompatibleBackend: ChatBackend {
                 data.append(byte)
             }
             try Task.checkCancellation()
+            if let failure = ChatHTTPFailurePolicy.classify(status: http.statusCode, mediaType: mediaType,
+                data: data, isServer: acceptsSkillReceipts) { throw failure }
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { throw AdapterError.invalidResponse }
             var state = CompletionState()
@@ -311,6 +319,8 @@ struct OpenAICompatibleBackend: ChatBackend {
             }
             return
         }
+        if let failure = ChatHTTPFailurePolicy.classify(status: http.statusCode, mediaType: mediaType,
+            data: Data(), isServer: acceptsSkillReceipts) { throw failure }
         guard mediaType == "text/event-stream" else { throw AdapterError.invalidResponse }
         var parser = SSEParser()
         var state = CompletionState()
@@ -560,13 +570,13 @@ private enum AdapterError: LocalizedError, ChatFailureClassifying {
         case .unsupportedToolCall: .unsupportedTool
         case .busy: .busy
         case .contextLimit: .contextLimit
-        case .invalidKey: .authentication
+        case .invalidKey: .providerAuthentication
         case .unavailableModel: .unavailable
         case .interrupted, .networkFailure: .interrupted
         case .networkTimeout, .upstreamTimeout: .timedOut
         case .invalidResponse: .invalidResponse
         case .http(let status):
-            status == 401 || status == 403 ? .authentication : .requestFailed
+            status == 401 || status == 403 ? .accessDenied : .requestFailed
         default: .requestFailed
         }
     }

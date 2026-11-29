@@ -95,7 +95,7 @@ struct RootView: View {
         .task {
             // Make the user-managed destination available in Files on first launch.
             await Task.detached(priority: .utility) { _ = try? ImportFolder.directory() }.value
-            controller.setServerAccessToken(backend.currentAccessToken)
+            controller.setServerChatAuthorization(backend.chatAuthorization)
             await backend.loadServerModels()
             if backend.isSignedIn, backend.serverModelsError == nil, !backend.isTestMode {
                 controller.updateServerModels(backend.serverModels)
@@ -105,18 +105,13 @@ struct RootView: View {
             guard backend.isSignedIn, backend.serverModelsError == nil, !backend.isTestMode else { return }
             controller.updateServerModels(models)
         }
-        .onChange(of: backend.currentAccessToken) { _, token in
-            // Same-account rotation may temporarily withhold a token while the
-            // in-flight request is already authenticated. Install it at the turn boundary.
-            if controller.isGenerating, backend.isSignedIn, backend.user != nil,
-               backend.authStatus == .validating || backend.authStatus == .online { return }
-            controller.setServerAccessToken(token)
+        .onChange(of: backend.user?.id) { _, _ in
+            controller.setServerChatAuthorization(backend.chatAuthorization)
         }
-        .onChange(of: backend.user?.id) { oldID, newID in
-            if oldID != newID { controller.setServerAccessToken(backend.currentAccessToken) }
+        .onChange(of: backend.sessionRevision) { _, _ in
+            controller.setServerChatAuthorization(backend.chatAuthorization)
         }
         .onChange(of: controller.isGenerating) { wasGenerating, isGenerating in
-            if wasGenerating && !isGenerating { controller.setServerAccessToken(backend.currentAccessToken) }
             if wasGenerating && !isGenerating && !backend.isTestMode && scenePhase == .active {
                 Task { await backend.refreshUser() }
             }

@@ -278,7 +278,6 @@ private struct MessageRow: View, Equatable {
         let title: String
     }
     @State private var reasoningOpen = false
-    @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var reasoningLabelSize: CGFloat = 15.5
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @Environment(MessageFeedbackStore.self) private var feedback
@@ -348,19 +347,8 @@ private struct MessageRow: View, Equatable {
                 if !message.content.isEmpty {
                     Group {
                         if isUser {
-                            RichTextView(source: message.content, isPlainText: true)
+                            UserMessageBubble(source: message.content)
                                 .equatable()
-                                .font(.system(size: messageSize, weight: .regular))
-                                // One long-press menu owns this bubble. Partial selection
-                                // uses its native selection page instead of competing gestures.
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 15)
-                                .padding(.vertical, 11)
-                                .background(ChatTheme.raised, in: UnevenRoundedRectangle(
-                                    topLeadingRadius: 23, bottomLeadingRadius: 23,
-                                    bottomTrailingRadius: 5, topTrailingRadius: 23))
-                                .frame(maxWidth: 300, alignment: .trailing)
-                                .accessibilityIdentifier("message.user.bubble")
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming)
                                 .equatable()
@@ -385,7 +373,10 @@ private struct MessageRow: View, Equatable {
                 if !isUser, message.status == .failed {
                     recoveryActions
                 }
-                if !isUser {
+                // Empty failed replies already have their real error/recovery row.
+                // Do not reserve a second 44-point toolbar containing only a Spacer.
+                if !isUser && (!message.content.isEmpty ||
+                    (canRegenerate && message.status == .complete)) {
                     HStack(spacing: 19) {
                         if !message.content.isEmpty {
                             Menu {

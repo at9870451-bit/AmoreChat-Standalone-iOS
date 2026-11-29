@@ -55,6 +55,7 @@ import CryptoKit
     private(set) var uploadImageLimitBytes: Int64 = .max
     var errorText: String?
     private(set) var serverAccessToken: String?
+    @ObservationIgnored private var serverChatAuthorization: ServerChatAuthorization?
     var backendReady: Bool { backend.isConfigured }
     var selectedModelName: String? { injectedBackend ? injectedModelName : catalog.active?.label }
     var supportsThinking: Bool { backendReady && backend.supportsThinking }
@@ -142,7 +143,18 @@ import CryptoKit
             routeMissing = availableServerModels.map { models in
                 !models.contains { String($0.id) == profile.modelID && profile.serverModelName == $0.model }
             } ?? false
-            if !routeMissing, let token = serverAccessToken, !token.isEmpty {
+            var serverProfile = profile
+            serverProfile.baseURL = BackendConfig.apiURL("/api/v1/ai").absoluteString
+            serverProfile.appendV1 = false
+            if !routeMissing, let authorization = serverChatAuthorization {
+                let session = modelSession
+                let configuredProfile = serverProfile
+                backend = AuthorizedServerChatBackend(authorization: authorization,
+                    supportsThinking: configuredProfile.allowsThinking, supportsWebSearch: configuredProfile.allowsWebSearch,
+                    makeBackend: { token in OpenAICompatibleBackend(profile: configuredProfile, apiKey: token, session: session) })
+            } else if !routeMissing, let token = serverAccessToken, !token.isEmpty {
+                // Compatibility seam for transport-isolated tests. Production binds
+                // the live account above instead of retaining a static JWT here.
                 backend = OpenAICompatibleBackend(profile: profile, apiKey: token, session: modelSession)
             } else {
                 backend = UnconfiguredBackend()
@@ -217,6 +229,22 @@ import CryptoKit
         guard !isGenerating else { pendingServerModels = models; return }
         availableServerModels = models
         catalog.reconcileServerModels(models)
+        if catalog.active?.provider == .amoreServer { refreshBackend() }
+    }
+
+    func setServerChatAuthorization(_ authorization: ServerChatAuthorization?) {
+        let previous = serverChatAuthorization?.identity
+        let next = authorization?.identity
+        guard previous != next else { return }
+        serverChatAuthorization = authorization
+        serverAccessToken = nil
+        // Revocation/account replacement cancels this generation; an ordinary
+        // same-account access-token rotation keeps the stable identity untouched.
+        if isGenerating, previous != nil || next != nil {
+            interruptResponse(reason: .cancelled,
+                message: "账户已变化，已停止旧请求；本机聊天和附件仍保留。")
+        }
+        guard !injectedBackend else { return }
         if catalog.active?.provider == .amoreServer { refreshBackend() }
     }
 

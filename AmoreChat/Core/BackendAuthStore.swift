@@ -28,6 +28,7 @@ final class BackendAuthStore {
     @ObservationIgnored private let persistence: any AuthSessionPersistence
     private var credentials: AuthSessionCredentials?
     @ObservationIgnored private var generation: UInt64 = 0
+    private(set) var sessionRevision: UInt64 = 0
     @ObservationIgnored private var refreshTask: Task<BackendAuthResponse, Error>?
     @ObservationIgnored private var refreshID: UUID?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
@@ -90,6 +91,85 @@ final class BackendAuthStore {
         }
     }
     var displayUsername: String { user?.username ?? "" }
+
+    /// Identity binding, not a cached bearer. Every server chat asks this store
+    /// for a currently usable token, so a recreated SwiftUI view cannot leave
+    /// an obsolete access token captured in a model adapter.
+    var chatAuthorization: ServerChatAuthorization? {
+        guard let user, isSignedIn else { return nil }
+        let identity = ServerChatIdentity(userID: user.id, generation: generation)
+        return ServerChatAuthorization(identity: identity,
+            accessToken: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.chatAccessToken(for: identity)
+            }, recoverAfterRejection: { [weak self] rejected in
+                guard let self else { throw CancellationError() }
+                return try await self.recoverChatToken(rejected, for: identity)
+            })
+    }
+
+    private func requireChatIdentity(_ identity: ServerChatIdentity) throws {
+        guard identity.generation == generation, user?.id == identity.userID, isSignedIn,
+              credentials?.userID == nil || credentials?.userID == identity.userID else { throw CancellationError() }
+    }
+
+    private func chatAccessToken(for identity: ServerChatIdentity) async throws -> String {
+        try requireChatIdentity(identity)
+        do {
+            let token = try await tokenForRequest()
+            try Task.checkCancellation()
+            try requireChatIdentity(identity)
+            guard !requiresReauthentication, credentials?.accessToken == token else {
+                throw ChatHTTPFailure.serverUnauthorized
+            }
+            // After an offline restore a /me read validates credentials, not just
+            // the cached profile. Never treat local metadata as authorization.
+            if authStatus != .online {
+                let (profile, verifiedToken) = try await authorized { try await self.client.me(token: $0) }
+                try Task.checkCancellation()
+                try requireChatIdentity(identity)
+                guard profile.id == identity.userID, profile.enabled else {
+                    requireRenewal(); throw ChatHTTPFailure.accessDenied
+                }
+                user = profile; verifiedAt = Date(); markOnline(); persistSnapshot()
+                return verifiedToken
+            }
+            return token
+        } catch {
+            try requireChatIdentity(identity)
+            handleReadFailure(error, epoch: identity.generation)
+            throw chatFailure(error)
+        }
+    }
+
+    private func recoverChatToken(_ rejected: String, for identity: ServerChatIdentity) async throws -> String {
+        try requireChatIdentity(identity)
+        do {
+            let token = try await renewedToken(rejected: rejected)
+            try Task.checkCancellation()
+            try requireChatIdentity(identity)
+            return token
+        } catch {
+            try requireChatIdentity(identity)
+            handleReadFailure(error, epoch: identity.generation)
+            throw chatFailure(error)
+        }
+    }
+
+    private func chatFailure(_ error: Error) -> Error {
+        guard let backend = error as? BackendError else { return error }
+        if backend.isUnauthorized || backend.isRefreshRejected || backendIsRenewalRequired(backend) {
+            return ChatHTTPFailure.serverUnauthorized
+        }
+        if backend.isAccountDisabled { return ChatHTTPFailure.accessDenied }
+        if case .gatewayChallenge = backend { return ChatHTTPFailure.gatewayVerification }
+        return backend
+    }
+
+    private func backendIsRenewalRequired(_ error: BackendError) -> Bool {
+        if case .sessionUnavailable = error { return true }
+        return false
+    }
 
     func start() async {
         guard !isTestMode, !forcedSignedOut, !started else { return }
@@ -245,6 +325,7 @@ final class BackendAuthStore {
 
     private func beginNewGeneration() {
         generation &+= 1
+        sessionRevision &+= 1
         // Do not cancel a rotating POST: it may already have consumed the old token.
         // Its eventual response is discarded (and revoked), never installed in the new account.
         refreshTask = nil

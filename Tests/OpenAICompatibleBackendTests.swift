@@ -601,8 +601,8 @@ final class OpenAICompatibleBackendTests: XCTestCase {
         let bounded = try await receiveFixture()
         XCTAssertEqual(failureReason(bounded.error), .requestFailed)
         XCTAssertTrue((bounded.error?.localizedDescription ?? "").contains("400"))
-        for (status, expected) in [(401, MessageFailureReason.authentication),
-                                   (403, .authentication), (504, .timedOut)] {
+        for (status, expected) in [(401, MessageFailureReason.providerAuthentication),
+                                   (403, .accessDenied), (504, .timedOut)] {
             StreamingURLProtocol.status = status
             StreamingURLProtocol.lines = [Data("{\"message\":\"private\"}".utf8)]
             let result = try await receiveFixture()

@@ -8,6 +8,7 @@ enum MessageStatus: String, Codable, Sendable { case complete, streaming, failed
 enum MessageFailureReason: String, Codable, Sendable {
     case cancelled, outputLimit, filtered, busy, timedOut, contextLimit, authentication
     case unavailable, interrupted, invalidResponse, unsupportedTool, requestFailed, backgroundExpired
+    case serverAuthentication, providerAuthentication, gatewayVerification, accessDenied
 
     var label: String {
         switch self {
@@ -17,7 +18,11 @@ enum MessageFailureReason: String, Codable, Sendable {
         case .busy: "模型繁忙"
         case .timedOut: "响应超时"
         case .contextLimit: "超出模型上下文"
-        case .authentication: "登录或密钥已失效"
+        case .authentication: "请求授权未通过，请检查账号或接口配置"
+        case .serverAuthentication: "服务器登录需要续期，请在设置中重新连接账号"
+        case .providerAuthentication: "自有 API 密钥未通过验证，请检查模型配置"
+        case .gatewayVerification: "网络安全验证未通过，请在账号管理中完成验证"
+        case .accessDenied: "访问被拒绝，请检查账户权限或接口配置"
         case .unavailable: "模型暂不可用"
         case .interrupted: "连接中断"
         case .invalidResponse: "返回格式异常"
