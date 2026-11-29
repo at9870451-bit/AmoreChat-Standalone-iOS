@@ -27,6 +27,7 @@ struct ComposerView: View {
     @State private var showingCamera = false
     @State private var showingFileImporter = false
     @State private var showingImportFolder = false
+    @State private var mediaKind: MediaKind?
     @State private var confirmPaidSearch = false
     @State private var acceptedSearchContext: SearchConsentContext?
     @State private var pendingSearchContext: SearchConsentContext?
@@ -184,6 +185,7 @@ struct ComposerView: View {
             if attachmentsOpen {
                 VStack(alignment: .trailing, spacing: 4) {
                     attachmentTiles
+                    mediaTiles
                     Button {
                         showingImportFolder = true
                     } label: {
@@ -280,6 +282,16 @@ struct ComposerView: View {
         }
         .sheet(isPresented: $showingImportFolder) {
             ImportFolderView(zipOnly: false) { url in importDocument(PickedDocument(url)) }
+        }
+        .sheet(item: $mediaKind) { kind in
+            NavigationStack {
+                MediaToolsView(controller: controller, initialKind: kind)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { mediaKind = nil }
+                        }
+                    }
+            }
         }
     }
 
@@ -424,6 +436,34 @@ struct ComposerView: View {
         }
         .scrollIndicators(.hidden)
         .padding(.vertical, 5)
+    }
+
+    private var mediaTiles: some View {
+        HStack(spacing: 8) {
+            mediaTile("图片生成", symbol: "wand.and.stars", kind: .image)
+            mediaTile("文字配音", symbol: "speaker.wave.2", kind: .speech)
+            mediaTile("语音对话", symbol: "waveform", kind: .transcription)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+    }
+
+    private func mediaTile(_ title: String, symbol: String, kind: MediaKind) -> some View {
+        Button {
+            messageFocused = false
+            attachmentsOpen = false
+            voiceMode = false
+            onVoiceModeEntered()
+            mediaKind = kind
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(ComposerColors.text)
+                .background(ComposerColors.card, in: RoundedRectangle(cornerRadius: 13))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("composer.media.\(kind.rawValue)")
     }
 
     private var attachmentTiles: some View {

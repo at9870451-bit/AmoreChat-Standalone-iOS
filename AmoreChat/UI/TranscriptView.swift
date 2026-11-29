@@ -175,6 +175,11 @@ struct TranscriptView: View {
 /// Observe the live assistant at row scope, never by copying the whole conversation.
 @MainActor
 private struct MessageHost: View {
+    @State private var speechText: SpeechRequest?
+    private struct SpeechRequest: Identifiable {
+        let id = UUID()
+        let text: String
+    }
     @Bindable var controller: ChatController
     let stored: ChatMessage
     let isLast: Bool
@@ -183,6 +188,7 @@ private struct MessageHost: View {
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
         MessageRow(message: message, onReadAloud: onReadAloud,
+                   onAPISpeech: { speechText = SpeechRequest(text: message.content) },
                    onDeleteFrom: { controller.deleteFromMessage(message.id) },
                    onRegenerate: { controller.regenerate() },
                    onContinue: { controller.continueResponse(message.id) },
@@ -193,6 +199,16 @@ private struct MessageHost: View {
                    canContinue: controller.canContinueResponse(message.id),
                    canReexecute: controller.canReexecuteMessage(message.id))
             .equatable()
+            .sheet(item: $speechText) { request in
+                NavigationStack {
+                    MediaToolsView(controller: controller, initialKind: .speech, initialText: request.text)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { speechText = nil }
+                            }
+                        }
+                }
+            }
     }
 }
 
@@ -204,6 +220,7 @@ private struct MessageRow: View, Equatable {
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
+    let onAPISpeech: () -> Void
     let onDeleteFrom: () -> Void
     let onRegenerate: () -> Void
     let onContinue: () -> Void
@@ -421,6 +438,10 @@ private struct MessageRow: View, Equatable {
                 .accessibilityIdentifier("message.reexecute")
                 .accessibilityHint("从这条消息创建新对话分支，原会话保留")
         } else {
+            if !message.content.isEmpty {
+                Button("用 API 生成语音", systemImage: "waveform", action: onAPISpeech)
+                    .accessibilityHint("打开语音工具，确认费用后才会调用接口")
+            }
             if showContinue {
                 Button("继续", systemImage: "play.fill", action: onContinue).disabled(!canContinue)
             }
