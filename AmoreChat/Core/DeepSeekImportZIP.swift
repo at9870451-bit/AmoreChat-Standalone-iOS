@@ -188,15 +188,16 @@ struct DeepSeekImportZIP {
                 guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
                     throw DeepSeekImportError.invalidZIP
                 }
-                var stream = compression_stream()
+                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64 * 1_024)
+                defer { buffer.deallocate() }
+                var stream = compression_stream(dst_ptr: buffer, dst_size: 64 * 1_024,
+                    src_ptr: base.advanced(by: start), src_size: entry.compressed, state: nil)
                 guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) != COMPRESSION_STATUS_ERROR else {
                     throw DeepSeekImportError.invalidZIP
                 }
                 defer { compression_stream_destroy(&stream) }
                 stream.src_ptr = base.advanced(by: start)
                 stream.src_size = entry.compressed
-                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64 * 1_024)
-                defer { buffer.deallocate() }
                 while true {
                     try Task.checkCancellation()
                     stream.dst_ptr = buffer; stream.dst_size = 64 * 1_024
