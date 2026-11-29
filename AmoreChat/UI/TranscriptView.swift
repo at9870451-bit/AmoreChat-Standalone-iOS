@@ -17,7 +17,8 @@ struct TranscriptView: View {
     @State private var nearBottom = true
     @State private var followsLatest = true
     @State private var userInteracting = false
-    @State private var visibleLimit = 80
+    // nil follows a bounded latest page; history uses one explicit local page.
+    @State private var historyWindow: Range<Int>?
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var scrollUpdate: Task<Void, Never>?
     @State private var scrollGeneration = 0
@@ -29,24 +30,43 @@ struct TranscriptView: View {
     var body: some View {
         let storedMessages = controller.storedMessages
         let latestID = storedMessages.last?.id
+        let window = visibleWindow(in: storedMessages)
         GeometryReader { viewport in
             ZStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        if storedMessages.count > visibleLimit {
+                        if window.lowerBound > 0 {
                             Button("加载更早的消息") {
+                                cancelScroll()
                                 followsLatest = false
-                                visibleLimit += 80
+                                let earlier = VisibleMessageWindow.ending(at: window.lowerBound,
+                                    count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
+                                historyWindow = earlier
+                                if let first = storedMessages[earlier].first {
+                                    position.scrollTo(id: first.id, anchor: .top)
+                                }
                             }
                             .font(.footnote).foregroundStyle(ChatTheme.accent)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .accessibilityIdentifier("transcript.earlier")
                         }
-                        ForEach(storedMessages.suffix(visibleLimit)) { message in
+                        ForEach(storedMessages[window]) { message in
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
                                         onReadAloud: onReadAloud)
                                 .id(message.id)
+                        }
+                        if window.upperBound < storedMessages.count {
+                            Button("查看后面的消息") {
+                                cancelScroll()
+                                followsLatest = false
+                                historyWindow = VisibleMessageWindow.around(window.upperBound,
+                                    count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
+                                position.scrollTo(id: storedMessages[window.upperBound].id, anchor: .top)
+                            }
+                            .font(.footnote).foregroundStyle(ChatTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("transcript.later")
                         }
                     }
                     .scrollTargetLayout()
@@ -97,8 +117,9 @@ struct TranscriptView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !nearBottom && !storedMessages.isEmpty {
+                if (!nearBottom || window.upperBound < storedMessages.count) && !storedMessages.isEmpty {
                     Button {
+                        historyWindow = nil
                         followsLatest = true
                         userInteracting = false
                         requestLatest(replace: true)
@@ -113,6 +134,7 @@ struct TranscriptView: View {
                 }
             }
             .onChange(of: controller.sentTurnRevision) { _, _ in
+                historyWindow = nil
                 followsLatest = true
                 userInteracting = false
                 requestLatest(replace: true)
@@ -122,6 +144,7 @@ struct TranscriptView: View {
             }
             .onChange(of: viewport.size.height) { _, _ in requestLatest(replace: true) }
             .onChange(of: forceBottomSignal) { _, _ in
+                historyWindow = nil
                 followsLatest = true
                 requestLatest(replace: true)
             }
@@ -137,13 +160,15 @@ struct TranscriptView: View {
                 cancelScroll()
                 if let jump, jump.sessionID == controller.currentID,
                    let index = controller.storedMessages.firstIndex(where: { $0.id == jump.messageID }) {
-                    visibleLimit = max(80, controller.storedMessages.count - index)
+                    let messages = controller.storedMessages
+                    historyWindow = VisibleMessageWindow.around(index, count: messages.count,
+                        cost: { visibleCost(messages[$0]) })
                     followsLatest = false
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     position.scrollTo(id: jump.messageID, anchor: .center)
                 } else {
-                    visibleLimit = 80
+                    historyWindow = nil
                     followsLatest = true
                     userInteracting = false
                     requestLatest(replace: true)
@@ -152,6 +177,21 @@ struct TranscriptView: View {
             .onDisappear(perform: cancelScroll)
         }
         .environment(feedback)
+    }
+
+    private func visibleCost(_ message: ChatMessage) -> Int {
+        256 + min(VisibleTextWindow.byteLimit, message.content.utf8.count)
+            + min(VisibleTextWindow.byteLimit, message.reasoning?.utf8.count ?? 0)
+    }
+
+    private func visibleWindow(in messages: [ChatMessage]) -> Range<Int> {
+        if let historyWindow {
+            let end = min(historyWindow.upperBound, messages.count)
+            let start = min(historyWindow.lowerBound, end)
+            if start < end { return start..<end }
+        }
+        return VisibleMessageWindow.ending(at: messages.count, count: messages.count,
+            cost: { visibleCost(messages[$0]) })
     }
 
     private func cancelScroll() {
@@ -205,7 +245,7 @@ private struct MessageHost: View {
                    canContinue: isLast && message.role == .assistant && message.status == .failed
                        && controller.canContinueResponse(message.id),
                    canReexecute: message.role == .user && controller.messageActionsAvailable
-                       && (!message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                       && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
                            || !message.attachments.isEmpty))
             .equatable()
     }
@@ -213,7 +253,9 @@ private struct MessageHost: View {
 
 private struct MessageRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
+        lhs.message.content.utf8.count == rhs.message.content.utf8.count
+            && lhs.message.reasoning?.utf8.count == rhs.message.reasoning?.utf8.count
+            && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute
     }
@@ -306,7 +348,8 @@ private struct MessageRow: View, Equatable {
                 if !message.content.isEmpty {
                     Group {
                         if isUser {
-                            Text(message.content)
+                            RichTextView(source: message.content, isPlainText: true)
+                                .equatable()
                                 .font(.system(size: messageSize, weight: .regular))
                                 // One long-press menu owns this bubble. Partial selection
                                 // uses its native selection page instead of competing gestures.

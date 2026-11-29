@@ -39,10 +39,10 @@ struct SettingsView: View {
                 }
                 section("上下文") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle("自动压缩长对话上下文", isOn: $autoCompactContext)
+                        Toggle("自动压缩上下文", isOn: $autoCompactContext)
                             .tint(ChatTheme.thinkingBlue)
                             .accessibilityIdentifier("settings.context.autoCompact")
-                        Text("长对话接近阈值时，通过当前模型生成旧轮次摘要并保留近期消息。原始聊天仍完整保存在本机；生成摘要是额外模型请求，会按当前接口计费。摘要可能遗漏细节，可随时关闭。")
+                        Text("达到阈值时自动用当前模型分批整理旧上下文，保留近期消息；每次发送最多新增一次摘要请求。完整原文和附件仍保存在本机，摘要可能遗漏细节，也会按当前接口计费。可随时关闭。")
                             .font(.footnote).foregroundStyle(ChatTheme.muted)
                     }
                     .padding(16)

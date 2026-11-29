@@ -32,14 +32,14 @@ struct MessageRenderSnapshot: Sendable {
     /// Byte prefixes also handle a combining mark/emoji modifier appended to the last grapheme.
     /// Replacements retain the old render until ready, rather than duplicating unrelated content.
     func tail(for updatedSource: String) -> String {
-        guard updatedSource.utf8.count > utf8Count, updatedSource.utf8.starts(with: source.utf8) else { return "" }
-        return String(decoding: updatedSource.utf8.dropFirst(utf8Count), as: UTF8.self)
+        VisibleTextWindow.appendedTail(previous: source, updated: updatedSource) ?? ""
     }
 }
 
 /// Each visible RichTextView owns one actor. Parsing never runs on MainActor.
 actor MessageRenderPipeline {
-    func render(_ source: String, previous: MessageRenderSnapshot? = nil) throws -> MessageRenderSnapshot {
+    func render(_ source: String, previous: MessageRenderSnapshot? = nil,
+                maxBlocks: Int = .max) throws -> MessageRenderSnapshot {
         try Task.checkCancellation()
         if let previous, previous.source == source { return previous }
         let lines = source.components(separatedBy: "\n")
@@ -56,6 +56,13 @@ actor MessageRenderPipeline {
         }
         while index < lines.count {
             try Task.checkCancellation()
+            // The UI requests a hard structural budget as well as a byte budget.
+            // Keep the remainder readable as one verbatim block, not thousands of Views.
+            if blocks.count >= max(1, maxBlocks) - 1 {
+                let remainder = lines[index...].joined(separator: "\n")
+                append(remainder, kind: 0) { .text(AttributedString(remainder)) }
+                break
+            }
             let start = index
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -82,8 +89,13 @@ actor MessageRenderPipeline {
                     rows.append(Self.cells(lines[index])); index += 1
                 }
                 let raw = lines[start..<index].joined(separator: "\n")
-                append(raw, kind: 3) {
-                    .table(rows: rows.map { $0.map(Self.markdown) }, columns: rows.map(\.count).max() ?? 0)
+                let columns = rows.map(\.count).max() ?? 0
+                if maxBlocks != .max && columns * rows.count > VisibleTextWindow.tableCellLimit {
+                    append(raw, kind: 0) { .text(AttributedString(raw)) }
+                } else {
+                    append(raw, kind: 3) {
+                        .table(rows: rows.map { $0.map(Self.markdown) }, columns: columns)
+                    }
                 }
             } else if trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
                 let opener = trimmed.hasPrefix("$$") ? "$$" : "\\["
@@ -148,8 +160,22 @@ actor MessageRenderPipeline {
     @ObservationIgnored private var revision: UInt64 = 0
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var lastRender: ContinuousClock.Instant?
+    @ObservationIgnored private var windowStart = 0
 
-    func update(source: String, isStreaming: Bool) {
+    func update(source rawSource: String, isStreaming: Bool, windowStart: Int = 0) {
+        // RichTextView already passes a page. Keep the invariant at the state API
+        // boundary too, so equality/tail validation never scan a full 1 MB stream.
+        let page = isStreaming ? VisibleTextWindow.latest(rawSource) : VisibleTextWindow.page(rawSource)
+        let source = page.text
+        let start = windowStart + page.range.lowerBound
+        let advancesWindow = self.isStreaming && isStreaming && start > self.windowStart
+        let replaced = !self.source.isEmpty && !source.utf8.starts(with: self.source.utf8)
+        if replaced && !advancesWindow, worker != nil {
+            worker?.cancel()
+            worker = nil
+            generation &+= 1
+        }
+        self.windowStart = start
         if self.source != source || self.isStreaming != isStreaming {
             self.source = source
             self.isStreaming = isStreaming
@@ -186,13 +212,18 @@ actor MessageRenderPipeline {
                 let input = source
                 let inputRevision = revision
                 let wasStreaming = isStreaming
-                let next = try await pipeline.render(input, previous: snapshot)
+                let inputStart = windowStart
+                let next = try await pipeline.render(input, previous: snapshot,
+                    maxBlocks: VisibleTextWindow.blockLimit)
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 lastRender = .now
                 // Append-only intermediate results remain useful while the stream continues.
                 // Replacements and completion must never publish an obsolete result.
-                if inputRevision == revision || (wasStreaming && isStreaming && source.utf8.starts(with: input.utf8)) {
+                if VisibleTextWindow.acceptsResult(generation: token, currentGeneration: generation,
+                    revision: inputRevision, currentRevision: revision,
+                    wasStreaming: wasStreaming, isStreaming: isStreaming,
+                    inputStart: inputStart, currentStart: windowStart, input: input, updated: source) {
                     snapshot = next
                     tail = next.tail(for: source)
                 }

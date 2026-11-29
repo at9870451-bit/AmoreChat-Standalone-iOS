@@ -5,18 +5,36 @@ import WebKit
 /// A deliberately small, offline Markdown renderer; unsupported LaTeX remains readable.
 struct RichTextView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.isReasoning == rhs.isReasoning && lhs.isStreaming == rhs.isStreaming
+        lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
+            && lhs.isReasoning == rhs.isReasoning
+            && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
     }
     let source: String
     var isReasoning = false
     var isStreaming = false
+    var isPlainText = false
+    // At most one page is laid out, even after repeatedly browsing a huge message.
+    @State private var pageOffset = 0
+    @State private var followsStream = true
     @State private var rendering = MessageRenderState()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var reasoningSize: CGFloat = 15.5
 
     var body: some View {
+        let page = isStreaming && followsStream
+            ? VisibleTextWindow.latest(source)
+            : VisibleTextWindow.page(source, startingAt: pageOffset)
         VStack(alignment: .leading, spacing: 9) {
-            if let snapshot = rendering.snapshot {
+            if page.hasEarlier {
+                Button("查看前一段") {
+                    followsStream = false
+                    pageOffset = max(0, page.range.lowerBound - VisibleTextWindow.byteLimit)
+                }.font(.footnote).accessibilityIdentifier("message.text.previous")
+            }
+            if isPlainText {
+                Text(verbatim: page.text)
+                    .font(.system(size: bodySize, weight: .regular))
+            } else if let snapshot = rendering.snapshot {
                 ForEach(snapshot.blocks) { block in
                     switch block.content {
                     case .text(let text): prose(Text(text) + Text(verbatim: inlineTail(for: block)))
@@ -30,18 +48,37 @@ struct RichTextView: View, Equatable {
             }
             // A first render and every append stay readable while the actor prepares Markdown.
             // Never clear a valid snapshot to show a placeholder or spinner.
-            let pending = rendering.snapshot == nil ? source : (canAppendTailInline ? "" : rendering.tail)
-            if !pending.isEmpty { prose(Text(verbatim: pending)) }
+            let pending = rendering.snapshot == nil ? page.text : (canAppendTailInline ? "" : rendering.tail)
+            if !isPlainText && !pending.isEmpty { prose(Text(verbatim: pending)) }
+            if page.hasLater {
+                Button("展开下一段") {
+                    followsStream = false
+                    pageOffset = page.range.upperBound
+                }.font(.footnote).accessibilityIdentifier("message.text.next")
+            }
+            if page.hasEarlier || page.hasLater {
+                Text("长消息分段显示；复制、选择文本及分享仍使用完整原文")
+                    .font(.caption).foregroundStyle(.secondary)
+                if isStreaming && !followsStream {
+                    Button("跟随最新内容") { followsStream = true }
+                        .font(.footnote)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: source, initial: true) { _, value in
-            rendering.update(source: value, isStreaming: isStreaming)
+        .onChange(of: page.text, initial: true) { _, value in
+            if !isPlainText { rendering.update(source: value, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }
-        .onChange(of: isStreaming) { _, value in
-            rendering.update(source: source, isStreaming: value)
+        .onChange(of: isStreaming) { wasStreaming, value in
+            if wasStreaming && !value && followsStream {
+                pageOffset = max(0, page.totalBytes - VisibleTextWindow.byteLimit)
+            }
+            if !isPlainText { rendering.update(source: page.text, isStreaming: value, windowStart: page.range.lowerBound) }
         }
-        .onAppear { rendering.update(source: source, isStreaming: isStreaming) }
+        .onAppear {
+            if !isPlainText { rendering.update(source: page.text, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
+        }
         .onDisappear { rendering.stop() }
     }
 

@@ -150,6 +150,36 @@ final class MessageRenderPipelineTests: XCTestCase {
         state.stop()
     }
 
+    func testVisiblePageHasHardBlockAndTableBudgets() async throws {
+        let lines = String(repeating: "line\n", count: 4_000)
+        let page = VisibleTextWindow.page(lines)
+        let result = try await MessageRenderPipeline().render(page.text, maxBlocks: VisibleTextWindow.blockLimit)
+        XCTAssertLessThanOrEqual(result.blocks.count, VisibleTextWindow.blockLimit)
+        XCTAssertEqual(result.source, page.text)
+        let table = "| A | B |\n| --- | --- |\n" + String(repeating: "| a | b |\n", count: 200)
+        let fallback = try await MessageRenderPipeline().render(table, maxBlocks: VisibleTextWindow.blockLimit)
+        guard case .text(let text) = fallback.blocks[0].content else { return XCTFail("Oversized grid must stay readable") }
+        XCTAssertEqual(String(text.characters), String(table.dropLast()))
+    }
+
+    @MainActor func testLongStreamingStateIsBoundedAndCancelledGenerationCannotWin() async throws {
+        let state = MessageRenderState()
+        var input = String(repeating: "合成", count: 170_000)
+        for piece in ["e", "\u{301}", "👩", "🏽", "\u{200D}", "💻"] {
+            input += piece
+            state.update(source: input, isStreaming: true)
+        }
+        state.stop()
+        state.update(source: "**final generation**", isStreaming: false)
+        for _ in 0..<200 {
+            if state.snapshot?.source == "**final generation**" { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(state.snapshot?.source, "**final generation**")
+        XCTAssertEqual(state.tail, "")
+        state.stop()
+    }
+
     @MainActor func testStreamingFlagParticipatesInViewEquality() {
         XCTAssertNotEqual(RichTextView(source: "same", isStreaming: true), RichTextView(source: "same", isStreaming: false))
         XCTAssertEqual(RichTextView(source: "same"), RichTextView(source: "same", isStreaming: false))

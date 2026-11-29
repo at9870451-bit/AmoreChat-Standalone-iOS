@@ -106,7 +106,8 @@ import CryptoKit
     @ObservationIgnored private var streamIdentity: UUID?
     @ObservationIgnored private var backgroundIdentity: UUID?
     private var saveTask: Task<Void, Never>?
-    private var archiveWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var archiveWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingArchiveSnapshot: ChatArchiveSnapshot?
     @ObservationIgnored private var replyBuffer: ReplyStreamBuffer?
     @ObservationIgnored private var availableServerModels: [BackendServerModel]?
     @ObservationIgnored private var pendingServerModels: [BackendServerModel]?
@@ -248,20 +249,13 @@ import CryptoKit
             if needsSave { persist() }
         }
         do {
-            var stored = try await archive.load()
-            var recoveredInterruptedReply = false
-            for i in stored.indices {
-                for j in stored[i].messages.indices where stored[i].messages[j].status == .streaming {
-                    stored[i].messages[j].status = .failed
-                    stored[i].messages[j].failureReason = .interrupted
-                    stored[i].messages[j].injectedSkills = nil
-                    recoveredInterruptedReply = true
-                }
-            }
+            let restoration = try await archive.loadForDisplay()
+            let stored = restoration.sessions
+            let recoveredInterruptedReply = restoration.recoveredInterruptedReply
             // A user may type/create a chat before disk IO returns. Keep those live
             // IDs/drafts and merge older history instead of discarding either side.
             if localEditRevision == revision, sessions.isEmpty, currentID == nil {
-                sessions = stored.sorted(by: order)
+                sessions = stored
                 currentID = sessions.first?.id
                 restoreComposer(from: sessions.first)
             } else {
@@ -676,7 +670,17 @@ import CryptoKit
             do {
                 try Task.checkCancellation()
                 guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
-                let history = requestHistory ?? Array((sessions.first(where: { $0.id == id })?.messages ?? []).dropLast())
+                let stored = sessions.first(where: { $0.id == id })?.messages ?? []
+                let historyPreparation = Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    let value = requestHistory ?? Array(stored.dropLast())
+                    try Task.checkCancellation()
+                    return value
+                }
+                let history = try await withTaskCancellationHandler {
+                    try await historyPreparation.value
+                } onCancel: { historyPreparation.cancel() }
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
                 let prepared = try await prepareRequestHistory(history, backend: requestBackend,
                                                                sessionID: id, replyID: reply.id, identity: identity)
                 try Task.checkCancellation()
@@ -776,8 +780,22 @@ import CryptoKit
         } onCancel: { summarizing.cancel() }
         try Task.checkCancellation()
         guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
-              let index = sessions.firstIndex(where: { $0.id == sessionID }),
-              ContextCompactor.sourceStillMatches(state, in: sessions[index].messages) else {
+              let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw CancellationError() }
+        let sourceRevision = transcriptRevision
+        let originals = sessions[index].messages
+        let validation = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let matches = try ContextCompactor.validateSource(state, in: originals)
+            try Task.checkCancellation()
+            return matches
+        }
+        let matches = try await withTaskCancellationHandler {
+            try await validation.value
+        } onCancel: { validation.cancel() }
+        try Task.checkCancellation()
+        guard matches, sourceRevision == transcriptRevision,
+              responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
+              sessions.indices.contains(index), sessions[index].id == sessionID else {
             throw CancellationError()
         }
         // If disabled while awaiting the paid call, do not reuse it or send a
@@ -919,6 +937,7 @@ import CryptoKit
         guard !isImporting else { return }
         replyFlushTask?.cancel(); replyFlushTask = nil
         flushPendingReply()
+        syncComposer()
         persistImmediately()
         if let pending = archiveWriteTask { await pending.value }
     }
@@ -946,16 +965,26 @@ import CryptoKit
     private func enqueueSnapshot() {
         // Never let an early composer save overwrite history still being read.
         guard didLoad else { return }
-        syncComposer()
-        let snapshot = snapshot()
-        let previous = archiveWriteTask
-        let archive = archive
-        // Once enqueued a snapshot is never canceled. Explicitly join its predecessor
-        // so a delayed checkpoint cannot overwrite a newer final/background snapshot.
-        archiveWriteTask = Task { [weak self] in
-            if let previous { await previous.value }
-            do { try await archive.save(snapshot) }
-            catch { self?.errorText = "无法保存会话：\(error.localizedDescription)" }
+        let composer = currentID.map {
+            ChatArchiveSnapshot.Composer(sessionID: $0, draft: draft, attachments: attachments)
+        }
+        let reply: ChatArchiveSnapshot.Reply?
+        if let buffer = replyBuffer, let streamedReply {
+            reply = ChatArchiveSnapshot.Reply(sessionID: buffer.sessionID, message: streamedReply)
+        } else { reply = nil }
+        pendingArchiveSnapshot = ChatArchiveSnapshot(sessions: sessions, composer: composer, reply: reply)
+        // A slow disk/large JSON encode must not retain an unbounded chain of
+        // historical snapshots. Only superseded pending checkpoints are replaced;
+        // the active atomic write finishes, then the newest/final snapshot wins.
+        guard archiveWriteTask == nil else { return }
+        archiveWriteTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.archiveWriteTask = nil }
+            while let next = self.pendingArchiveSnapshot {
+                self.pendingArchiveSnapshot = nil
+                do { try await self.archive.save(next) }
+                catch { self.errorText = "无法保存会话：\(error.localizedDescription)" }
+            }
         }
     }
 }

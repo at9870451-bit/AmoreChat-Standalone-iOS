@@ -31,6 +31,7 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/WebSource.swift"
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
   "$ROOT/AmoreChat/Core/ChatArchive.swift"
+  "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift"
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift"
   "$ROOT/scripts/native_selfcheck.swift"
 )
@@ -56,3 +57,29 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
   "$ROOT/scripts/native_auth_selfcheck.swift" -o "$WORK/native-auth-selfcheck"
 "$WORK/native-auth-selfcheck"
+
+# Pure Foundation window budgets: no UIKit layout or simulator is involved.
+xcrun --sdk macosx swiftc -O -D VISIBLE_MESSAGE_SYNTHETIC \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/UI/VisibleMessageWindow.swift" \
+  "$ROOT/Tests/VisibleMessageWindowSynthetic.swift" -o "$WORK/native-window-selfcheck"
+"$WORK/native-window-selfcheck"
+
+# Production one-pass planner, bounded incremental summaries and archive overlays.
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatNativeContextSelfCheck \
+  "$ROOT/AmoreChat/Core/ContextCompactor.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ChatArchive.swift" \
+  "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
+  "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImport.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImportZIP.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift" \
+  "$ROOT/scripts/native_context_selfcheck.swift" -o "$WORK/native-context-selfcheck"
+"$WORK/native-context-selfcheck"

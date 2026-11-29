@@ -21,6 +21,29 @@ actor ChatArchive {
         return try JSONDecoder().decode([ChatSession].self, from: data)
     }
 
+    /// Decode/recover/sort away from MainActor; local UI only installs the result.
+    func loadForDisplay() throws -> ChatArchiveRestoration {
+        var sessions = try load()
+        var recovered = false
+        for i in sessions.indices {
+            for j in sessions[i].messages.indices where sessions[i].messages[j].status == .streaming {
+                sessions[i].messages[j].status = .failed
+                sessions[i].messages[j].failureReason = .interrupted
+                sessions[i].messages[j].injectedSkills = nil
+                recovered = true
+            }
+        }
+        sessions.sort {
+            if $0.isPinned != $1.isPinned { return $0.isPinned }
+            return $0.updatedAt > $1.updatedAt
+        }
+        return ChatArchiveRestoration(sessions: sessions, recoveredInterruptedReply: recovered)
+    }
+
+    func save(_ snapshot: ChatArchiveSnapshot) throws {
+        try save(snapshot.materialized())
+    }
+
     func save(_ sessions: [ChatSession]) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()

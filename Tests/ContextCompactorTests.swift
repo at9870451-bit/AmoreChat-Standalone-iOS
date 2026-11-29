@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import XCTest
 @testable import AmoreChatStandalone
 
@@ -20,7 +21,8 @@ enum CompactionHistoryFixture {
     }
     static func state(_ plan: ContextCompactor.Plan) -> ContextCompactionState {
         ContextCompactionState(summary: "用户讨论过历史事实，旧助手给出了答复；未解决事项仍以最近原文为准。",
-            coveredMessageIDs: plan.coveredMessageIDs, sourceDigest: plan.sourceDigest)
+            coveredMessageIDs: plan.coveredMessageIDs, sourceDigest: plan.sourceDigest,
+            lastCompactedUserID: plan.latestUserID)
     }
 }
 
@@ -129,7 +131,7 @@ final class ContextCompactorTests: XCTestCase {
         XCTAssertNil(try CompactionHistoryFixture.plan(branch, cached: state)?.cached)
     }
 
-    func testCacheRefreshRequiresEnoughNewOldTextAndAlwaysResummarizesOriginals() throws {
+    func testCacheRefreshUsesPreviousUntrustedSummaryAndOnlyNewOriginalBatch() throws {
         var history = (0..<14).flatMap { turn in
             [ChatMessage(role: .user, content: "u\(turn)" + String(repeating: "x", count: 2_000)),
              ChatMessage(role: .assistant, content: "a\(turn)" + String(repeating: "x", count: 2_000))]
@@ -141,19 +143,78 @@ final class ContextCompactorTests: XCTestCase {
         }
         let refreshed = try XCTUnwrap(CompactionHistoryFixture.plan(history, cached: state))
         XCTAssertNil(refreshed.cached)
-        XCTAssertGreaterThan(refreshed.source.count, first.source.count)
-        XCTAssertEqual(Array(refreshed.source.prefix(first.source.count)), first.source)
+        XCTAssertEqual(refreshed.previousSummary, state)
+        XCTAssertGreaterThan(refreshed.coveredMessageIDs.count, first.coveredMessageIDs.count)
+        XCTAssertTrue(Set(first.coveredMessageIDs).isDisjoint(with: Set(refreshed.source.map(\.id))))
+        XCTAssertEqual(Array(refreshed.coveredMessageIDs.prefix(first.coveredMessageIDs.count)), first.coveredMessageIDs)
         XCTAssertFalse(refreshed.source.contains { $0.content == state.summary })
         XCTAssertEqual(refreshed.retained, Array(history.suffix(12)))
     }
 
-    func testHugeOldSourceFailsWithoutTruncatingAndBeforeCallingBackend() throws {
+    func testSingleOversizedOldTurnFailsWithoutTruncatingOrSkippingIt() throws {
         var history = CompactionHistoryFixture.history()
         history[0].content = String(repeating: "中", count: 100_000)
         XCTAssertThrowsError(try CompactionHistoryFixture.plan(history)) {
             XCTAssertEqual(($0 as? CompactionError)?.failureReason, .contextLimit)
         }
         XCTAssertEqual(history[0].content.count, 100_000)
+    }
+
+    func testHugeHistoryGetsOneBoundedOldestPrefixAndRetainsEveryOtherOriginalInOrder() throws {
+        let history = (0..<100).flatMap { turn in
+            [ChatMessage(role: .user, content: "invented-u-\(turn)" + String(repeating: "中", count: 1_000)),
+             ChatMessage(role: .assistant, content: "invented-a-\(turn)" + String(repeating: "文", count: 1_000))]
+        }
+        let original = history, first = try XCTUnwrap(CompactionHistoryFixture.plan(history))
+        XCTAssertTrue(first.hasUncompactedOlderTurns)
+        XCTAssertGreaterThanOrEqual(ContextCompactor.estimatedTokens(in: first.source), ContextCompactor.minimumSourceTokens)
+        XCTAssertLessThanOrEqual(ContextCompactor.estimatedTokens(in: first.source), ContextCompactor.maximumSourceTokens)
+        XCTAssertEqual(first.source, Array(history.prefix(first.source.count)))
+        XCTAssertEqual(first.retained, Array(history.dropFirst(first.source.count)))
+        let state = ContextCompactionState(summary: "Invented earlier background", coveredMessageIDs: first.coveredMessageIDs,
+            sourceDigest: first.sourceDigest, lastCompactedUserID: first.latestUserID)
+        XCTAssertTrue(ContextCompactor.sourceStillMatches(state, in: history))
+        XCTAssertEqual(try CompactionHistoryFixture.plan(history, cached: state)?.cached, state,
+                       "Regenerating the same real user may not buy the next batch")
+        var extended = history
+        extended += [ChatMessage(role: .user, content: "a subsequent real user"), ChatMessage(role: .assistant, content: "exact response")]
+        let next = try XCTUnwrap(CompactionHistoryFixture.plan(extended, cached: state))
+        XCTAssertNil(next.cached)
+        XCTAssertEqual(next.previousSummary, state)
+        XCTAssertEqual(Array(next.coveredMessageIDs.prefix(state.coveredMessageIDs.count)), state.coveredMessageIDs)
+        XCTAssertTrue(Set(state.coveredMessageIDs).isDisjoint(with: Set(next.source.map(\.id))))
+        let nextState = ContextCompactionState(summary: "Invented combined background", coveredMessageIDs: next.coveredMessageIDs,
+            sourceDigest: next.sourceDigest, lastCompactedUserID: next.latestUserID)
+        XCTAssertTrue(ContextCompactor.sourceStillMatches(nextState, in: extended))
+        let covered = Set(next.coveredMessageIDs)
+        XCTAssertEqual(next.retained, extended.filter { !covered.contains($0.id) })
+        XCTAssertEqual(history, original)
+    }
+
+    func testIncrementalDigestIsV1CanonicalJSONAndLocalMetadataDoesNotAffectIt() throws {
+        struct Row: Encodable { let id: UUID; let role: ChatRole; let content: String; let status: MessageStatus }
+        var history = CompactionHistoryFixture.history()
+        history[0].content += "\\\"\\\\/\\n e\u{301} 👩‍💻"
+        let plan = try XCTUnwrap(CompactionHistoryFixture.plan(history))
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(plan.source.map { Row(id: $0.id, role: $0.role, content: $0.content, status: $0.status) })
+        let expected = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(plan.sourceDigest, expected)
+        let state = CompactionHistoryFixture.state(plan)
+        history[0].reasoning = String(repeating: "local private metadata", count: 10_000)
+        history[0].attachments = [ChatAttachment(name: "metadata.json", localURL: URL(fileURLWithPath: "/synthetic/local.json"),
+                                               type: "application/json", byteCount: 9_999_999, localOnly: true)]
+        XCTAssertTrue(ContextCompactor.sourceStillMatches(state, in: history))
+        XCTAssertEqual(try CompactionHistoryFixture.plan(history, cached: state)?.cached, state)
+        history[0].attachments[0].localOnly = false
+        XCTAssertFalse(ContextCompactor.sourceStillMatches(state, in: history))
+    }
+
+    func testSourceValidationRejectsInsertedUncoveredRowsInsideCoveredTurn() throws {
+        var history = CompactionHistoryFixture.history()
+        let state = CompactionHistoryFixture.state(try XCTUnwrap(CompactionHistoryFixture.plan(history)))
+        history.insert(ChatMessage(role: .assistant, content: "new original must not disappear"), at: 1)
+        XCTAssertFalse(ContextCompactor.sourceStillMatches(state, in: history))
     }
 
     func testOneModelSummaryUsesThinkingSearchOffAndDoesNotSendPrivateReasoning() async throws {
@@ -193,6 +254,36 @@ final class ContextCompactorTests: XCTestCase {
             let requests = await backend.requests
             XCTAssertEqual(requests.count, 1, "No automatic paid retry")
         }
+    }
+
+    func testStateWithoutOptionalBatchUserIDStillDecodesAsVersionOne() throws {
+        let history = CompactionHistoryFixture.history()
+        let state = CompactionHistoryFixture.state(try XCTUnwrap(CompactionHistoryFixture.plan(history)))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        object.removeValue(forKey: "lastCompactedUserID")
+        let restored = try JSONDecoder().decode(ContextCompactionState.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(restored.version, 1)
+        XCTAssertNil(restored.lastCompactedUserID)
+        XCTAssertTrue(ContextCompactor.sourceStillMatches(restored, in: history))
+        XCTAssertEqual(try CompactionHistoryFixture.plan(history, cached: restored)?.cached, restored)
+    }
+
+    func testCancelledPlanningAndValidationThrowBeforeScanning() async throws {
+        let history = CompactionHistoryFixture.history()
+        let state = CompactionHistoryFixture.state(try XCTUnwrap(CompactionHistoryFixture.plan(history)))
+        let task = Task.detached { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try CompactionHistoryFixture.plan(history)
+                return false
+            } catch is CancellationError {
+                do { _ = try ContextCompactor.validateSource(state, in: history); return false }
+                catch is CancellationError { return true }
+                catch { return false }
+            } catch { return false }
+        }
+        let cancelled = await task.value
+        XCTAssertTrue(cancelled)
     }
 
     func testOptionalCacheRoundTripsAndLegacyArchiveKeepsEveryOriginalMessageAndAttachment() throws {
