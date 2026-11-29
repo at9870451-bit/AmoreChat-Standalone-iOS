@@ -57,13 +57,24 @@ struct ComposerView: View {
     }
 
     private var visibleControllerError: String? {
-        guard let error = controller.errorText, !error.isEmpty,
-              !error.hasPrefix("请求失败：") else { return nil }
-        return error
+        guard let error = controller.errorText, !error.isEmpty else { return nil }
+        if error.hasPrefix("请求失败：上下文自动压缩失败：") {
+            return String(error.dropFirst("请求失败：".count))
+        }
+        return error.hasPrefix("请求失败：") ? nil : error
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if controller.isCompactingContext {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在压缩上下文…")
+                        .font(.footnote).foregroundStyle(ChatTheme.muted)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .accessibilityIdentifier("composer.context.compacting")
+            }
             if let error = visibleControllerError {
                 errorRow(error)
             }

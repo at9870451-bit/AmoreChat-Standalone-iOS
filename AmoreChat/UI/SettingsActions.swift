@@ -28,11 +28,11 @@ struct DataManagementPage: View {
                         try await controller.importDeepSeek(result)
                     }
                 } label: {
-                    Label("导入 DeepSeek 官方聊天 ZIP", systemImage: "square.and.arrow.down")
+                    Label("导入 DeepSeek 聊天记录", systemImage: "square.and.arrow.down")
                 }
                 .disabled(controller.isGenerating || controller.isImporting)
                 .accessibilityIdentifier("history.import.open")
-                Text("仅接受已校验的官方 ZIP v3 纯文字与思考子集；不支持附件/工具的归档会全部拒绝，不会悄悄丢消息。")
+                Text("可在 DeepSeek 官网临时登录后一键获取官方 ZIP，或选择已有 ZIP；完整校验并确认后才导入本机。仅支持官方 v3 纯文字与思考子集，不支持的归档全部拒绝，不会悄悄丢消息。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("清理") {

@@ -97,6 +97,9 @@ import CryptoKit
     private let injectedModelName: String?
     /// A transport seam lets switch tests use the real adapter without networking.
     private let modelSession: URLSession
+    @ObservationIgnored private let contextDefaults: UserDefaults
+    /// Observable phase for the composer, without scanning or changing messages.
+    private(set) var isCompactingContext = false
     @ObservationIgnored private let backgroundActivity: ChatBackgroundActivity
     private var backend: any ChatBackend
     private var streamTask: Task<Void, Never>?
@@ -113,8 +116,10 @@ import CryptoKit
 
     init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
          catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
-         modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil) {
+         modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil,
+         contextDefaults: UserDefaults = .standard) {
         self.archive = archive
+        self.contextDefaults = contextDefaults
         self.backgroundActivity = backgroundActivity ?? ChatBackgroundActivity()
         self.modelSession = modelSession
         self.catalog = catalog ?? ModelCatalog.shared
@@ -216,9 +221,14 @@ import CryptoKit
 
     func setServerAccessToken(_ token: String?) {
         guard serverAccessToken != token else { return }
+        // A logout/account/token transition must invalidate both summary and answer
+        // immediately, even if the old backend ignores cooperative cancellation.
+        let interruption = isGenerating ? "账户凭据已变化，已停止生成；完整本机历史和附件已保留。已发出的模型请求可能计费。" : nil
+        if let interruption { interruptResponse(reason: .cancelled, message: interruption) }
         serverAccessToken = token
         guard !injectedBackend else { return }
         if catalog.active?.provider == .amoreServer { refreshBackend() }
+        if let interruption { errorText = interruption }
     }
 
     func load() async {
@@ -628,7 +638,17 @@ import CryptoKit
         removeUnreferencedMedia(removed.flatMap(\.attachments))
     }
 
-    func stop() { streamTask?.cancel() }
+    func stop() {
+        interruptResponse(reason: .cancelled, message: isCompactingContext
+            ? "已停止上下文摘要；完整本机历史和附件已保留，未发起后续回复。已发出的摘要请求可能计费。"
+            : "已停止生成。")
+    }
+
+    private func responseIsCurrent(_ identity: UUID, sessionID: UUID, replyID: UUID) -> Bool {
+        streamIdentity == identity && currentID == sessionID
+            && replyBuffer?.sessionID == sessionID && replyBuffer?.replyID == replyID
+            && sessions.first(where: { $0.id == sessionID })?.messages.last?.id == replyID
+    }
 
     private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions,
                                requestHistory: [ChatMessage]? = nil) {
@@ -655,12 +675,16 @@ import CryptoKit
             var failure: MessageFailureReason?
             do {
                 try Task.checkCancellation()
-                guard streamIdentity == identity else { return }
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
                 let history = requestHistory ?? Array((sessions.first(where: { $0.id == id })?.messages ?? []).dropLast())
-                let chunks = try await requestBackend.stream(messages: history, options: options)
+                let prepared = try await prepareRequestHistory(history, backend: requestBackend,
+                                                               sessionID: id, replyID: reply.id, identity: identity)
+                try Task.checkCancellation()
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                let chunks = try await requestBackend.stream(messages: prepared, options: options)
                 for try await chunk in chunks {
                     try Task.checkCancellation()
-                    guard streamIdentity == identity else { throw CancellationError() }
+                    guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { throw CancellationError() }
                     receive(chunk)
                     // No artificial delay/backpressure; let UI and timer tasks run even
                     // when AsyncThrowingStream already has a large backlog of chunks.
@@ -668,20 +692,20 @@ import CryptoKit
                 }
                 try Task.checkCancellation()
             } catch is CancellationError {
-                guard streamIdentity == identity else { return }
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
                 status = .failed
                 failure = .cancelled
-                errorText = "已停止生成。"
+                errorText = "已停止生成；完整本机历史和附件已保留。"
             } catch {
-                guard streamIdentity == identity else { return }
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
                 status = .failed
                 failure = (error as? ChatFailureClassifying)?.failureReason ?? .requestFailed
                 errorText = "请求失败：\(error.localizedDescription)"
             }
             // A finite background lease may already have finalized this partial
             // turn. Its delayed network cancellation must not touch a newer turn.
-            guard streamIdentity == identity, replyBuffer?.replyID == reply.id,
-                  replyBuffer?.sessionID == id else { return }
+            guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+            isCompactingContext = false
             // All exit paths publish pending real content and close the monotonic timer.
             replyBuffer?.finishTiming(now: ProcessInfo.processInfo.systemUptime)
             flushPendingReply()
@@ -718,6 +742,51 @@ import CryptoKit
         }
     }
 
+    /// The only compaction entry point: all send/retry/regenerate/continue/branch
+    /// requests pass here. It never edits transcript rows, reasoning or attachment IO.
+    private func prepareRequestHistory(_ history: [ChatMessage], backend: any ChatBackend,
+                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
+        guard ContextCompactor.isEnabled(in: contextDefaults),
+              let session = sessions.first(where: { $0.id == sessionID }) else { return history }
+        let latestUserID = session.messages.last(where: { $0.role == .user })?.id
+        let cached = session.contextCompaction
+        // Token scans/digests/JSON for a large import must not block Stop or UI.
+        let planning = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
+            try Task.checkCancellation()
+            return result
+        }
+        let planned = try await withTaskCancellationHandler {
+            try await planning.value
+        } onCancel: { planning.cancel() }
+        try Task.checkCancellation()
+        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID) else { throw CancellationError() }
+        guard let plan = planned else { return history }
+        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
+        if let cached = plan.cached { return plan.request(using: cached) }
+        isCompactingContext = true
+        defer { if streamIdentity == identity { isCompactingContext = false } }
+        let summarizing = Task.detached(priority: .userInitiated) {
+            try await ContextCompactor.summarize(plan, backend: backend)
+        }
+        let state = try await withTaskCancellationHandler {
+            try await summarizing.value
+        } onCancel: { summarizing.cancel() }
+        try Task.checkCancellation()
+        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
+              let index = sessions.firstIndex(where: { $0.id == sessionID }),
+              ContextCompactor.sourceStillMatches(state, in: sessions[index].messages) else {
+            throw CancellationError()
+        }
+        // If disabled while awaiting the paid call, do not reuse it or send a
+        // compacted request. Return every original row instead; no second summary.
+        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
+        sessions[index].contextCompaction = state
+        persistImmediately()
+        return plan.request(using: state)
+    }
+
     /// A finite execution lease is acquired before leaving foreground. It does
     /// not turn SSE into a background URLSession or guarantee indefinite runtime.
     func prepareForBackground() {
@@ -728,13 +797,20 @@ import CryptoKit
     }
 
     private func expireBackgroundResponse(identity: UUID) {
-        guard streamIdentity == identity, let buffer = replyBuffer else { return }
+        guard streamIdentity == identity else { return }
+        interruptResponse(reason: .backgroundExpired, message: isCompactingContext
+            ? "后台时间已用尽，已停止上下文摘要；完整本机历史和附件已保留，摘要请求可能计费。"
+            : "后台时间已用尽，已保留部分回复。")
+    }
+
+    private func interruptResponse(reason: MessageFailureReason, message: String) {
+        guard streamIdentity != nil, let buffer = replyBuffer else { return }
         buffer.finishTiming(now: ProcessInfo.processInfo.systemUptime)
         replyFlushTask?.cancel(); replyFlushTask = nil
         flushPendingReply()
         mutateReply(buffer.replyID, in: buffer.sessionID) {
             $0.status = .failed
-            $0.failureReason = .backgroundExpired
+            $0.failureReason = reason
         }
         if let i = sessions.firstIndex(where: { $0.id == buffer.sessionID }),
            let j = sessions[i].messages.lastIndex(where: { $0.id == buffer.replyID }),
@@ -749,18 +825,20 @@ import CryptoKit
         streamedReply = nil
         streamCheckpointTask?.cancel(); streamCheckpointTask = nil
         isGenerating = false
+        isCompactingContext = false
         completedReplyText = nil
         // Invalidate first so delayed cancellation cannot overwrite a retry.
         expired?.cancel()
+        backgroundActivity.end()
         if let models = pendingServerModels {
             pendingServerModels = nil
             updateServerModels(models)
         }
         if backendRefreshPending { refreshBackend() }
         persistImmediately()
-        // UIKit's expiration callback must return promptly. The last complete
-        // on-disk checkpoint already exists; final async save is best effort.
-        // ChatBackgroundActivity ends exactly this lease when this method returns.
+        errorText = message
+        // Never await the canceled network task here. The ordered local snapshot
+        // cannot be replaced by its late chunks/summary, even after retry or open().
     }
 
     private func receive(_ chunk: BackendChunk) {

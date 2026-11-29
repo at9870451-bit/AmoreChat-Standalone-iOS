@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var page: SettingsPage?
     @State private var showVoice = false
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
+    @AppStorage("standalone.context.autoCompact") private var autoCompactContext = true
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
     @AppStorage("standalone.appLanguage") private var language = "system"
     @AppStorage("standalone.fontScale") private var fontScale = 1.0
@@ -35,6 +36,16 @@ struct SettingsView: View {
                 section("AI 模型") {
                     row("添加模型 / 服务商", symbol: "plus.circle",
                         value: controller.selectedModelName ?? "未配置", page: .models)
+                }
+                section("上下文") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("自动压缩长对话上下文", isOn: $autoCompactContext)
+                            .tint(ChatTheme.thinkingBlue)
+                            .accessibilityIdentifier("settings.context.autoCompact")
+                        Text("长对话接近阈值时，通过当前模型生成旧轮次摘要并保留近期消息。原始聊天仍完整保存在本机；生成摘要是额外模型请求，会按当前接口计费。摘要可能遗漏细节，可随时关闭。")
+                            .font(.footnote).foregroundStyle(ChatTheme.muted)
+                    }
+                    .padding(16)
                 }
                 section("应用") {
                     row("语言", symbol: "globe", value: languageName, page: .language)
@@ -209,13 +220,7 @@ struct SettingsView: View {
             .background(ChatTheme.settingsBackground.ignoresSafeArea())
         case .updates: UpdateCheckPage(version: version)
         case .agreement: ServiceDisclosuresView()
-        case .help:
-            List {
-                Link(destination: URL(string: "https://github.com/at9870451-bit/AmoreChat-Standalone-iOS/issues/new")!) {
-                    Label("前往 GitHub 提交反馈", systemImage: "questionmark.bubble") }
-                Text("不要在反馈中提交密钥、密码或私人聊天内容。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+        case .help: HelpFeedbackView()
         }
     }
 

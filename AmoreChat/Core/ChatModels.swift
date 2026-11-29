@@ -80,6 +80,8 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     var draft: String
     var draftAttachments: [ChatAttachment]
     var messages: [ChatMessage]
+    /// Optional, derived local cache; never substitutes for the original transcript.
+    var contextCompaction: ContextCompactionState? = nil
 
     init(id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now,
          updatedAt: Date = .now, isPinned: Bool = false, draft: String = "",
@@ -87,6 +89,24 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
         self.id = id; self.title = title; self.createdAt = createdAt
         self.updatedAt = updatedAt; self.isPinned = isPinned; self.draft = draft
         self.draftAttachments = draftAttachments; self.messages = messages
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        isPinned = try values.decode(Bool.self, forKey: .isPinned)
+        draft = try values.decode(String.self, forKey: .draft)
+        draftAttachments = try values.decode([ChatAttachment].self, forKey: .draftAttachments)
+        messages = try values.decode([ChatMessage].self, forKey: .messages)
+        // Corrupt/future derived data must never make the original archive unreadable.
+        contextCompaction = try? values.decodeIfPresent(ContextCompactionState.self, forKey: .contextCompaction)
     }
 }
 

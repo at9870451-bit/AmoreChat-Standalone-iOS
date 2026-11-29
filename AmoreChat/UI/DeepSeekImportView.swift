@@ -6,11 +6,13 @@ struct DeepSeekImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingPicker = false
     @State private var showingImportFolder = false
+    @State private var showingWebImport = false
     @State private var parsed: DeepSeekImportResult?
     @State private var isBusy = false
     @State private var notice: String?
 
     var body: some View {
+        ScrollView {
         VStack(spacing: 16) {
             Text("导入 DeepSeek 历史记录").font(.title3.bold())
             Text("仅支持官方导出的 ZIP v3。先校验完整压缩包，不覆盖本机聊天。当前只接收纯文本、思考内容和已完成消息；附件、网页工具、模板提示等会使整包报错，不会悄悄丢弃。请保留原始 ZIP 备份。")
@@ -32,8 +34,17 @@ struct DeepSeekImportView: View {
                 .disabled(isBusy)
                 .accessibilityIdentifier("history.import.confirm")
             }
-            Button("选择 DeepSeek ZIP") { showingPicker = true }
+            Button("登录 DeepSeek 网页，一键获取") {
+                parsed = nil; notice = nil
+                showingWebImport = true
+            }
                 .buttonStyle(.borderedProminent)
+                .disabled(isBusy)
+                .accessibilityIdentifier("history.import.web")
+            Text("在官方网页交互登录后获取官方 ZIP；仅本次临时会话，仍需校验与确认。若官网限制直接下载，请使用原始 ZIP 手动导入。")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("选择 DeepSeek ZIP") { showingPicker = true }
+                .buttonStyle(.bordered)
                 .disabled(isBusy)
                 .accessibilityIdentifier("history.import.pick")
             Button("本机导入文件夹") { showingImportFolder = true }
@@ -46,7 +57,8 @@ struct DeepSeekImportView: View {
             }
         }
         .padding(22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
         .background(ChatTheme.settingsBackground.ignoresSafeArea())
         .navigationTitle("导入聊天记录")
         .navigationBarTitleDisplayMode(.inline)
@@ -58,6 +70,12 @@ struct DeepSeekImportView: View {
         }
         .sheet(isPresented: $showingImportFolder) {
             ImportFolderView(zipOnly: true) { url in prepare(PickedDocument(url)) }
+        }
+        .fullScreenCover(isPresented: $showingWebImport) {
+            DeepSeekWebImportView { result in
+                parsed = result
+                notice = "已在本机校验官网 ZIP。请核对预览数量后确认导入；尚未保存任何聊天。"
+            }
         }
         .background {
             NativeDocumentPicker(isPresented: $showingPicker) { document in
