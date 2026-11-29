@@ -4,6 +4,8 @@
 
 ## 当前可用
 
+- 0.5.15：最新被停止、后台到期或失败的回复显示「继续」，手动发起新请求续接已有正文；空回复重新请求原问题，不自动重放，不把失败伪报为完成。用户消息长按新增「重新执行」，用该消息及前文创建新的本机会话分支，原后续聊天和草稿保留，共享附件仅在无人引用时清理。用户/AI消息长按「选择文本」进入原生选择页，可跨段落、代码拖动选择部分文字，支持「全选」「复制所选」；没有选区时不默认复制全文。仅客户端改动，CDN域名、完整上下文、Skills、后台时间边界和服务器聊天不记录策略不变。
+
 - 0.5.14：修正发送后消息区空白的滚动机制：可见消息用实际排版而非Lazy估高，欢迎视图移为覆盖层，不占聊天内容高度；以iOS18 ScrollPosition底边和内容真实尺寸定位，不再按10–85ms猜布局完成。跟随意图与几何是否到底分开，只有用户实际上滑才停止跟随。正文保留自然高度，结束折叠思考、键盘变化及回前台均由同一几何流程处理，不清空记录。
 - 发送开始申请有限UIKit后台任务，后台期间继续接收同一网络流并定期保存，不伪装成永久后台服务。完成后保存并归还租约；系统到期保留部分回复、标记后台时间用尽并取消该流。每次生成有独立身份，旧取消回调不能覆盖新重试。无音频保活、不改background URLSession、不增加服务器聊天保存。系统强制结束/杀进程后不能保证继续生成或最终异步写入完成。
 
@@ -44,7 +46,7 @@
 
 ## 构建
 
-需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.14`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
+需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.15`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
 
 项目结构：`AmoreChat/App.swift` App 入口与导航；`Core/ChatModels.swift` 数据与后端协议；`Core/ChatController.swift` 状态与流式生命周期；`Core/ChatArchive.swift` 本地原子持久化；`Core/SpeechInput.swift` 原生语音服务；`UI/` 全部独立 SwiftUI 组件。原创应用图标由 `scripts/make_icon.py` 生成。
 

@@ -40,6 +40,9 @@ import CryptoKit
     var isGenerating = false
     var isLoading = true
     var canRetry: Bool { backendReady && !isGenerating && messages.last?.status == .failed && messages.last?.role == .assistant }
+    private var canStartMessageAction: Bool {
+        backendReady && !isGenerating && !isLoading && !isImporting && !isAttachingFile
+    }
     private(set) var completedReplyText: String?
     private(set) var isImporting = false
     private(set) var isAttachingFile = false
@@ -337,11 +340,7 @@ import CryptoKit
             transcriptRevision &+= 1
         }
         persist()
-        Task {
-            for attachment in removed.messages.flatMap(\.attachments) + removed.draftAttachments {
-                await archive.removeMedia(attachment)
-            }
-        }
+        removeUnreferencedMedia(removed.messages.flatMap(\.attachments) + removed.draftAttachments)
     }
 
     func exportSessions() throws -> URL {
@@ -392,11 +391,7 @@ import CryptoKit
         transcriptRevision &+= 1
         errorText = nil
         persist()
-        Task {
-            for attachment in previous.flatMap({ $0.messages.flatMap(\.attachments) + $0.draftAttachments }) {
-                await archive.removeMedia(attachment)
-            }
-        }
+        removeUnreferencedMedia(previous.flatMap { $0.messages.flatMap(\.attachments) + $0.draftAttachments })
     }
 
 
@@ -412,7 +407,7 @@ import CryptoKit
                 attachments.append(file)
                 errorText = nil
             } else {
-                await archive.removeMedia(file)
+                removeUnreferencedMedia([file])
                 if !Task.isCancelled { errorText = "会话已切换，请重新选择文件。" }
             }
         } catch is CancellationError {
@@ -423,18 +418,57 @@ import CryptoKit
     }
 
     func attachImage(_ data: Data) async {
+        guard !isLoading, !isGenerating, !isImporting, !isAttachingFile else { return }
+        let sessionAtSelection = currentID
+        isAttachingFile = true
+        defer { isAttachingFile = false }
         guard Int64(data.count) <= uploadImageLimitBytes else {
             errorText = "图片超过后台设置的 \(ByteCountFormatter.string(fromByteCount: uploadImageLimitBytes, countStyle: .file)) 上限。"
             return
         }
-        do { attachments.append(try await archive.importImage(data)) }
-        catch { errorText = "图片导入失败：\(error.localizedDescription)" }
+        do {
+            let file = try await archive.importImage(data)
+            if !Task.isCancelled && currentID == sessionAtSelection && !isImporting && !isGenerating {
+                attachments.append(file)
+                errorText = nil
+            } else {
+                removeUnreferencedMedia([file])
+                if !Task.isCancelled { errorText = "会话已切换，请重新选择图片。" }
+            }
+        } catch { errorText = "图片导入失败：\(error.localizedDescription)" }
     }
 
     func removeAttachment(_ id: UUID) {
         guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
         let attachment = attachments.remove(at: index)
-        Task { await archive.removeMedia(attachment) }
+        // The active composer's session copy may still contain this attachment.
+        // Synchronize before checking all live file-URL references.
+        syncComposer()
+        removeUnreferencedMedia([attachment])
+    }
+
+    /// Branches share archive-owned files, not ownership by attachment UUID.
+    /// Recheck live state when cleanup starts, without a retained controller task
+    /// or global reference-count cache; ChatArchive enforces its own media root.
+    private func removeUnreferencedMedia(_ candidates: [ChatAttachment]) {
+        syncComposer()
+        let liveURLs = Set((sessions.flatMap { $0.messages.flatMap(\.attachments) + $0.draftAttachments }
+                            + attachments).map { $0.localURL.standardizedFileURL })
+        var checked = Set<URL>()
+        for attachment in candidates {
+            let url = attachment.localURL.standardizedFileURL
+            guard url.isFileURL, checked.insert(url).inserted, !liveURLs.contains(url) else { continue }
+            // Archive.removeMedia checks the exact archive-owned root.
+            Task { [weak self, archive] in
+                guard let self else { return }
+                let referenced = self.snapshot().contains { session in
+                    (session.messages.flatMap(\.attachments) + session.draftAttachments)
+                        .contains { $0.localURL.standardizedFileURL == url }
+                }
+                guard !referenced, !self.attachments.contains(where: { $0.localURL.standardizedFileURL == url }) else { return }
+                await archive.removeMedia(attachment)
+            }
+        }
     }
 
     func send() {
@@ -469,8 +503,81 @@ import CryptoKit
         startResponse(in: id, reply: reply, options: options)
     }
 
+    func canContinueResponse(_ replyID: UUID) -> Bool {
+        guard canStartMessageAction, let reply = storedMessages.last,
+              reply.id == replyID, reply.role == .assistant, reply.status == .failed else { return false }
+        return storedMessages.dropLast().contains { $0.role == .user }
+    }
+
+    func continueResponse(_ replyID: UUID) {
+        guard canContinueResponse(replyID), let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch)
+        var reply = sessions[index].messages[sessions[index].messages.count - 1]
+        var history = Array(sessions[index].messages.dropLast())
+        if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            history.append(reply)
+            // Request-only instruction: never becomes a local user turn or draft.
+            history.append(ChatMessage(role: .user, content: "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。"))
+        }
+        reply.status = .streaming
+        reply.failureReason = nil
+        // This is still the same reply. Keep its original thinkingRequested flag,
+        // even if today's request options differ; do not rewrite earlier provenance.
+        sessions[index].messages[sessions[index].messages.count - 1] = reply
+        sessions[index].updatedAt = .now
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options, requestHistory: history)
+    }
+
+    func canReexecuteMessage(_ messageID: UUID) -> Bool {
+        guard canStartMessageAction,
+              let message = storedMessages.first(where: { $0.id == messageID }),
+              message.role == .user else { return false }
+        return !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.attachments.isEmpty
+    }
+
+    func reexecuteMessage(_ messageID: UUID) {
+        guard canReexecuteMessage(messageID), let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { return }
+        syncComposer()
+        let source = sessions[index]
+        let history = source.messages[...offset].map { original in
+            var copy = ChatMessage(role: original.role, content: original.content,
+                                   reasoning: original.reasoning, thinkingRequested: original.thinkingRequested,
+                                   attachments: original.attachments, createdAt: original.createdAt, status: original.status)
+            copy.reasoningDuration = original.reasoningDuration
+            copy.sources = original.sources
+            copy.failureReason = original.failureReason
+            return copy
+        }
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch)
+        let reply = ChatMessage(role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking, status: .streaming)
+        let suffix = " · 重新执行"
+        let branchTitle = String(source.title.prefix(80 - suffix.count)) + suffix
+        let branch = ChatSession(title: branchTitle, messages: history + [reply])
+        sessions.insert(branch, at: 0)
+        sessions.sort(by: order)
+        currentID = branch.id
+        restoreComposer(from: branch)
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: branch.id, reply: reply, options: options, requestHistory: history)
+    }
+
     func retry() {
-        guard !isImporting, !isGenerating, backendReady, let id = currentID,
+        guard canStartMessageAction, let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         guard sessions[index].messages.last?.role == .assistant,
               sessions[index].messages.last?.status == .failed,
@@ -479,7 +586,7 @@ import CryptoKit
     }
 
     func regenerate() {
-        guard !isImporting, !isGenerating, backendReady, let id = currentID,
+        guard canStartMessageAction, let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         guard sessions[index].messages.last?.role == .assistant,
               sessions[index].messages.dropLast().last?.role == .user else { return }
@@ -513,28 +620,27 @@ import CryptoKit
         sessions[index].updatedAt = .now
         transcriptRevision &+= 1
         persist()
-        Task {
-            for attachment in removed.flatMap(\.attachments) {
-                await archive.removeMedia(attachment)
-            }
-        }
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
     }
 
     func stop() { streamTask?.cancel() }
 
-    private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions) {
+    private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions,
+                               requestHistory: [ChatMessage]? = nil) {
         isGenerating = true
         completedReplyText = nil
         streamedReply = reply
-        replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id)
+        replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id,
+                                        initialAnswer: reply.content, initialSources: reply.sources ?? [],
+                                        initialReasoningDuration: reply.reasoningDuration)
         let identity = UUID()
         streamIdentity = identity
         backgroundActivity.end()
         backgroundIdentity = identity
         backgroundActivity.begin { [weak self] in self?.expireBackgroundResponse(identity: identity) }
         // A synthetic provider can expire while begin() returns its identifier.
-        guard replyBuffer?.replyID == reply.id else { return }
-        startStreamCheckpoints(for: reply.id)
+        guard streamIdentity == identity, replyBuffer?.replyID == reply.id else { return }
+        startStreamCheckpoints(for: reply.id, identity: identity)
         let requestBackend = backend
         streamTask = Task {
             // Publish the atomic user+placeholder transaction before any history
@@ -544,7 +650,8 @@ import CryptoKit
             var failure: MessageFailureReason?
             do {
                 try Task.checkCancellation()
-                let history = Array((sessions.first(where: { $0.id == id })?.messages ?? []).dropLast())
+                guard streamIdentity == identity else { return }
+                let history = requestHistory ?? Array((sessions.first(where: { $0.id == id })?.messages ?? []).dropLast())
                 let chunks = try await requestBackend.stream(messages: history, options: options)
                 for try await chunk in chunks {
                     try Task.checkCancellation()
@@ -663,11 +770,13 @@ import CryptoKit
         } else if replyFlushTask == nil {
             let deadline = now + max(0, replyPublicationInterval - elapsed)
             let replyID = buffer.replyID
+            let identity = streamIdentity
             replyFlushTask = Task { [weak self] in
                 let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
                 do { try await Task.sleep(for: .seconds(remaining), tolerance: .milliseconds(1)) }
                 catch { return }
-                guard !Task.isCancelled, let self, self.replyBuffer?.replyID == replyID else { return }
+                guard !Task.isCancelled, let self, self.streamIdentity == identity,
+                      self.replyBuffer?.replyID == replyID else { return }
                 self.replyFlushTask = nil
                 self.flushPendingReply()
             }
@@ -687,13 +796,14 @@ import CryptoKit
         }
     }
 
-    private func startStreamCheckpoints(for replyID: UUID) {
+    private func startStreamCheckpoints(for replyID: UUID, identity: UUID) {
         streamCheckpointTask?.cancel()
         streamCheckpointTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) }
                 catch { return }
-                guard !Task.isCancelled, let self, self.replyBuffer?.replyID == replyID else { return }
+                guard !Task.isCancelled, let self, self.streamIdentity == identity,
+                      self.replyBuffer?.replyID == replyID else { return }
                 // Independent of chunk frequency: a continuous stream cannot debounce
                 // every checkpoint away. Pending UI deltas follow their own 33ms timer.
                 self.flushPendingReply()

@@ -185,8 +185,13 @@ private struct MessageHost: View {
         MessageRow(message: message, onReadAloud: onReadAloud,
                    onDeleteFrom: { controller.deleteFromMessage(message.id) },
                    onRegenerate: { controller.regenerate() },
+                   onContinue: { controller.continueResponse(message.id) },
+                   onReexecute: { controller.reexecuteMessage(message.id) },
                    canRegenerate: isLast && controller.backendReady && !controller.isGenerating
-                       && message.role == .assistant)
+                       && message.role == .assistant,
+                   showContinue: isLast && message.role == .assistant && message.status == .failed,
+                   canContinue: controller.canContinueResponse(message.id),
+                   canReexecute: controller.canReexecuteMessage(message.id))
             .equatable()
     }
 }
@@ -194,13 +199,27 @@ private struct MessageHost: View {
 private struct MessageRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
+            && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
+            && lhs.canReexecute == rhs.canReexecute
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
     let onDeleteFrom: () -> Void
     let onRegenerate: () -> Void
+    let onContinue: () -> Void
+    let onReexecute: () -> Void
     let canRegenerate: Bool
+    let showContinue: Bool
+    let canContinue: Bool
+    let canReexecute: Bool
     @State private var showDeleteConfirm = false
+    @State private var selection: TextSelectionRequest?
+
+    private struct TextSelectionRequest: Identifiable {
+        let id = UUID()
+        let text: String
+        let title: String
+    }
     @State private var reasoningOpen = false
     @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var reasoningLabelSize: CGFloat = 15.5
@@ -274,7 +293,8 @@ private struct MessageRow: View, Equatable {
                         if isUser {
                             Text(message.content)
                                 .font(.system(size: messageSize, weight: .regular))
-                                .textSelection(.enabled)
+                                // One long-press menu owns this bubble. Partial selection
+                                // uses its native selection page instead of competing gestures.
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 15)
                                 .padding(.vertical, 11)
@@ -289,14 +309,6 @@ private struct MessageRow: View, Equatable {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    .contextMenu {
-                            Button("复制文本", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
-                            ShareLink(item: message.content) { Label("分享文本", systemImage: "square.and.arrow.up") }
-                            if canRegenerate { Button("重新生成", systemImage: "arrow.clockwise", action: onRegenerate) }
-                            Button("从此处删除", systemImage: "trash", role: .destructive) {
-                                showDeleteConfirm = true
-                            }
-                        }
                 } else if message.status == .streaming &&
                     (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
                     ThinkingDots()
@@ -311,12 +323,20 @@ private struct MessageRow: View, Equatable {
                 if !isUser, let sources = message.sources, !sources.isEmpty {
                     WebSourcesChip(sources: sources)
                 }
+                if !isUser, message.status == .failed {
+                    recoveryActions
+                }
                 if !isUser {
                     HStack(spacing: 19) {
                         if !message.content.isEmpty {
-                            Button { UIPasteboard.general.string = message.content } label: {
-                                Image(systemName: "doc.on.doc")
-                            }.accessibilityLabel("复制消息")
+                            Menu {
+                                Button("复制全文", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+                                Button("选择文本", systemImage: "selection.pin.in.out") {
+                                    selection = TextSelectionRequest(text: message.content, title: "选择回复文本")
+                                }
+                            } label: { Image(systemName: "doc.on.doc") }
+                            .accessibilityLabel("复制或选择消息文本")
+                            .accessibilityIdentifier("message.copyMenu")
                         }
                         if message.status == .complete && !message.content.isEmpty {
                             feedbackButton(1, "赞同", "hand.thumbsup")
@@ -326,13 +346,6 @@ private struct MessageRow: View, Equatable {
                             }.accessibilityLabel("朗读回复")
                             ShareLink(item: message.content) { Image(systemName: "arrowshape.turn.up.right") }
                                 .accessibilityLabel("分享消息")
-                        }
-                        if message.status == .failed {
-                            Label(message.failureReason?.label ?? "请求未成功",
-                                  systemImage: message.failureReason == .cancelled ? "stop.circle" : "exclamationmark.circle")
-                                .font(.footnote)
-                                .foregroundStyle(message.failureReason == .cancelled ? ChatTheme.muted : ChatTheme.danger)
-                                .accessibilityIdentifier("message.failureReason")
                         }
                         Spacer(minLength: 0)
                         if canRegenerate && message.status == .complete {
@@ -347,6 +360,7 @@ private struct MessageRow: View, Equatable {
                 }
             }
             .frame(maxWidth: 590, alignment: isUser ? .trailing : .leading)
+            .contextMenu { messageActions }
             if !isUser { Spacer(minLength: 12) }
         }
         .frame(maxWidth: .infinity)
@@ -354,11 +368,70 @@ private struct MessageRow: View, Equatable {
         .accessibilityElement(children: .contain)
         .onAppear { vote = decodeFeedback()[message.id.uuidString] ?? 0 }
         .onChange(of: feedbackBlob) { _, _ in vote = decodeFeedback()[message.id.uuidString] ?? 0 }
+        .sheet(item: $selection) { request in
+            MessageTextSelectionView(text: request.text, title: request.title)
+        }
         .confirmationDialog("删除这条及之后的消息？", isPresented: $showDeleteConfirm,
                             titleVisibility: .visible) {
             Button("删除后续消息", role: .destructive, action: onDeleteFrom)
             Button("取消", role: .cancel) {}
         } message: { Text("为了保持上下文一致，将从此处截断本机历史，无法撤销。") }
+    }
+
+    private var recoveryActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message.failureReason?.label ?? "请求未成功",
+                  systemImage: message.failureReason == .cancelled ? "stop.circle" : "exclamationmark.circle")
+                .font(.footnote)
+                .foregroundStyle(message.failureReason == .cancelled ? ChatTheme.muted : ChatTheme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("message.failureReason")
+            if showContinue {
+                Button(action: onContinue) {
+                    Label("继续", systemImage: "play.fill")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16).frame(minHeight: 40)
+                        .background(ChatTheme.accentWash, in: Capsule())
+                        .overlay { Capsule().strokeBorder(ChatTheme.accent.opacity(0.45), lineWidth: 0.6) }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ChatTheme.accent)
+                .opacity(canContinue ? 1 : 0.42)
+                .disabled(!canContinue)
+                .accessibilityLabel("继续未完成的回复")
+                .accessibilityIdentifier("message.continue")
+                .accessibilityHint("保留已有回复并发起新的模型请求，可能产生用量")
+            }
+        }
+    }
+
+    @ViewBuilder private var messageActions: some View {
+        if !message.content.isEmpty {
+            Button("选择文本", systemImage: "selection.pin.in.out") {
+                selection = TextSelectionRequest(text: message.content,
+                                                title: isUser ? "选择发送内容" : "选择回复文本")
+            }
+            .accessibilityIdentifier("message.selectText")
+            Button("复制文本", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+            ShareLink(item: message.content) { Label("分享文本", systemImage: "square.and.arrow.up") }
+        }
+        if isUser {
+            Button("重新执行", systemImage: "arrow.clockwise", action: onReexecute)
+                .disabled(!canReexecute)
+                .accessibilityIdentifier("message.reexecute")
+                .accessibilityHint("从这条消息创建新对话分支，原会话保留")
+        } else {
+            if showContinue {
+                Button("继续", systemImage: "play.fill", action: onContinue).disabled(!canContinue)
+            }
+            if canRegenerate { Button("重新生成", systemImage: "arrow.clockwise", action: onRegenerate) }
+            if message.thinkingRequested != false, let reasoning = message.reasoning, !reasoning.isEmpty {
+                Button("选择思考文本", systemImage: "text.cursor") {
+                    selection = TextSelectionRequest(text: reasoning, title: "选择思考文本")
+                }
+            }
+        }
+        Button("从此处删除", systemImage: "trash", role: .destructive) { showDeleteConfirm = true }
     }
 
     private func feedbackButton(_ value: Int, _ title: String, _ symbol: String) -> some View {

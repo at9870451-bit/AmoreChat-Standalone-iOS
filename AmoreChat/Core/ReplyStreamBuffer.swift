@@ -22,10 +22,18 @@ final class ReplyStreamBuffer {
     private var sources: [WebSource] = []
     private var sourceURLs: Set<String> = []
     private var sourcesChanged = false
+    private let initialReasoningDuration: TimeInterval
 
-    init(sessionID: UUID, replyID: UUID) {
+    init(sessionID: UUID, replyID: UUID, initialAnswer: String = "",
+         initialSources: [WebSource] = [], initialReasoningDuration: TimeInterval? = nil) {
         self.sessionID = sessionID
         self.replyID = replyID
+        self.answer = initialAnswer
+        // Seeding is not a pending delta: the live reply already owns this prefix.
+        // Keep old citations verbatim; only new incoming citations need sanitizing.
+        self.sources = initialSources
+        self.sourceURLs = Set(initialSources.map(\.url))
+        self.initialReasoningDuration = initialReasoningDuration ?? 0
     }
 
     var hasPending: Bool {
@@ -36,7 +44,7 @@ final class ReplyStreamBuffer {
         switch chunk {
         case .text(let text):
             if !answering, let thinkingStart {
-                reasoningDuration = max(0, now - thinkingStart)
+                reasoningDuration = initialReasoningDuration + max(0, now - thinkingStart)
             }
             answering = true
             content += text
@@ -56,7 +64,7 @@ final class ReplyStreamBuffer {
 
     func finishTiming(now: TimeInterval) {
         if !answering, let thinkingStart {
-            reasoningDuration = max(0, now - thinkingStart)
+            reasoningDuration = initialReasoningDuration + max(0, now - thinkingStart)
         }
     }
 
