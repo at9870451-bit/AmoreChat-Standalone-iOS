@@ -253,7 +253,7 @@ private final class DeepSeekWebImportSession: NSObject, ObservableObject {
         contentController = nil
         // Separate, non-persistent store only. Do not touch the user's Safari/default WebKit store.
         if let store = dataStore {
-            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), since: .distantPast) {}
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
         }
         dataStore = nil
     }
