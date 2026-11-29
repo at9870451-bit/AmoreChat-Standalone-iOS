@@ -116,7 +116,7 @@ struct RootView: View {
             controller.setServerAccessToken(token)
         }
         .onChange(of: controller.isGenerating) { wasGenerating, isGenerating in
-            if wasGenerating && !isGenerating && !backend.isTestMode {
+            if wasGenerating && !isGenerating && !backend.isTestMode && scenePhase == .active {
                 Task { await backend.refreshUser() }
             }
         }
@@ -134,14 +134,19 @@ struct RootView: View {
             reader.stop()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
+            if phase == .inactive {
+                controller.prepareForBackground()
+            } else if phase == .background {
+                controller.prepareForBackground()
                 cancelSpeech(); reader.stop()
                 Task { await controller.flushLocalState() }
+            } else if phase == .active && !controller.isGenerating && !backend.isTestMode {
+                Task { await backend.refreshUser() }
             }
         }
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
-            if let reply, !readerMuted, !settingsOpen, !modelSettingsOpen,
+            if let reply, scenePhase == .active, !readerMuted, !settingsOpen, !modelSettingsOpen,
                !speech.isStarting, !speech.isRecording, !speech.isFinishing {
                 reader.read(reply, voiceID: readerVoiceID)
             }

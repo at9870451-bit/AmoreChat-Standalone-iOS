@@ -1,7 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Transcript only: the composer and session drawer are separate native views.
+/// Only a bounded visible suffix is laid out. Eager geometry is intentional: lazy
+/// estimated heights plus async Markdown and scrollTo a one-point sentinel could
+/// move the viewport beyond the real rows and leave an entirely blank transcript.
 @MainActor
 struct TranscriptView: View {
     @Bindable var controller: ChatController
@@ -9,65 +11,94 @@ struct TranscriptView: View {
     var onBackgroundTap: () -> Void = {}
     var forceBottomSignal: Int = 0
     var jump: HistoryJump? = nil
+    @Environment(\.scenePhase) private var scenePhase
     @State private var nearBottom = true
-    @State private var visibleLimit = 80
-    @State private var scrollUpdate: Task<Void, Never>?
+    @State private var followsLatest = true
     @State private var userInteracting = false
-    private let bottomID = "transcript-bottom"
+    @State private var visibleLimit = 80
+    @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var scrollUpdate: Task<Void, Never>?
+    @State private var scrollGeneration = 0
     private struct ScrollTarget: Equatable {
         let sessionID: UUID?
         let jump: HistoryJump?
     }
-    private var visibleMessages: ArraySlice<ChatMessage> { controller.storedMessages.suffix(visibleLimit) }
-
+    private var visibleMessages: ArraySlice<ChatMessage> {
+        controller.storedMessages.suffix(visibleLimit)
+    }
 
     var body: some View {
         GeometryReader { viewport in
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if controller.storedMessages.isEmpty {
-                        VStack(spacing: 22) {
-                            WhaleMark(size: 34)
-                            Text("你好，有什么我能帮你的吗？")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(ChatTheme.text)
-                                .multilineTextAlignment(.center)
-                                .accessibilityIdentifier("home.welcome")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: max(230, viewport.size.height - 45), alignment: .center)
-                    }
-                    if controller.storedMessages.count > visibleLimit {
-                        Button("加载更早的消息") { visibleLimit += 80 }
+            ZStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if controller.storedMessages.count > visibleLimit {
+                            Button("加载更早的消息") {
+                                followsLatest = false
+                                visibleLimit += 80
+                            }
                             .font(.footnote).foregroundStyle(ChatTheme.accent)
                             .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        ForEach(visibleMessages) { message in
+                            MessageHost(controller: controller, stored: message,
+                                        isLast: controller.storedMessages.last?.id == message.id,
+                                        onReadAloud: onReadAloud)
+                                .id(message.id)
+                        }
                     }
-                    ForEach(visibleMessages) { message in
-                        MessageHost(controller: controller, stored: message,
-                                    isLast: controller.storedMessages.last?.id == message.id,
-                                    onReadAloud: onReadAloud)
-                            .id(message.id)
+                    .scrollTargetLayout()
+                    .frame(maxWidth: 780).frame(maxWidth: .infinity)
+                    .padding(.leading, 23).padding(.trailing, 20)
+                    .padding(.top, controller.storedMessages.isEmpty ? 0 : 28)
+                    .padding(.bottom, controller.storedMessages.isEmpty ? 0 : 22)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        // Markdown swaps, reasoning fold and streaming text can change
+                        // height independently of the network revision. Follow actual layout.
+                        requestLatest()
                     }
-                    Color.clear.frame(height: 1).id(bottomID)
                 }
-                .frame(maxWidth: 780).frame(maxWidth: .infinity)
-                .padding(.leading, 23).padding(.trailing, 20)
-                .padding(.top, controller.storedMessages.isEmpty ? 22 : 32).padding(.bottom, 22)
+                .scrollPosition($position)
+                .defaultScrollAnchor(.top)
+                .scrollDismissesKeyboard(.interactively)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
+                .onScrollPhaseChange { previous, phase in
+                    let wasUserInteraction = previous == .tracking || previous == .interacting || previous == .decelerating
+                    userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if userInteracting { followsLatest = nearBottom; cancelScroll() }
+                    else if wasUserInteraction && followsLatest { requestLatest(replace: true) }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 90
+                } action: { _, isAtBottom in
+                    nearBottom = isAtBottom
+                    // Layout growth is not a user scroll. Do not turn off following
+                    // just because the next streamed line moved the true bottom.
+                    if userInteracting { followsLatest = isAtBottom }
+                }
+
+                if controller.storedMessages.isEmpty {
+                    VStack(spacing: 22) {
+                        WhaleMark(size: 34)
+                        Text("你好，有什么我能帮你的吗？")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(ChatTheme.text)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("home.welcome")
+                    }
+                    .padding(.horizontal, 23)
+                    .allowsHitTesting(false)
+                    // The full-height welcome is an overlay, never a row whose old
+                    // height can survive the first send in a lazy scroll estimate.
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .contentShape(Rectangle())
-            .onScrollPhaseChange { _, phase in
-                userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
-            }
-            .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 90
-            } action: { _, isAtBottom in nearBottom = isAtBottom }
             .overlay(alignment: .bottomTrailing) {
                 if !nearBottom && !controller.storedMessages.isEmpty {
                     Button {
-                        withAnimation(.easeOut(duration: 0.25)) { reader.scrollTo(bottomID, anchor: .bottom) }
+                        followsLatest = true
+                        userInteracting = false
+                        requestLatest(replace: true)
                     } label: {
                         Image(systemName: "arrow.down").font(.headline).padding(12)
                             .background(ChatTheme.surface, in: Circle())
@@ -77,57 +108,66 @@ struct TranscriptView: View {
                     .padding(18)
                 }
             }
-            .onChange(of: controller.transcriptRevision) { _, _ in
-                guard nearBottom, !userInteracting else { return }
-                scheduleBottom(reader, delay: controller.isGenerating ? .milliseconds(85) : .milliseconds(10))
-            }
-            .onDisappear { scrollUpdate?.cancel(); scrollUpdate = nil }
             .onChange(of: controller.sentTurnRevision) { _, _ in
-                nearBottom = true
+                followsLatest = true
                 userInteracting = false
-                // First publish the real user row and stable assistant row, then scroll
-                // after the lazy stack and keyboard have completed a layout pass.
-                scheduleBottom(reader, delay: .milliseconds(30), replace: true)
+                requestLatest(replace: true)
             }
-            .onChange(of: viewport.size.height) { _, _ in
-                guard nearBottom, !userInteracting else { return }
-                scheduleBottom(reader, delay: .milliseconds(60), replace: true)
+            .onChange(of: controller.isGenerating) { _, active in
+                if !active { requestLatest(replace: true) }
             }
+            .onChange(of: viewport.size.height) { _, _ in requestLatest(replace: true) }
             .onChange(of: forceBottomSignal) { _, _ in
-                nearBottom = true
-                scheduleBottom(reader, delay: .milliseconds(60), replace: true)
+                followsLatest = true
+                requestLatest(replace: true)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { requestLatest(replace: true) }
             }
             .task(id: ScrollTarget(sessionID: controller.currentID, jump: jump)) {
+                cancelScroll()
                 if let jump, jump.sessionID == controller.currentID,
                    let index = controller.storedMessages.firstIndex(where: { $0.id == jump.messageID }) {
                     visibleLimit = max(80, controller.storedMessages.count - index)
-                    nearBottom = false
-                    // Give the lazy list one layout pass after extending its visible suffix.
-                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                    reader.scrollTo(jump.messageID, anchor: .center)
+                    followsLatest = false
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    position.scrollTo(id: jump.messageID, anchor: .center)
                 } else {
                     visibleLimit = 80
-                    nearBottom = true
-                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
-                    if !Task.isCancelled { reader.scrollTo(bottomID, anchor: .bottom) }
+                    followsLatest = true
+                    userInteracting = false
+                    requestLatest(replace: true)
                 }
             }
-        }
+            .onDisappear(perform: cancelScroll)
         }
     }
 
-    private func scheduleBottom(_ reader: ScrollViewProxy, delay: Duration, replace: Bool = false) {
-        if replace { scrollUpdate?.cancel(); scrollUpdate = nil }
+    private func cancelScroll() {
+        scrollGeneration &+= 1
+        scrollUpdate?.cancel()
+        scrollUpdate = nil
+    }
+
+    private func requestLatest(replace: Bool = false) {
+        guard followsLatest, !userInteracting, !controller.storedMessages.isEmpty else { return }
+        if replace { cancelScroll() }
         guard scrollUpdate == nil else { return }
+        scrollGeneration &+= 1
+        let generation = scrollGeneration
         let sessionID = controller.currentID
         scrollUpdate = Task { @MainActor in
-            defer { if !Task.isCancelled { scrollUpdate = nil } }
-            do { try await Task.sleep(for: delay) } catch { return }
-            guard !Task.isCancelled, controller.currentID == sessionID,
-                  nearBottom, !userInteracting else { return }
+            defer { if generation == scrollGeneration { scrollUpdate = nil } }
+            // Coalesce one layout transaction. Use the real scroll edge, not a
+            // stale estimated sentinel rect, arbitrary sleep or animated row ID.
+            await Task.yield()
+            guard !Task.isCancelled, generation == scrollGeneration,
+                  controller.currentID == sessionID, followsLatest, !userInteracting else { return }
             var transaction = Transaction()
             transaction.animation = nil
-            withTransaction(transaction) { reader.scrollTo(bottomID, anchor: .bottom) }
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { position.scrollTo(edge: .bottom) }
         }
     }
 }
@@ -310,6 +350,7 @@ private struct MessageRow: View, Equatable {
             if !isUser { Spacer(minLength: 12) }
         }
         .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .onAppear { vote = decodeFeedback()[message.id.uuidString] ?? 0 }
         .onChange(of: feedbackBlob) { _, _ in vote = decodeFeedback()[message.id.uuidString] ?? 0 }

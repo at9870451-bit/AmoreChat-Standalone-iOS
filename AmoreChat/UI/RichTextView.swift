@@ -34,6 +34,7 @@ struct RichTextView: View, Equatable {
             if !pending.isEmpty { prose(Text(verbatim: pending)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: source, initial: true) { _, value in
             rendering.update(source: value, isStreaming: isStreaming)
         }

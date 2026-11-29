@@ -4,6 +4,9 @@
 
 ## 当前可用
 
+- 0.5.14：修正发送后消息区空白的滚动机制：可见消息用实际排版而非Lazy估高，欢迎视图移为覆盖层，不占聊天内容高度；以iOS18 ScrollPosition底边和内容真实尺寸定位，不再按10–85ms猜布局完成。跟随意图与几何是否到底分开，只有用户实际上滑才停止跟随。正文保留自然高度，结束折叠思考、键盘变化及回前台均由同一几何流程处理，不清空记录。
+- 发送开始申请有限UIKit后台任务，后台期间继续接收同一网络流并定期保存，不伪装成永久后台服务。完成后保存并归还租约；系统到期保留部分回复、标记后台时间用尽并取消该流。每次生成有独立身份，旧取消回调不能覆盖新重试。无音频保活、不改background URLSession、不增加服务器聊天保存。系统强制结束/杀进程后不能保证继续生成或最终异步写入完成。
+
 - 0.5.13：发送时原子追加真实用户消息与稳定的助手占位，保持同一会话和消息ID；异步读取附件/编码请求、后台Markdown和高亮排版，保留上一份有效内容到新排版准备完毕。只更新一条实时助手值，不逐帧修改侧栏排序；滚动在布局后合并，用户回看时不强拉底部。思考与搜索关闭时白/灰图标、开启时蓝字蓝底，图标宽度固定；同模型Token刷新不清开关，生成中可预选下一条，当前请求固定发送时快照。不支持的能力置灰。联网搜索首次按账户和模型确认费用。接口返回真实来源时显示可展开的网页来源胶囊，不写死数量、不自动请求favicon或网页。所有会话和来源仅本机保存。设备Release编译打包交付，不自动运行模拟器或XCTest，也不宣称真机卡顿彻底消除。
 
 - 0.5.12：修正合法回复被误判“未完成”：兼容 HTTP 200 JSON ChatCompletion，SSE 明确 stop 后立即完成并取消剩余连接，不强制等待 [DONE]；正常 EOF 可接收没有尾部空行的完整事件。仍要求明确终止和真实文字/推理，断流、错误对象、截断/过滤/工具调用不会伪报成功。同帧截断正文不丢失，真实失败按繁忙、超时、已停止、输出上限等区分，不恢复输入栏错误横幅。新增兼容性断言但遵循只设备编译交付，不运行模拟器/XCTest。
@@ -41,7 +44,7 @@
 
 ## 构建
 
-需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.13`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
+需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.14`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
 
 项目结构：`AmoreChat/App.swift` App 入口与导航；`Core/ChatModels.swift` 数据与后端协议；`Core/ChatController.swift` 状态与流式生命周期；`Core/ChatArchive.swift` 本地原子持久化；`Core/SpeechInput.swift` 原生语音服务；`UI/` 全部独立 SwiftUI 组件。原创应用图标由 `scripts/make_icon.py` 生成。
 

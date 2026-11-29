@@ -7,7 +7,7 @@ enum MessageStatus: String, Codable, Sendable { case complete, streaming, failed
 /// Stored locally and optional on old archives; never substitutes partial output for success.
 enum MessageFailureReason: String, Codable, Sendable {
     case cancelled, outputLimit, filtered, busy, timedOut, contextLimit, authentication
-    case unavailable, interrupted, invalidResponse, unsupportedTool, requestFailed
+    case unavailable, interrupted, invalidResponse, unsupportedTool, requestFailed, backgroundExpired
 
     var label: String {
         switch self {
@@ -23,6 +23,7 @@ enum MessageFailureReason: String, Codable, Sendable {
         case .invalidResponse: "返回格式异常"
         case .unsupportedTool: "当前不支持工具回复"
         case .requestFailed: "请求未成功"
+        case .backgroundExpired: "后台时间已用尽，已保留部分回复"
         }
     }
 }

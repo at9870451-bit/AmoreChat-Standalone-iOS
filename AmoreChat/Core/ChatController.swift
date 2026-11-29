@@ -89,8 +89,11 @@ import CryptoKit
     private let injectedModelName: String?
     /// A transport seam lets switch tests use the real adapter without networking.
     private let modelSession: URLSession
+    @ObservationIgnored private let backgroundActivity: ChatBackgroundActivity
     private var backend: any ChatBackend
     private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var streamIdentity: UUID?
+    @ObservationIgnored private var backgroundIdentity: UUID?
     private var saveTask: Task<Void, Never>?
     private var archiveWriteTask: Task<Void, Never>?
     @ObservationIgnored private var replyBuffer: ReplyStreamBuffer?
@@ -102,8 +105,9 @@ import CryptoKit
 
     init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
          catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
-         modelSession: URLSession = .shared) {
+         modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil) {
         self.archive = archive
+        self.backgroundActivity = backgroundActivity ?? ChatBackgroundActivity()
         self.modelSession = modelSession
         self.catalog = catalog ?? ModelCatalog.shared
         self.injectedBackend = backend != nil
@@ -523,6 +527,13 @@ import CryptoKit
         completedReplyText = nil
         streamedReply = reply
         replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id)
+        let identity = UUID()
+        streamIdentity = identity
+        backgroundActivity.end()
+        backgroundIdentity = identity
+        backgroundActivity.begin { [weak self] in self?.expireBackgroundResponse(identity: identity) }
+        // A synthetic provider can expire while begin() returns its identifier.
+        guard replyBuffer?.replyID == reply.id else { return }
         startStreamCheckpoints(for: reply.id)
         let requestBackend = backend
         streamTask = Task {
@@ -537,6 +548,7 @@ import CryptoKit
                 let chunks = try await requestBackend.stream(messages: history, options: options)
                 for try await chunk in chunks {
                     try Task.checkCancellation()
+                    guard streamIdentity == identity else { throw CancellationError() }
                     receive(chunk)
                     // No artificial delay/backpressure; let UI and timer tasks run even
                     // when AsyncThrowingStream already has a large backlog of chunks.
@@ -544,14 +556,20 @@ import CryptoKit
                 }
                 try Task.checkCancellation()
             } catch is CancellationError {
+                guard streamIdentity == identity else { return }
                 status = .failed
                 failure = .cancelled
                 errorText = "已停止生成。"
             } catch {
+                guard streamIdentity == identity else { return }
                 status = .failed
                 failure = (error as? ChatFailureClassifying)?.failureReason ?? .requestFailed
                 errorText = "请求失败：\(error.localizedDescription)"
             }
+            // A finite background lease may already have finalized this partial
+            // turn. Its delayed network cancellation must not touch a newer turn.
+            guard streamIdentity == identity, replyBuffer?.replyID == reply.id,
+                  replyBuffer?.sessionID == id else { return }
             // All exit paths publish pending real content and close the monotonic timer.
             replyBuffer?.finishTiming(now: ProcessInfo.processInfo.systemUptime)
             flushPendingReply()
@@ -572,6 +590,7 @@ import CryptoKit
             }
             streamedReply = nil
             replyBuffer = nil
+            streamIdentity = nil
             isGenerating = false; streamTask = nil
             if let models = pendingServerModels {
                 pendingServerModels = nil
@@ -579,7 +598,57 @@ import CryptoKit
             }
             if backendRefreshPending { refreshBackend() }
             persistImmediately()
+            if let pending = archiveWriteTask { await pending.value }
+            if backgroundIdentity == identity {
+                backgroundIdentity = nil
+                backgroundActivity.end()
+            }
         }
+    }
+
+    /// A finite execution lease is acquired before leaving foreground. It does
+    /// not turn SSE into a background URLSession or guarantee indefinite runtime.
+    func prepareForBackground() {
+        if isGenerating, let identity = streamIdentity {
+            backgroundIdentity = identity
+            backgroundActivity.begin { [weak self] in self?.expireBackgroundResponse(identity: identity) }
+        }
+    }
+
+    private func expireBackgroundResponse(identity: UUID) {
+        guard streamIdentity == identity, let buffer = replyBuffer else { return }
+        buffer.finishTiming(now: ProcessInfo.processInfo.systemUptime)
+        replyFlushTask?.cancel(); replyFlushTask = nil
+        flushPendingReply()
+        mutateReply(buffer.replyID, in: buffer.sessionID) {
+            $0.status = .failed
+            $0.failureReason = .backgroundExpired
+        }
+        if let i = sessions.firstIndex(where: { $0.id == buffer.sessionID }),
+           let j = sessions[i].messages.lastIndex(where: { $0.id == buffer.replyID }),
+           let streamedReply {
+            sessions[i].messages[j] = streamedReply
+        }
+        let expired = streamTask
+        streamIdentity = nil
+        backgroundIdentity = nil
+        streamTask = nil
+        replyBuffer = nil
+        streamedReply = nil
+        streamCheckpointTask?.cancel(); streamCheckpointTask = nil
+        isGenerating = false
+        completedReplyText = nil
+        // Invalidate first so delayed cancellation cannot overwrite a retry.
+        expired?.cancel()
+        if let models = pendingServerModels {
+            pendingServerModels = nil
+            updateServerModels(models)
+        }
+        if backendRefreshPending { refreshBackend() }
+        persistImmediately()
+        // UIKit's expiration callback must return promptly. The last complete
+        // on-disk checkpoint already exists; final async save is best effort.
+        // ChatBackgroundActivity ends exactly this lease when this method returns.
     }
 
     private func receive(_ chunk: BackendChunk) {
@@ -627,6 +696,7 @@ import CryptoKit
                 guard !Task.isCancelled, let self, self.replyBuffer?.replyID == replyID else { return }
                 // Independent of chunk frequency: a continuous stream cannot debounce
                 // every checkpoint away. Pending UI deltas follow their own 33ms timer.
+                self.flushPendingReply()
                 self.persistImmediately()
             }
         }
