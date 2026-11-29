@@ -92,17 +92,48 @@ struct MediaServiceSummary: View {
     }
 }
 
+@MainActor
 struct MediaServicesView: View {
+    let controller: ChatController
+    let kind: MediaKind
+    var showsTools = true
     @Environment(BackendAuthStore.self) private var backend
     @State private var store = MediaServiceStore.shared
     @State private var editor: MediaProfileEditorItem?
-    @State private var adding = false
     @State private var deleting: MediaServiceProfile?
 
     var body: some View {
         List {
+            Section("当前选择与工具") {
+                if let profile = store.selected(for: kind) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(profile.label).font(.body.weight(.semibold))
+                            Text(profile.connection == .server ? "服务器 API" : "自有 API")
+                                .font(.caption).foregroundStyle(ChatTheme.muted)
+                        }
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(ChatTheme.accent)
+                    }
+                } else {
+                    Text("尚未选择\(MediaUI.title(kind))模型，请在下方添加或选择。")
+                        .font(.footnote).foregroundStyle(ChatTheme.muted)
+                }
+                if showsTools {
+                    NavigationLink {
+                        AnyView(MediaToolsView(controller: controller, initialKind: kind))
+                    } label: {
+                        Label(toolTitle, systemImage: MediaUI.symbol(kind))
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("model.tool.\(kind.rawValue)")
+                }
+                Text("先选择模型，再进入工具确认调用。进入本页、刷新目录或保存配置都不会自动生成或扣费。")
+                    .font(.caption).foregroundStyle(ChatTheme.muted)
+            }
+            .listRowBackground(ChatTheme.surface)
             Section {
-                Text("为三种能力分别选择服务器接口或自有 API。服务器接口使用当前登录身份，无需填写上游密钥；自有密钥仅存本机钥匙串。")
+                Text("为\(MediaUI.title(kind))选择服务器接口或自有 API。服务器接口使用当前登录身份，无需填写上游密钥；自有密钥仅存本机钥匙串。")
                     .font(.footnote).foregroundStyle(ChatTheme.muted)
                 Button { Task { await store.refreshServerModels(token: backend.currentAccessToken) } } label: {
                     HStack { Label("刷新服务器接口", systemImage: "arrow.clockwise"); Spacer(); if store.isLoading { ProgressView() } }
@@ -110,8 +141,8 @@ struct MediaServicesView: View {
                 if !backend.isSignedIn { Text("登录后可查看服务器媒体接口；自有 API 可独立配置。").font(.caption) }
                 if let error = store.errorText { Text(error).font(.footnote).foregroundStyle(ChatTheme.danger) }
             }
-            ForEach(MediaKind.allCases) { kind in
-                Section(MediaUI.title(kind)) {
+            Group {
+                Section("模型与接口") {
                     let servers = store.serverModels.filter { $0.kind == kind }
                     let customs = store.profiles.filter { $0.kind == kind && $0.connection == .custom }
                     if servers.isEmpty && customs.isEmpty { Text("尚未配置").foregroundStyle(ChatTheme.muted) }
@@ -132,7 +163,10 @@ struct MediaServicesView: View {
                                 Button("编辑") { editor = MediaProfileEditorItem(profile: profile) }.tint(ChatTheme.accent)
                             }
                     }
-                    Button { editor = MediaProfileEditorItem(kind: kind) } label: { Label("添加自有 API", systemImage: "plus.circle") }
+                    Button { editor = MediaProfileEditorItem(kind: kind) } label: {
+                        Label("添加\(MediaUI.title(kind))模型", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("model.media.add.\(kind.rawValue)")
                 }
                 .listRowBackground(ChatTheme.surface)
             }
@@ -140,11 +174,16 @@ struct MediaServicesView: View {
         .scrollContentBackground(.hidden)
         .background(ChatTheme.settingsBackground)
         .tint(ChatTheme.accent)
-        .navigationTitle("语音与图片接口")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("添加", systemImage: "plus") { adding = true } } }
-        .confirmationDialog("添加自有 API", isPresented: $adding) {
-            ForEach(MediaKind.allCases) { kind in Button(MediaUI.title(kind)) { editor = MediaProfileEditorItem(kind: kind) } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    editor = MediaProfileEditorItem(kind: kind)
+                } label: {
+                    Image(systemName: "plus").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("添加\(MediaUI.title(kind))模型")
+                .accessibilityIdentifier("model.add.\(kind.rawValue)")
+            }
         }
         .confirmationDialog("删除自有接口？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             if let profile = deleting { Button("删除接口与本机密钥", role: .destructive) { store.remove(profile.id); deleting = nil } }
@@ -152,6 +191,14 @@ struct MediaServicesView: View {
         .sheet(item: $editor) { item in NavigationStack { MediaCustomProfileEditor(item: item) } }
         .task(id: backend.currentAccessToken) { await store.refreshServerModels(token: backend.currentAccessToken) }
         .refreshable { await store.refreshServerModels(token: backend.currentAccessToken) }
+    }
+
+    private var toolTitle: String {
+        switch kind {
+        case .image: return "打开图片生成"
+        case .speech: return "打开文字配音工具"
+        case .transcription: return "打开语音识别 / 分轮对话"
+        }
     }
 
     private func serverRow(_ model: ServerMediaModel) -> some View {
@@ -223,7 +270,7 @@ private struct MediaCustomProfileEditor: View {
         }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .scrollContentBackground(.hidden).background(ChatTheme.settingsBackground)
-        .navigationTitle(item.profile == nil ? "添加自有接口" : "编辑自有接口")
+        .navigationTitle(item.profile == nil ? "添加\(MediaUI.title(item.kind))模型" : "编辑\(MediaUI.title(item.kind))模型")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("取消") { key = ""; dismiss() } }

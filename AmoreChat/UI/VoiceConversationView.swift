@@ -10,7 +10,7 @@ struct VoiceConversationView: View {
     @State private var recorder = MediaAudioRecorder()
     @State private var player = MediaAudioPlayer()
     @State private var conversationEnabled = true
-    @State private var showServices = false
+    @State private var servicesCategory: ModelManagementCategory?
     @State private var transcript = ""
     @State private var hasTranscript = false
     @State private var captureID: UUID?
@@ -46,7 +46,7 @@ struct VoiceConversationView: View {
                 Text("识别、文字回复、语音合成是独立步骤，可能分别产生费用。不会自动发送或自动生成付费语音。")
                     .font(.footnote).foregroundStyle(ChatTheme.muted)
             }.listRowBackground(ChatTheme.surface)
-            Section("识别接口") { MediaServiceSummary(kind: .transcription) { showServices = true }.disabled(busy || recordingBusy) }
+            Section("识别接口") { MediaServiceSummary(kind: .transcription) { servicesCategory = .transcription }.disabled(busy || recordingBusy) }
                 .listRowBackground(ChatTheme.surface)
             recordingSection
             if hasTranscript { transcriptSection }
@@ -63,8 +63,10 @@ struct VoiceConversationView: View {
         .scrollContentBackground(.hidden)
         .background(ChatTheme.settingsBackground)
         .tint(ChatTheme.accent)
-        .sheet(isPresented: $showServices) {
-            NavigationStack { MediaServicesView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { showServices = false } } } }
+        .sheet(item: $servicesCategory) { category in
+            NavigationStack {
+                ModelSettingsView(controller: controller, initialCategory: category, showsTools: false)
+            }
         }
         .alert("确认调用与费用", isPresented: Binding(get: { approval != nil }, set: { if !$0 { approval = nil } })) {
             Button("取消", role: .cancel) { approval = nil }
@@ -154,7 +156,7 @@ struct VoiceConversationView: View {
 
     private var replySection: some View {
         Section("3 · 可选的语音回复") {
-            MediaServiceSummary(kind: .speech) { showServices = true }.disabled(busy || recordingBusy)
+            MediaServiceSummary(kind: .speech) { servicesCategory = .speech }.disabled(busy || recordingBusy)
             if let completedReply {
                 Text(completedReply).lineLimit(8).textSelection(.enabled)
                 if completedReply.count > 6_000 { Text("本轮回复超过语音接口 6000 字符限制。可通过单独的语音合成工具编辑文字后调用。").font(.caption).foregroundStyle(ChatTheme.muted) }

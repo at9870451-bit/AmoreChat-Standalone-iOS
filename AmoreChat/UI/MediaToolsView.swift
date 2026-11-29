@@ -48,9 +48,8 @@ struct MediaToolsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showServices) {
             NavigationStack {
-                MediaServicesView().toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("完成") { showServices = false } }
-                }
+                ModelSettingsView(controller: controller,
+                                  initialCategory: ModelManagementCategory(kind: kind), showsTools: false)
             }
         }
         .alert("确认调用与费用", isPresented: Binding(get: { approval != nil }, set: { if !$0 { approval = nil } })) {
