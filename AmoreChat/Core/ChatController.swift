@@ -57,13 +57,6 @@ import CryptoKit
     private(set) var serverAccessToken: String?
     var backendReady: Bool { backend.isConfigured }
     var selectedModelName: String? { injectedBackend ? injectedModelName : catalog.active?.label }
-    /// Current route only; never inferred as provenance for older transcript rows.
-    var modelSourceHint: String? {
-        guard !injectedBackend, let profile = catalog.active else { return nil }
-        return profile.provider == .amoreServer
-            ? "服务器 API · 每次请求重新附加适用 Skills"
-            : "自有 API 直连 · 不经过服务器 Skills"
-    }
     var supportsThinking: Bool { backendReady && backend.supportsThinking }
     var supportsWebSearch: Bool { backendReady && backend.supportsWebSearch }
     private(set) var modeConfigurationID = UUID()
@@ -387,13 +380,10 @@ import CryptoKit
         // Join any already-enqueued checkpoint/final write before the atomic import.
         if let pending = archiveWriteTask { await pending.value }
         syncComposer()
-        let merged = result.merging(into: sessions)
-        guard merged.sessions.count <= 10_000 else {
-            throw DeepSeekImportError.unsafeArchive("合并后的会话过多")
-        }
-        // Persist the full new snapshot atomically before updating the UI.
-        // A ZIP validation error or failed save leaves existing chats untouched.
-        try await archive.save(merged.sessions)
+        // Only confirmation reaches here. Copy preview-owned attachments into
+        // the archive and atomically save before publishing; rollback new files
+        // on error without touching existing chats or their attachment files.
+        let merged = try await archive.commitDeepSeek(result, into: sessions)
         sessions = merged.sessions.sorted(by: order)
         if currentID == nil, let first = sessions.first {
             currentID = first.id

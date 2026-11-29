@@ -7,21 +7,35 @@ struct BackendAccountView: View {
     @Environment(BackendAuthStore.self) private var backend
     @State private var showsLogout = false
     @State private var showsAvatarEditor = false
+    @State private var showsAuthentication = false
+    @State private var showsNetworkVerification = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                profileCard
-                quotaCard
-                inviteCard
+                if backend.user == nil || backend.requiresReauthentication || showsAuthentication {
+                    accountCard {
+                        AccountAuthenticationForm { showsAuthentication = false }
+                    }
+                    if backend.user != nil && !backend.requiresReauthentication {
+                        Button("取消更换账号") { showsAuthentication = false }
+                            .font(.footnote)
+                    }
+                }
+                if backend.user != nil {
+                    profileCard
+                    sessionCard
+                    quotaCard
+                    inviteCard
+                    ledgerCard
+                }
                 localOnlyCard
-                ledgerCard
                 if backend.isTestMode {
                     Text("当前为界面预览模式，账户数据仅供展示。")
                         .font(.caption2).foregroundStyle(ChatTheme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
-                } else {
+                } else if backend.user != nil {
                     logoutButton
                 }
             }
@@ -30,6 +44,9 @@ struct BackendAccountView: View {
         .background(ChatTheme.settingsBackground.ignoresSafeArea())
         .sheet(isPresented: $showsAvatarEditor) {
             AvatarSetupView()
+        }
+        .sheet(isPresented: $showsNetworkVerification) {
+            BackendCDNVerificationView { Task { await backend.retryConnection() } }
         }
         .task {
             guard !backend.isTestMode else { return }
@@ -41,6 +58,30 @@ struct BackendAccountView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("退出后需要重新输入账号密码；本机会话仍保留。")
+        }
+    }
+
+    private var sessionCard: some View {
+        accountCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(backend.canUseServer ? "云端会话已连接" : "本机账户资料",
+                      systemImage: backend.canUseServer ? "checkmark.shield" : "iphone")
+                    .font(.subheadline.weight(.medium))
+                if let notice = backend.sessionNotice {
+                    Text(notice).font(.footnote).foregroundStyle(ChatTheme.muted)
+                }
+                if !backend.canUseServer {
+                    Text("已显示的额度和邀请信息是上次成功连接时的数据；本机聊天、导入和自有 API 不受影响。")
+                        .font(.caption).foregroundStyle(ChatTheme.muted)
+                    Button("重新连接云端") { Task { await backend.retryConnection() } }
+                        .disabled(backend.doingNetworkWork)
+                    Button("打开网络安全验证") { showsNetworkVerification = true }
+                }
+                if !backend.requiresReauthentication {
+                    Button("更换账号 / 重新登录") { showsAuthentication = true }
+                        .font(.footnote).disabled(backend.doingNetworkWork)
+                }
+            }
         }
     }
 

@@ -7,7 +7,7 @@ enum BackendConfig {
         if let raw, let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
             return url
         }
-        return URL(string: "https://154.12.83.231.sslip.io")!
+        return URL(string: "https://www.daykai.asia")!
     }()
 
     static func apiURL(_ path: String) -> URL {
@@ -38,6 +38,8 @@ struct BackendAuthResponse: Decodable, Sendable {
     let token: String
     let expiresInSeconds: Int64
     let user: BackendUser
+    let refreshToken: String?
+    let refreshExpiresInSeconds: Int64?
 }
 
 struct BackendPublicConfig: Codable, Equatable, Sendable {
@@ -84,7 +86,7 @@ struct BackendChatSyncRequest: Encodable, Sendable {
 }
 
 
-struct BackendServerModel: Decodable, Identifiable, Sendable, Equatable {
+struct BackendServerModel: Codable, Identifiable, Sendable, Equatable {
     let id: Int64
     let label: String
     let model: String
@@ -106,27 +108,57 @@ enum BackendError: LocalizedError, Sendable {
     case network
     case invalidResponse
     case unauthorized
+    case gatewayChallenge
+    case responseTooLarge
+    case sessionUnavailable
     case http(Int, String, String)
 
     var errorDescription: String? {
         switch self {
-        case .network: return "无法连接服务器，请检查网络后重试。"
-        case .invalidResponse: return "服务器返回了无法识别的内容。"
-        case .unauthorized: return "登录状态已失效，请重新登录。"
-        case let .http(_, code, message):
-            if message.isEmpty { return "服务器错误（\(code)）" }
-            return message
+        case .network: return "无法连接服务器；已登录的本机内容仍可使用，请稍后重试云端连接。"
+        case .invalidResponse: return "服务器返回了无法识别的内容，请稍后重试。"
+        case .unauthorized: return "云端登录状态已失效，请重新登录；本机内容仍保留。"
+        case .gatewayChallenge: return "服务器安全验证暂未通过，请稍后重试；已登录的本机内容仍可使用。"
+        case .responseTooLarge: return "服务器响应超出安全大小限制，请稍后重试。"
+        case .sessionUnavailable: return "暂时无法确认云端会话，请重新登录以恢复云端；本机内容仍可使用。"
+        case let .http(status, code, _):
+            // Never display raw server messages: they may contain HTML, credentials or internals.
+            switch code {
+            case "INVALID_CREDENTIALS", "BAD_CREDENTIALS": return "用户名或密码不正确。"
+            case "ACCOUNT_DISABLED": return "云端账户已停用；本机内容仍保留。"
+            case "USERNAME_TAKEN", "USERNAME_EXISTS": return "该用户名已被使用。"
+            case "INVALID_INVITE_CODE": return "邀请码无效。"
+            case "VALIDATION_ERROR": return "提交的信息不符合要求，请检查后重试。"
+            case "FORBIDDEN": return "当前账户没有此云端操作权限。"
+            default:
+                if status == 429 { return "请求过于频繁，请稍后重试。" }
+                if status >= 500 { return "云端服务暂时不可用，请稍后重试。" }
+                return "云端请求未完成，请稍后重试（\(status)）。"
+            }
         }
     }
 
     var statusCode: Int? {
+        if case .unauthorized = self { return 401 }
         if case .http(let status, _, _) = self { return status }
         return nil
     }
 
+    /// Only the backend's explicit JSON 401 for an access-token failure permits
+    /// one read retry. HTML/empty 401s and refresh-token errors are not access verdicts.
     var isUnauthorized: Bool {
         if case .unauthorized = self { return true }
-        if case .http(let status, let code, _) = self { return status == 401 || code == "UNAUTHORIZED" }
+        if case .http(401, "UNAUTHORIZED", _) = self { return true }
+        return false
+    }
+
+    var isRefreshRejected: Bool {
+        if case .http(401, "INVALID_REFRESH", _) = self { return true }
+        return false
+    }
+
+    var isAccountDisabled: Bool {
+        if case .http(403, "ACCOUNT_DISABLED", _) = self { return true }
         return false
     }
 }
@@ -134,7 +166,7 @@ enum BackendError: LocalizedError, Sendable {
 private struct BackendErrorEnvelope: Decodable {
     struct Detail: Decodable {
         let code: String?
-        let message: String?
+        // Message deliberately ignored: only fixed local codes may reach the UI.
     }
     let error: Detail
 }
@@ -151,6 +183,8 @@ actor BackendClient {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
         self.session = session ?? URLSession(configuration: config, delegate: ModelNoRedirect.shared, delegateQueue: nil)
     }
 
@@ -164,6 +198,15 @@ actor BackendClient {
         try await send("/api/v1/auth/register", method: "POST",
                        body: ["username": username, "password": password, "inviteCode": inviteCode],
                        token: nil, as: BackendAuthResponse.self)
+    }
+
+    func refresh(refreshToken: String) async throws -> BackendAuthResponse {
+        try await send("/api/v1/auth/refresh", method: "POST", body: ["refreshToken": refreshToken],
+                       token: nil, as: BackendAuthResponse.self)
+    }
+
+    func logout(token: String) async throws {
+        _ = try await send("/api/v1/auth/logout", method: "POST", token: token, as: BackendEmpty.self)
     }
 
     func me(token: String) async throws -> BackendUser {
@@ -193,40 +236,72 @@ actor BackendClient {
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String,
                                                   body: B?, token: String?, as type: T.Type) async throws -> T {
-        var request = URLRequest(url: BackendConfig.apiURL(path))
+        let url = BackendConfig.apiURL(path)
+        guard Self.sameOrigin(url, BackendConfig.baseURL), url.scheme == "https" else {
+            throw BackendError.invalidResponse
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 25
+        request.httpShouldHandleCookies = false
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)
         }
-        let data: Data
-        let response: URLResponse
+        request = await BackendCDNVerification.shared.apply(to: request)
         do {
-            (data, response) = try await session.data(for: request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
+            // Per-task redirect rejection also protects injected sessions. No direct-IP/CDN bypass.
+            let (bytes, response) = try await session.bytes(for: request, delegate: ModelNoRedirect.shared)
+            defer { bytes.task.cancel() }
+            guard let http = response as? HTTPURLResponse,
+                  let responseURL = http.url, Self.sameOrigin(responseURL, url) else {
+                throw BackendError.invalidResponse
+            }
+            if http.statusCode == 204 && T.self == BackendEmpty.self { return BackendEmpty() as! T }
+            let mime = http.mimeType?.lowercased() ?? ""
+            guard mime == "application/json" || mime.hasSuffix("+json") else {
+                throw BackendError.gatewayChallenge
+            }
+            let success = (200..<300).contains(http.statusCode)
+            let limit = success ? (path.contains("/models") || path.contains("/ledger") ? 1_048_576 : 262_144) : 65_536
+            guard response.expectedContentLength <= Int64(limit) else { throw BackendError.responseTooLarge }
+            var data = Data()
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                guard data.count < limit else { throw BackendError.responseTooLarge }
+                data.append(byte)
+            }
+            if !success {
+                let envelope = try? decoder.decode(BackendErrorEnvelope.self, from: data)
+                let code = envelope?.error.code ?? ""
+                // Status alone is not an auth verdict. CDN HTML/empty 401/403 never revoke a session.
+                if http.statusCode == 401 && code == "UNAUTHORIZED" {
+                    throw BackendError.unauthorized
+                }
+                // Retain only fixed, locally mapped codes, never arbitrary origin/CDN text.
+                let known: Set<String> = ["INVALID_REFRESH", "INVALID_CREDENTIALS", "BAD_CREDENTIALS",
+                    "ACCOUNT_DISABLED", "USERNAME_TAKEN", "USERNAME_EXISTS", "INVALID_INVITE_CODE",
+                    "VALIDATION_ERROR", "FORBIDDEN", "RATE_LIMITED", "REGISTRATION_CONFLICT"]
+                throw BackendError.http(http.statusCode, known.contains(code) ? code : "", "")
+            }
+            if T.self == BackendEmpty.self { return BackendEmpty() as! T }
+            guard let value = try? decoder.decode(T.self, from: data) else { throw BackendError.invalidResponse }
+            return value
+        } catch is CancellationError { throw CancellationError() }
+        catch let error as BackendError { throw error }
+        catch {
+            if Task.isCancelled { throw CancellationError() }
             throw BackendError.network
         }
-        guard let http = response as? HTTPURLResponse else { throw BackendError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else {
-            let envelope = try? decoder.decode(BackendErrorEnvelope.self, from: data)
-            let code = envelope?.error.code ?? ""
-            let message = envelope?.error.message ?? ""
-            if http.statusCode == 401 { throw BackendError.unauthorized }
-            throw BackendError.http(http.statusCode, code, message)
-        }
-        if T.self == BackendEmpty.self { return BackendEmpty() as! T }
-        do {
-            return try decoder.decode(T.self, from: data)
-        } catch {
-            throw BackendError.invalidResponse
-        }
+    }
+
+    private static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.scheme?.lowercased() == rhs.scheme?.lowercased() &&
+        lhs.host?.lowercased() == rhs.host?.lowercased() &&
+        (lhs.port ?? 443) == (rhs.port ?? 443) && lhs.user == nil && lhs.password == nil
     }
 }
 
@@ -234,7 +309,7 @@ enum BackendTokenKeychain {
     private static let service = "app.amorechat.standalone.backend"
     private static let account = "accessToken"
 
-    static func load() -> String? {
+    static func load() throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -243,30 +318,56 @@ enum BackendTokenKeychain {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw storageError(status) }
+        guard let data = item as? Data,
               let token = String(data: data, encoding: .utf8),
               !token.isEmpty else { return nil }
         return token
     }
 
     static func save(_ token: String) throws {
-        remove()
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: Data(token.utf8)
-        ]
-        let status = SecItemAdd(query as CFDictionary, nil)
+        try write(Data(token.utf8), account: account)
+    }
+
+    static func loadSessionData() throws -> Data? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: "session-v2",
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw storageError(status) }
+        return item as? Data
+    }
+
+    private static func storageError(_ status: OSStatus) -> NSError {
+        NSError(domain: "AmoreChat.BackendAuth", code: Int(status),
+                userInfo: [NSLocalizedDescriptionKey: "无法读取安全登录状态，请解锁设备后重试。"])
+    }
+
+    static func saveSessionData(_ data: Data) throws { try write(data, account: "session-v2") }
+
+    private static func write(_ data: Data, account name: String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: name]
+        let attributes: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        }
         guard status == errSecSuccess else {
             throw NSError(domain: "AmoreChat.BackendAuth", code: Int(status),
-                          userInfo: [NSLocalizedDescriptionKey: "无法安全保存登录状态（\(status)）"])
+                          userInfo: [NSLocalizedDescriptionKey: "无法安全保存登录状态，请解锁设备后重试。"])
         }
     }
 
     static func remove() {
+        let sessionQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: "session-v2"]
+        SecItemDelete(sessionQuery as CFDictionary)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -20,12 +20,24 @@ final class BackendAuthStore {
     private(set) var errorText: String?
     private(set) var ledgerError: String?
     private(set) var isTestMode = false
-    @ObservationIgnored private let client = BackendClient()
-    @ObservationIgnored private var accessToken: String?
+    enum AuthStatus: Equatable {
+        case signedOut, validating, online, offline, renewalRequired
+    }
+    private(set) var authStatus: AuthStatus = .signedOut
+    @ObservationIgnored private let client: BackendClient
+    @ObservationIgnored private let persistence: any AuthSessionPersistence
+    private var credentials: AuthSessionCredentials?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var refreshTask: Task<BackendAuthResponse, Error>?
+    @ObservationIgnored private var refreshID: UUID?
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
+    @ObservationIgnored private var verifiedAt = Date()
     @ObservationIgnored private var started = false
     @ObservationIgnored private var forcedSignedOut = false
 
-    init() {
+    init(client: BackendClient = BackendClient(), persistence: (any AuthSessionPersistence)? = nil) {
+        self.client = client
+        self.persistence = persistence ?? DeviceAuthSessionPersistence()
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--signed-out-ui-test") {
@@ -36,7 +48,6 @@ final class BackendAuthStore {
         if arguments.contains("--isolated-ui-test") || arguments.contains("--ui-test-bypass-auth") {
             isTestMode = true
             phase = .signedIn
-            accessToken = nil
             user = BackendUser(id: 1, username: "uitest", role: "USER",
                                tokenBalance: 5_000_000, inviteCode: "UITEST0001",
                                inviteCount: 0, enabled: true,
@@ -54,33 +65,69 @@ final class BackendAuthStore {
         #endif
     }
 
+    /// Local entry only; never use this as proof that a server request is authorized.
     var isSignedIn: Bool { phase == .signedIn }
-    var currentAccessToken: String? { accessToken }
-
+    var canUseServer: Bool {
+        authStatus == .online && credentials?.requiresRenewal != true &&
+        credentials?.refreshPending != true && credentials != nil &&
+        (credentials?.expiresAt.map { $0 > Date() } ?? false)
+    }
+    var currentAccessToken: String? { canUseServer ? credentials?.accessToken : nil }
+    var isOfflineSession: Bool { isSignedIn && !canUseServer }
+    var serverSessionUnavailable: Bool { !canUseServer }
+    var requiresReauthentication: Bool {
+        authStatus == .renewalRequired || credentials?.refreshPending == true || credentials?.requiresRenewal == true
+    }
+    var sessionNotice: String? { serverSessionMessage }
+    var serverSessionMessage: String? {
+        guard !canUseServer else { return nil }
+        switch authStatus {
+        case .signedOut: return nil
+        case .validating: return "正在确认云端会话，本机内容可正常使用。"
+        case .renewalRequired: return "请重新登录以恢复云端服务；本机聊天和资料仍保留。"
+        case .offline: return errorText ?? "暂时无法连接云端，本机聊天和资料仍可使用。"
+        case .online: return "云端凭据正在续期，本机内容仍可使用。"
+        }
+    }
     var displayUsername: String { user?.username ?? "" }
 
     func start() async {
         guard !isTestMode, !forcedSignedOut, !started else { return }
         started = true
         errorText = nil
-        Task { await loadPublicConfig() }
-        guard let stored = BackendTokenKeychain.load() else {
+        let epoch = generation
+        do {
+            credentials = try persistence.loadCredentials()
+            if let stored = credentials, let snapshot = try persistence.loadSnapshot(),
+               stored.userID == snapshot.user.id, snapshot.user.enabled {
+                user = snapshot.user
+                publicConfig = snapshot.publicConfig
+                serverModels = snapshot.models
+                verifiedAt = snapshot.verifiedAt
+                phase = .signedIn
+            } else {
+                phase = credentials == nil ? .signedOut : .checking
+            }
+        } catch {
+            // Locked Keychain or unreadable cache never destroys saved credentials.
             phase = .signedOut
+            errorText = "无法读取本机登录状态，请解锁设备后重试。"
+        }
+        guard generation == epoch else { return }
+        guard credentials != nil else {
+            phase = .signedOut
+            authStatus = .signedOut
+            Task { [weak self] in await self?.loadPublicConfig() }
             return
         }
-        do {
-            let profile = try await client.me(token: stored)
-            accessToken = stored
-            user = profile
-            phase = .signedIn
-            Task { await loadServerModels() }
-        } catch let error as BackendError where error.isUnauthorized {
-            BackendTokenKeychain.remove()
-            accessToken = nil
-            phase = .signedOut
-        } catch {
-            phase = .signedOut
-            errorText = (error as? LocalizedError)?.errorDescription ?? "暂时无法连接服务器，请重试。"
+        authStatus = requiresReauthentication ? .renewalRequired : .validating
+        // Verified local identity is restored synchronously above, before any network await.
+        Task { [weak self] in
+            guard let self, self.generation == epoch else { return }
+            await self.refreshUser()
+            guard self.generation == epoch else { return }
+            await self.loadPublicConfig()
+            await self.loadServerModels()
         }
     }
 
@@ -91,124 +138,367 @@ final class BackendAuthStore {
 
     func retryConnection() async {
         guard !isTestMode else { return }
-        phase = .checking
-        started = false
-        await start()
+        if credentials == nil {
+            started = false
+            await start()
+        } else {
+            await refreshUser()
+            await loadPublicConfig()
+            await loadServerModels()
+        }
     }
 
     func login(username: String, password: String) async {
         guard !isTestMode, !doingNetworkWork else { return }
+        beginNewGeneration()
+        let epoch = generation
         errorText = nil
         doingNetworkWork = true
-        defer { doingNetworkWork = false }
+        defer { if generation == epoch { doingNetworkWork = false } }
         do {
+            // Password is request-scoped only. No caching, retry queue, cookie or disk storage.
             let response = try await client.login(username: username.trimmingCharacters(in: .whitespacesAndNewlines),
                                                   password: password)
+            guard generation == epoch else { revokeLate(response); return }
             try completeAuthentication(response)
+            Task { [weak self] in
+                guard let self, self.generation == epoch else { return }
+                await self.loadPublicConfig()
+                await self.loadServerModels()
+            }
         } catch {
+            guard generation == epoch else { return }
             errorText = userMessage(error)
         }
     }
 
     func register(username: String, password: String, inviteCode: String) async {
         guard !isTestMode, !doingNetworkWork else { return }
+        beginNewGeneration()
+        let epoch = generation
         errorText = nil
         doingNetworkWork = true
-        defer { doingNetworkWork = false }
+        defer { if generation == epoch { doingNetworkWork = false } }
         do {
             let response = try await client.register(username: username.trimmingCharacters(in: .whitespacesAndNewlines),
                                                      password: password,
                                                      inviteCode: inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+            guard generation == epoch else { revokeLate(response); return }
             try completeAuthentication(response)
+            Task { [weak self] in
+                guard let self, self.generation == epoch else { return }
+                await self.loadPublicConfig()
+                await self.loadServerModels()
+            }
         } catch {
+            guard generation == epoch else { return }
             errorText = userMessage(error)
         }
     }
 
     private func completeAuthentication(_ response: BackendAuthResponse) throws {
-        try BackendTokenKeychain.save(response.token)
-        accessToken = response.token
+        guard !response.token.isEmpty, response.token.utf8.count <= 32_768,
+              response.expiresInSeconds > 0, response.user.enabled,
+              response.refreshToken.map({ !$0.isEmpty && $0.utf8.count <= 4096 }) ?? true else {
+            throw BackendError.invalidResponse
+        }
+        let saved = AuthSessionCredentials(accessToken: response.token, refreshToken: response.refreshToken,
+            expiresAt: Date().addingTimeInterval(TimeInterval(min(response.expiresInSeconds, 31_536_000))),
+            userID: response.user.id, origin: DeviceAuthSessionPersistence.origin)
+        try persistence.saveCredentials(saved)
+        if user?.id != response.user.id {
+            publicConfig = nil
+            ledger = nil
+            ledgerError = nil
+            serverModels = []
+        }
+        credentials = saved
         user = response.user
+        verifiedAt = Date()
         phase = .signedIn
+        authStatus = .online
+        serverModelsError = nil
         errorText = nil
-        Task { await loadPublicConfig(); await loadServerModels() }
+        persistSnapshot()
+        scheduleRenewal()
     }
 
     func logout() {
-        BackendTokenKeychain.remove()
-        accessToken = nil
+        let token = credentials?.accessToken
+        beginNewGeneration()
+        persistence.clear()
+        credentials = nil
         user = nil
+        publicConfig = nil
         ledger = nil
         ledgerError = nil
         serverModels = []
         serverModelsError = nil
         phase = .signedOut
+        authStatus = .signedOut
         errorText = nil
+        doingNetworkWork = false
+        started = true
+        // Exactly one best-effort revoke, no refresh/retry of this mutation.
+        if let token { Task { [client] in try? await client.logout(token: token) } }
+    }
+
+    private func beginNewGeneration() {
+        generation &+= 1
+        // Do not cancel a rotating POST: it may already have consumed the old token.
+        // Its eventual response is discarded (and revoked), never installed in the new account.
+        refreshTask = nil
+        refreshID = nil
+        expiryTask?.cancel()
+        expiryTask = nil
+    }
+
+    private func revokeLate(_ response: BackendAuthResponse) {
+        Task { [client] in try? await client.logout(token: response.token) }
+    }
+
+    private func persistSnapshot() {
+        guard let user, credentials?.userID == user.id else { return }
+        try? persistence.saveSnapshot(AuthSessionSnapshot(user: user, publicConfig: publicConfig,
+            models: serverModels, verifiedAt: verifiedAt, origin: DeviceAuthSessionPersistence.origin))
+    }
+
+    private func scheduleRenewal() {
+        expiryTask?.cancel()
+        guard let expiry = credentials?.expiresAt,
+              credentials?.requiresRenewal != true, credentials?.refreshPending != true else { return }
+        let epoch = generation
+        let token = credentials?.accessToken
+        // Extremely short/malformed lifetimes must not create a one-second rotate loop.
+        let remaining = expiry.timeIntervalSinceNow
+        let delay = max(5, remaining - min(45, max(0, remaining / 2)))
+        expiryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.generation == epoch, self.credentials?.accessToken == token else { return }
+            await self.refreshUser()
+        }
+    }
+
+    private func renewedToken(rejected: String? = nil) async throws -> String {
+        if let task = refreshTask, let id = refreshID {
+            return try await finishRefresh(task, id: id, epoch: generation)
+        }
+        guard var saved = credentials else { throw BackendError.unauthorized }
+        if let rejected, rejected != saved.accessToken { return saved.accessToken }
+        guard !saved.requiresRenewal, !saved.refreshPending else { throw BackendError.sessionUnavailable }
+        guard let refresh = saved.refreshToken, !refresh.isEmpty else {
+            requireRenewal()
+            throw BackendError.unauthorized
+        }
+        let epoch = generation
+        let id = UUID()
+        // Crash/timeout safety: never replay an old refresh token after an uncertain rotate.
+        saved.refreshPending = true
+        try persistence.saveCredentials(saved)
+        credentials = saved
+        authStatus = .validating
+        let task = Task { [client] in try await client.refresh(refreshToken: refresh) }
+        refreshTask = task
+        refreshID = id
+        return try await finishRefresh(task, id: id, epoch: epoch)
+    }
+
+    private func finishRefresh(_ task: Task<BackendAuthResponse, Error>, id: UUID, epoch: UInt64) async throws -> String {
+        do {
+            let response = try await task.value
+            guard generation == epoch else {
+                revokeLate(response)
+                throw CancellationError()
+            }
+            if refreshID != id {
+                guard let saved = credentials, !saved.requiresRenewal, !saved.refreshPending,
+                      saved.accessToken == response.token else { throw BackendError.sessionUnavailable }
+                return saved.accessToken
+            }
+            refreshTask = nil
+            refreshID = nil
+            guard credentials?.userID == nil || credentials?.userID == response.user.id else {
+                revokeLate(response)
+                requireRenewal()
+                throw BackendError.invalidResponse
+            }
+            do { try completeAuthentication(response) }
+            catch {
+                // New token could not be committed. Old token is already spent; never retry it.
+                revokeLate(response)
+                requireRenewal()
+                throw error
+            }
+            return response.token
+        } catch {
+            guard generation == epoch else { throw CancellationError() }
+            if refreshID == id {
+                refreshTask = nil
+                refreshID = nil
+                if let backend = error as? BackendError, backend.isUnauthorized || backend.isRefreshRejected || backend.isAccountDisabled {
+                    requireRenewal()
+                } else {
+                    // Preserve the pending marker even across relaunch: a lost response might have rotated.
+                    authStatus = .offline
+                    errorText = "云端续期未能确认，请重新登录以安全恢复云端；本机内容仍可使用。"
+                }
+            }
+            throw error
+        }
+    }
+
+    private func requireRenewal() {
+        if var saved = credentials {
+            saved.requiresRenewal = true
+            credentials = saved
+            try? persistence.saveCredentials(saved)
+        }
+        expiryTask?.cancel()
+        expiryTask = nil
+        authStatus = .renewalRequired
+        if !isSignedIn { phase = .signedOut }
+    }
+
+    private func tokenForRequest() async throws -> String {
+        if let task = refreshTask, let id = refreshID {
+            return try await finishRefresh(task, id: id, epoch: generation)
+        }
+        guard let saved = credentials else { throw BackendError.unauthorized }
+        guard !saved.requiresRenewal, !saved.refreshPending else { throw BackendError.sessionUnavailable }
+        if let expiry = saved.expiresAt, expiry.timeIntervalSinceNow <= 45 { return try await renewedToken() }
+        return saved.accessToken
+    }
+
+    /// Read-only requests may be repeated ONCE after a trusted JSON401 and a single-flight rotate.
+    /// No automatic retry is applied to login/register/logout or other mutating operations.
+    private func authorized<T>(_ operation: (String) async throws -> T) async throws -> (T, String) {
+        let epoch = generation
+        let token = try await tokenForRequest()
+        guard generation == epoch else { throw CancellationError() }
+        do {
+            let value = try await operation(token)
+            guard generation == epoch, credentials?.accessToken == token,
+                  credentials?.requiresRenewal != true, credentials?.refreshPending != true else { throw CancellationError() }
+            return (value, token)
+        } catch let error as BackendError where error.isUnauthorized {
+            guard generation == epoch else { throw CancellationError() }
+            let replacement = try await renewedToken(rejected: token)
+            guard generation == epoch else { throw CancellationError() }
+            do {
+                let value = try await operation(replacement)
+                guard generation == epoch, credentials?.accessToken == replacement,
+                      credentials?.requiresRenewal != true, credentials?.refreshPending != true else { throw CancellationError() }
+                return (value, replacement)
+            } catch let retry as BackendError where retry.isUnauthorized {
+                if generation == epoch, credentials?.accessToken == replacement { requireRenewal() }
+                throw retry
+            }
+        }
+    }
+
+    private func handleReadFailure(_ error: Error, epoch: UInt64) {
+        guard generation == epoch, !(error is CancellationError) else { return }
+        if let backend = error as? BackendError, backend.isAccountDisabled || backend.isUnauthorized {
+            requireRenewal()
+        } else if !requiresReauthentication {
+            authStatus = .offline
+        }
+        if !isSignedIn { phase = .signedOut }
+        errorText = userMessage(error)
+    }
+
+    private func markOnline() {
+        guard credentials?.requiresRenewal != true, credentials?.refreshPending != true else { return }
+        authStatus = .online
+        errorText = nil
+        scheduleRenewal()
     }
 
     func refreshUser() async {
-        guard let token = accessToken else { return }
+        guard !isTestMode, credentials != nil else { return }
+        let epoch = generation
         do {
-            user = try await client.me(token: token)
-            errorText = nil
-        } catch let error as BackendError where error.isUnauthorized {
-            logout()
-        } catch {
-            errorText = userMessage(error)
-        }
+            let (profile, token) = try await authorized { try await self.client.me(token: $0) }
+            guard generation == epoch, credentials?.accessToken == token else { return }
+            guard profile.enabled, credentials?.userID == nil || credentials?.userID == profile.id else {
+                requireRenewal()
+                return
+            }
+            if let saved = credentials, saved.userID == nil {
+                let migrated = AuthSessionCredentials(accessToken: saved.accessToken, refreshToken: saved.refreshToken,
+                    expiresAt: saved.expiresAt, userID: profile.id, origin: saved.origin)
+                try persistence.saveCredentials(migrated)
+                credentials = migrated
+            }
+            user = profile
+            verifiedAt = Date()
+            phase = .signedIn
+            markOnline()
+            persistSnapshot()
+        } catch { handleReadFailure(error, epoch: epoch) }
     }
 
     func loadServerModels() async {
-        guard let token = accessToken else {
-            serverModels = []
+        guard !isTestMode, credentials != nil else {
             serverModelsError = isTestMode ? "当前为界面测试模式，没有真实服务器模型。" : nil
             return
         }
+        let epoch = generation
         do {
-            serverModels = try await client.serverModels(token: token)
+            let (models, _) = try await authorized { try await self.client.serverModels(token: $0) }
+            guard generation == epoch else { return }
+            serverModels = models
             serverModelsError = nil
-        } catch let error as BackendError where error.isUnauthorized {
-            logout()
+            // A successful catalog doesn't independently restore a revoked/local-only profile.
+            if user != nil { markOnline() }
+            persistSnapshot()
         } catch {
+            guard generation == epoch, !(error is CancellationError) else { return }
             serverModelsError = userMessage(error)
+            handleReadFailure(error, epoch: epoch)
         }
     }
 
     func loadPublicConfig() async {
         guard !isTestMode || publicConfig == nil else { return }
+        let epoch = generation
         do {
-            publicConfig = try await client.publicConfig()
+            let config = try await client.publicConfig()
+            guard generation == epoch else { return }
+            publicConfig = config
+            persistSnapshot()
         } catch {
-            // Login may still succeed while optional discovery data is unavailable.
+            // Optional discovery failure never changes cloud authorization or local entry.
         }
     }
 
     func loadLedger() async {
-        guard let token = accessToken else {
+        guard !isTestMode, credentials != nil else {
             ledgerError = isTestMode ? "当前为界面测试模式，没有真实云端账户。" : nil
             return
         }
+        let epoch = generation
         doingNetworkWork = true
-        defer { doingNetworkWork = false }
+        defer { if generation == epoch { doingNetworkWork = false } }
         do {
-            ledger = try await client.ledger(token: token, page: 0, size: 20)
-            if let balance = ledger?.balance {
-                user = user.map {
-                    BackendUser(id: $0.id, username: $0.username, role: $0.role,
-                                tokenBalance: balance, inviteCode: $0.inviteCode,
-                                inviteCount: $0.inviteCount, enabled: $0.enabled,
-                                createdAt: $0.createdAt, lastLoginAt: $0.lastLoginAt)
-                }
+            let (page, _) = try await authorized { try await self.client.ledger(token: $0, page: 0, size: 20) }
+            guard generation == epoch else { return }
+            ledger = page
+            user = user.map {
+                BackendUser(id: $0.id, username: $0.username, role: $0.role,
+                            tokenBalance: page.balance, inviteCode: $0.inviteCode,
+                            inviteCount: $0.inviteCount, enabled: $0.enabled,
+                            createdAt: $0.createdAt, lastLoginAt: $0.lastLoginAt)
             }
             ledgerError = nil
-        } catch let error as BackendError where error.isUnauthorized {
-            logout()
+            markOnline()
+            persistSnapshot()
         } catch {
+            guard generation == epoch, !(error is CancellationError) else { return }
             ledgerError = userMessage(error)
+            handleReadFailure(error, epoch: epoch)
         }
     }
-
-
 
     nonisolated static func tokenText(_ value: Int64) -> String {
         let formatter = NumberFormatter()
@@ -231,7 +521,7 @@ final class BackendAuthStore {
 
     private func userMessage(_ error: Error) -> String {
         if let backend = error as? BackendError { return backend.errorDescription ?? "请求失败" }
-        return (error as? LocalizedError)?.errorDescription ?? "请求失败"
+        return "请求未完成，请解锁设备并检查网络后重试。"
     }
 }
 

@@ -31,16 +31,9 @@ struct BackendGateView: View {
     }
 
     var body: some View {
-        Group {
-            switch auth.phase {
-            case .checking:
-                BackendStartupView()
-            case .signedOut:
-                BackendAuthView(auth: auth)
-            case .signedIn:
-                RootView(controller: controller, speech: speech, reader: reader)
-            }
-        }
+        // Local chat, imports, settings and BYOK never depend on a CDN or an
+        // account check. Server credentials remain optional and server-validated.
+        RootView(controller: controller, speech: speech, reader: reader)
         .environment(auth)
         .task { await auth.start() }
         .task(id: auth.user?.id) {
@@ -113,9 +106,17 @@ struct RootView: View {
             controller.updateServerModels(models)
         }
         .onChange(of: backend.currentAccessToken) { _, token in
+            // Same-account rotation may temporarily withhold a token while the
+            // in-flight request is already authenticated. Install it at the turn boundary.
+            if controller.isGenerating, backend.isSignedIn, backend.user != nil,
+               backend.authStatus == .validating || backend.authStatus == .online { return }
             controller.setServerAccessToken(token)
         }
+        .onChange(of: backend.user?.id) { oldID, newID in
+            if oldID != newID { controller.setServerAccessToken(backend.currentAccessToken) }
+        }
         .onChange(of: controller.isGenerating) { wasGenerating, isGenerating in
+            if wasGenerating && !isGenerating { controller.setServerAccessToken(backend.currentAccessToken) }
             if wasGenerating && !isGenerating && !backend.isTestMode && scenePhase == .active {
                 Task { await backend.refreshUser() }
             }

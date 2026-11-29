@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# macOS host only: no simulator, XCTest, user exports, credentials or network.
+# The only input archive is generated below; do not add a user-ZIP argument.
+set -euo pipefail
+if [[ $# -ne 0 ]]; then
+  printf '%s\n' 'native_selfcheck: no input arguments are accepted' >&2
+  exit 64
+fi
+if [[ "$(uname -s)" != Darwin ]]; then
+  printf '%s\n' 'native_selfcheck: macOS with Xcode command-line tools is required' >&2
+  exit 69
+fi
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+command -v python3 >/dev/null
+command -v xcrun >/dev/null
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/amore-native-selfcheck.XXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+mkdir -p "$WORK/tmp" "$WORK/module-cache"
+# Contain production preview directories and NSFileCoordinator staging, too.
+export TMPDIR="$WORK/tmp/"
+python3 "$ROOT/scripts/make_deepseek_fixture.py" "$WORK/synthetic.zip" > "$WORK/fixture-counts.json"
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+ARCH="$(uname -m)"
+# Production resources already guard iOS-only file protection with #if os(iOS).
+# No production source copies, logic replacements, or host shims are used.
+SOURCES=(
+  "$ROOT/AmoreChat/Core/DeepSeekImportZIP.swift"
+  "$ROOT/AmoreChat/Core/DeepSeekImport.swift"
+  "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift"
+  "$ROOT/AmoreChat/Core/ChatModels.swift"
+  "$ROOT/AmoreChat/Core/WebSource.swift"
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
+  "$ROOT/AmoreChat/Core/ChatArchive.swift"
+  "$ROOT/AmoreChat/Core/LocalDocumentImport.swift"
+  "$ROOT/scripts/native_selfcheck.swift"
+)
+xcrun --sdk macosx swiftc \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" \
+  -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatNativeSelfCheck \
+  "${SOURCES[@]}" -o "$WORK/native-selfcheck"
+"$WORK/native-selfcheck" "$WORK/synthetic.zip" "$WORK"

@@ -2,8 +2,8 @@ import Foundation
 import CryptoKit
 import CoreFoundation
 
-/// Strictly importable, lossless *text + reasoning* subset of DeepSeek official export v3.
-/// Incompatible fragments, attachments and statuses fail the WHOLE archive, never disappear silently.
+/// Official v3 import. Text/reasoning are rendered; every original message and non-text
+/// fragment is preserved as a local JSON attachment. Missing originals always warn.
 enum DeepSeekImportError: LocalizedError {
     case invalidZIP, encryptedZIP, unsafeArchive(String), unsupportedFormat(String), invalidData(String)
     var errorDescription: String? {
@@ -22,6 +22,11 @@ struct DeepSeekImportResult: Sendable {
     let sourceSessionCount: Int
     let messageCount: Int // total across imported branches (may duplicate shared ancestor messages)
     let branchCount: Int
+    var attachmentCount: Int = 0 // original files, not preservation metadata
+    var missingAttachmentCount: Int = 0
+    var preservedFragmentCount: Int = 0
+    var warnings: [String] = [] // counts/types only, never source titles or filenames
+    var staging: DeepSeekImportStaging? = nil
 
     /// Compare deterministic IDs; no writes. Parent must save the merged snapshot atomically
     /// BEFORE publishing it to ChatController (and must cancel pending controller saves).
@@ -50,10 +55,15 @@ enum DeepSeekImport {
         guard let index = try? JSONSerialization.jsonObject(with: zip.read(indexEntry)) as? [[String: Any]] else {
             throw DeepSeekImportError.invalidData("会话索引格式错误")
         }
+        let resources = try DeepSeekImportResourceParser(zip: zip)
         var rawSessions = [String: [String: Any]]()
         var expected = Set<String>()
         let namespace = "" // Never read account fields into the session store.
         for entry in zip.entries where entry.path != manifestEntry.path && entry.path != indexEntry.path {
+            try Task.checkCancellation()
+            if DeepSeekImportResourceParser.isResource(entry.path) {
+                continue // parsed/CRC-checked into private temporary storage below
+            }
             let data = try zip.read(entry)
             if entry.path == "user.json" {
                 _ = try dictionary(data, entry.path) // validate but never retain profile data
@@ -69,8 +79,6 @@ enum DeepSeekImport {
                 }
                 rawSessions[id] = value
                 expected.insert(id)
-            } else if entry.path.hasPrefix("chat_sessions/"), entry.path.contains("_files/") {
-                throw DeepSeekImportError.unsupportedFormat("含附件原件；当前只支持纯文字与思考")
             } else {
                 throw DeepSeekImportError.unsupportedFormat("含未知格式条目")
             }
@@ -94,7 +102,8 @@ enum DeepSeekImport {
                 throw DeepSeekImportError.invalidData("索引与会话内容不一致")
             }
             let branches = try parseSession(source, namespace: namespace, updated: updated,
-                                            pinned: item["pinned"] as? Bool ?? source["pinned"] as? Bool ?? false)
+                                            pinned: item["pinned"] as? Bool ?? source["pinned"] as? Bool ?? false,
+                                            resources: resources)
             guard sessions.count + branches.count <= 4_096 else {
                 throw DeepSeekImportError.unsafeArchive("分支过多（上限 4096）")
             }
@@ -110,8 +119,18 @@ enum DeepSeekImport {
             sessions.append(contentsOf: branches)
         }
         guard ids == expected else { throw DeepSeekImportError.invalidData("索引遗漏会话") }
+        let unreferenced = resources.unreferencedAttachments()
+        if !unreferenced.isEmpty {
+            guard let sessionIndex = sessions.firstIndex(where: { !$0.messages.isEmpty }) else {
+                throw DeepSeekImportError.invalidData("空归档含无法归属的附件原件")
+            }
+            sessions[sessionIndex].messages[0].attachments += unreferenced
+        }
         return DeepSeekImportResult(sessions: sessions, sourceSessionCount: sessionCount,
-                                    messageCount: messages, branchCount: sessions.count - sessionCount)
+            messageCount: messages, branchCount: sessions.count - sessionCount,
+            attachmentCount: resources.attachmentCount, missingAttachmentCount: resources.missingAttachmentCount,
+            preservedFragmentCount: resources.preservedFragmentCount, warnings: resources.warnings,
+            staging: resources.staging)
     }
 
     private struct Node {
@@ -121,7 +140,7 @@ enum DeepSeekImport {
     }
 
     private static func parseSession(_ source: [String: Any], namespace: String, updated: Date,
-                                     pinned: Bool) throws -> [ChatSession] {
+                                     pinned: Bool, resources: DeepSeekImportResourceParser) throws -> [ChatSession] {
         guard let id = source["id"] as? String, !id.isEmpty,
               let rawTitle = source["title"], (rawTitle is NSNull || rawTitle is String),
               let raw = source["messages"] as? [[String: Any]], raw.count <= 5_000,
@@ -134,7 +153,7 @@ enum DeepSeekImport {
             guard let nodeID = integer(message["id"]), nodeID >= 0, nodes[nodeID] == nil,
                   let roleString = message["role"] as? String,
                   let role = ChatRole(rawValue: roleString.lowercased()),
-                  let status = message["status"] as? String, status == "FINISHED",
+                  let status = message["status"] as? String, !status.isEmpty,
                   let when = date(message["inserted_at"]),
                   let fragments = message["fragments"] as? [[String: Any]] else {
                 throw DeepSeekImportError.unsupportedFormat("会话 \(id) 包含未知角色、状态或错误消息")
@@ -152,10 +171,14 @@ enum DeepSeekImport {
             var content = "", reasoning = ""
             var elapsed: TimeInterval?
             for fragment in fragments {
-                guard let kind = fragment["type"] as? String,
-                      ["REQUEST", "RESPONSE", "THINK"].contains(kind),
-                      let text = fragment["content"] as? String else {
-                    throw DeepSeekImportError.unsupportedFormat("会话 \(id) 有附件、模板、工具片段或未知内容；目前仅支持文字和思考")
+                guard let kind = fragment["type"] as? String else {
+                    throw DeepSeekImportError.invalidData("消息片段缺少类型")
+                }
+                // Tool/template/risk/FILE and future fragment types are retained verbatim in
+                // the message metadata attachment, never mistaken for normal model output.
+                guard ["REQUEST", "RESPONSE", "THINK"].contains(kind) else { continue }
+                guard let text = fragment["content"] as? String else {
+                    throw DeepSeekImportError.invalidData("文字片段内容不是字符串")
                 }
                 guard kind == "THINK" ? role == .assistant : (kind == "REQUEST" ? role == .user : role == .assistant) else {
                     throw DeepSeekImportError.invalidData("会话 \(id) 消息与片段角色不一致")
@@ -172,8 +195,22 @@ enum DeepSeekImport {
             var parsed = ChatMessage(id: stableUUID("msg|\(namespace)|\(id)|\(nodeID)"),
                                      role: role, content: content,
                                      reasoning: reasoning.isEmpty ? nil : reasoning,
-                                     createdAt: when, status: .complete)
+                                     createdAt: when, status: status == "FINISHED" ? .complete : .failed)
+            switch status {
+            case "CONTENT_FILTER": parsed.failureReason = .filtered
+            case "CONTEXT_LENGTH_EXCEEDED": parsed.failureReason = .contextLimit
+            case "TIMEOUT": parsed.failureReason = .timedOut
+            case "WIP", "INCOMPLETE": parsed.failureReason = .interrupted
+            case "FINISHED": break
+            default: parsed.failureReason = .requestFailed
+            }
+            parsed.thinkingRequested = message["thinking_enabled"] as? Bool
             parsed.reasoningDuration = elapsed
+            var sessionMetadata = source
+            sessionMetadata.removeValue(forKey: "messages")
+            parsed.attachments = try resources.attachments(for: message, session: id,
+                stableID: stableUUID("metadata|\(namespace)|\(id)|\(nodeID)"),
+                sessionMetadata: nodeID == raw.first.flatMap({ integer($0["id"]) }) ? sessionMetadata : nil)
             nodes[nodeID] = Node(id: nodeID, parent: parent, message: parsed)
         }
         if raw.isEmpty {

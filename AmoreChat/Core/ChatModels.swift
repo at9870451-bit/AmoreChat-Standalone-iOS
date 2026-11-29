@@ -38,10 +38,13 @@ struct ChatAttachment: Codable, Identifiable, Sendable, Equatable {
     let localURL: URL
     let type: String
     let byteCount: Int?
+    /// Optional for old archives. Import metadata is shareable locally, never model context.
+    var localOnly: Bool? = nil
 
-    init(id: UUID = UUID(), name: String, localURL: URL, type: String, byteCount: Int? = nil) {
+    init(id: UUID = UUID(), name: String, localURL: URL, type: String, byteCount: Int? = nil,
+         localOnly: Bool? = nil) {
         self.id = id; self.name = name; self.localURL = localURL; self.type = type
-        self.byteCount = byteCount
+        self.byteCount = byteCount; self.localOnly = localOnly
     }
 }
 

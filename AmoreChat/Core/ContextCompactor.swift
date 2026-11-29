@@ -25,7 +25,9 @@ enum ContextCompactor {
     /// ASCII ~3 chars/token; other Unicode scalars ~1 token; 16 tokens/row overhead.
     /// Reasoning/sources are local-only in the adapter, so are not counted or sent.
     static func estimatedTokens(in messages: [ChatMessage]) -> Int {
-        messages.reduce(0) { $0 + estimatedTokens(in: $1.content) + 16 + $1.attachments.count * 2_048 }
+        messages.reduce(0) {
+            $0 + estimatedTokens(in: $1.content) + 16 + $1.attachments.filter { $0.localOnly != true }.count * 2_048
+        }
     }
 
     private static func estimatedTokens(in text: String) -> Int {
@@ -81,7 +83,7 @@ enum ContextCompactor {
         retained.append(contentsOf: history[..<(starts.first ?? 0)])
         for turn in 0..<oldTurnCount {
             let rows = history[starts[turn]..<starts[turn + 1]]
-            if rows.allSatisfy({ $0.attachments.isEmpty && $0.status == .complete }) {
+            if rows.allSatisfy({ $0.attachments.allSatisfy({ $0.localOnly == true }) && $0.status == .complete }) {
                 source.append(contentsOf: rows)
             } else {
                 retained.append(contentsOf: rows)
@@ -121,7 +123,7 @@ enum ContextCompactor {
               validSummary(state.summary) else { return false }
         let source = history.filter { ids.contains($0.id) }
         guard source.map(\.id) == state.coveredMessageIDs,
-              source.allSatisfy({ $0.attachments.isEmpty && $0.status == .complete }) else { return false }
+              source.allSatisfy({ $0.attachments.allSatisfy({ $0.localOnly == true }) && $0.status == .complete }) else { return false }
         return (try? sourceDigest(source)) == state.sourceDigest
     }
 

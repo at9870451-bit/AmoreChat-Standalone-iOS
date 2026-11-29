@@ -1,13 +1,10 @@
 import XCTest
 
 final class AuthUITests: XCTestCase {
-    private enum Mode {
-        case login, register
-        var identifier: String { self == .login ? "auth.mode.login" : "auth.mode.register" }
-    }
+    private enum Mode: Int { case login, register }
 
-    // Synthetic local input only. Never tap auth.submit or type a Return/newline:
-    // --signed-out-ui-test forces the gate, but does not stub login/register requests.
+    // Synthetic local input only. Never tap account.auth.submit or type a Return/newline:
+    // --signed-out-ui-test disables restored credentials; it no longer gates local chat.
     private let fixtureUsername = "auth_ui_only"
     private let fixturePassword = "UITest42"
 
@@ -16,35 +13,32 @@ final class AuthUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testFirstLaunchRequiresAccountAndCapturesLogin() {
+    func testFirstLaunchOpensLocalChatAndAccountFormIsOnlyInsideSettings() {
         let app = launchSignedOut()
-        let brand = app.staticTexts["auth.brand"]
-        XCTAssertTrue(brand.waitForExistence(timeout: 5))
-        XCTAssertEqual(brand.label, "AmoreChat")
         XCTAssertTrue(modeButton(.login, in: app).exists)
         XCTAssertTrue(modeButton(.register, in: app).exists)
-        assertEmpty(app.textFields["auth.username"])
-        let password = app.secureTextFields["auth.password"]
+        assertEmpty(app.textFields["account.auth.username"])
+        let password = app.secureTextFields["account.auth.password"]
         XCTAssertTrue(password.waitForExistence(timeout: 5))
         assertEmpty(password)
-        XCTAssertFalse(app.textFields["auth.password"].exists, "Passwords must start hidden")
-        XCTAssertFalse(app.textFields["auth.invite"].exists, "First launch must show login, not registration")
+        XCTAssertFalse(app.textFields["account.auth.password"].exists, "Passwords must start hidden")
+        XCTAssertFalse(app.textFields["account.auth.invite"].exists, "First launch must show login, not registration")
         expectSubmit(false, in: app)
-        XCTAssertFalse(app.buttons["root.sidebar.open"].exists, "Chat must stay gated without an account")
+        XCTAssertTrue(app.buttons["settings.page.done"].exists, "Account management stays inside Settings, not a launch gate")
         capture(app, name: "auth-01-login")
     }
 
     func testRegistrationRequiresInviteAndModeSwitchClearsPassword() {
         let app = launchSignedOut()
         selectMode(.register, in: app)
-        let invite = app.textFields["auth.invite"]
-        XCTAssertTrue(invite.waitForExistence(timeout: 5), "Registration must expose auth.invite")
+        let invite = app.textFields["account.auth.invite"]
+        XCTAssertTrue(invite.waitForExistence(timeout: 5), "Registration must expose account.auth.invite")
         assertEmpty(invite)
         expectSubmit(false, in: app)
         capture(app, name: "auth-02-register")
 
-        enter(fixtureUsername, into: app.textFields["auth.username"])
-        enter(fixturePassword, into: app.secureTextFields["auth.password"])
+        enter(fixtureUsername, into: app.textFields["account.auth.username"])
+        enter(fixturePassword, into: app.secureTextFields["account.auth.password"])
         expectSubmit(false, in: app) // Valid account/password cannot bypass the required invite.
         enter("UI000", into: invite)
         expectSubmit(false, in: app) // Five characters are still too short.
@@ -55,32 +49,32 @@ final class AuthUITests: XCTestCase {
 
         selectMode(.login, in: app)
         XCTAssertFalse(invite.exists)
-        XCTAssertTrue(app.secureTextFields["auth.password"].waitForExistence(timeout: 5))
-        assertEmpty(app.secureTextFields["auth.password"])
+        XCTAssertTrue(app.secureTextFields["account.auth.password"].waitForExistence(timeout: 5))
+        assertEmpty(app.secureTextFields["account.auth.password"])
         expectSubmit(false, in: app)
 
-        enter(fixturePassword, into: app.secureTextFields["auth.password"])
+        enter(fixturePassword, into: app.secureTextFields["account.auth.password"])
         expectSubmit(true, in: app)
         selectMode(.register, in: app)
         XCTAssertTrue(invite.waitForExistence(timeout: 5))
         assertEmpty(invite)
-        assertEmpty(app.secureTextFields["auth.password"])
+        assertEmpty(app.secureTextFields["account.auth.password"])
         expectSubmit(false, in: app) // Both directions must discard the previous password.
     }
 
     func testPasswordVisibilityPreservesValueAndSubmitIsReachableWithKeyboard() {
         let app = launchSignedOut()
-        enter(fixtureUsername, into: app.textFields["auth.username"])
-        let hidden = app.secureTextFields["auth.password"]
+        enter(fixtureUsername, into: app.textFields["account.auth.username"])
+        let hidden = app.secureTextFields["account.auth.password"]
         enter("UITest4", into: hidden)
         expectSubmit(false, in: app) // Seven characters must not enable login.
         hidden.typeText("2")
         expectSubmit(true, in: app)
 
-        let toggle = app.buttons["auth.password.toggle"]
+        let toggle = app.buttons["account.auth.password.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.tap()
-        let visible = app.textFields["auth.password"]
+        let visible = app.textFields["account.auth.password"]
         XCTAssertTrue(visible.waitForExistence(timeout: 5))
         XCTAssertFalse(hidden.exists)
         XCTAssertTrue(visible.value as? String == fixturePassword, "Showing a password must preserve its value")
@@ -105,18 +99,22 @@ final class AuthUITests: XCTestCase {
         app.launchArguments = ["--signed-out-ui-test", "-standalone.appearance", "dark"]
         app.launch()
         addTeardownBlock { app.terminate() }
-        XCTAssertTrue(app.textFields["auth.username"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["root.sidebar.open"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.textFields["account.auth.username"].exists, "No authentication screen on launch")
+        app.buttons["root.sidebar.open"].tap()
+        XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 5))
+        app.buttons["sidebar.settings"].tap()
+        XCTAssertTrue(app.buttons["settings.row.account"].waitForExistence(timeout: 5))
+        app.buttons["settings.row.account"].tap()
+        XCTAssertTrue(app.textFields["account.auth.username"].waitForExistence(timeout: 5))
         return app
     }
 
     private func modeButton(_ mode: Mode, in app: XCUIApplication) -> XCUIElement {
-        // These are custom buttons, not a native segmented Picker. Require each
-        // stable identifier so a container ID cannot silently replace both again.
-        let matches = app.buttons.matching(identifier: mode.identifier)
-        let button = matches.firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(mode.identifier) button")
-        XCTAssertEqual(matches.count, 1, "Each auth mode must have a unique identifier")
-        return button
+        let picker = app.segmentedControls["account.auth.mode"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.buttons.count, 2)
+        return picker.buttons.element(boundBy: mode.rawValue)
     }
 
     private func selectMode(_ mode: Mode, in app: XCUIApplication) {
@@ -148,18 +146,18 @@ final class AuthUITests: XCTestCase {
 
     private func expectSubmit(_ enabled: Bool, in app: XCUIApplication,
                               file: StaticString = #filePath, line: UInt = #line) {
-        let submit = app.buttons["auth.submit"]
+        let submit = app.buttons["account.auth.submit"]
         XCTAssertTrue(submit.waitForExistence(timeout: 5), file: file, line: line)
         let state = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "enabled == %@", NSNumber(value: enabled)), object: submit)
         XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
-                       "auth.submit must be \(enabled ? "enabled" : "disabled")", file: file, line: line)
+                       "account.auth.submit must be \(enabled ? "enabled" : "disabled")", file: file, line: line)
     }
 
     private func assertSubmitReachableWithKeyboard(in app: XCUIApplication, focusedField: XCUIElement) {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "This check requires the software keyboard")
-        let submit = app.buttons["auth.submit"]
+        let submit = app.buttons["account.auth.submit"]
         let scroll = app.scrollViews.firstMatch
         XCTAssertTrue(scroll.exists)
         for _ in 0..<4 {

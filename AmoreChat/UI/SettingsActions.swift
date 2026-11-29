@@ -32,7 +32,7 @@ struct DataManagementPage: View {
                 }
                 .disabled(controller.isGenerating || controller.isImporting)
                 .accessibilityIdentifier("history.import.open")
-                Text("可在 DeepSeek 官网临时登录后一键获取官方 ZIP，或选择已有 ZIP；完整校验并确认后才导入本机。仅支持官方 v3 纯文字与思考子集，不支持的归档全部拒绝，不会悄悄丢消息。")
+                Text("可在 DeepSeek 官网临时登录后获取官方 ZIP，或选择已有 ZIP；完整校验并确认后导入本机。正文、思考与随包文件保留，网页工具和风险提示等保存为仅本机的原始元信息；缺少原件会明确提醒，不远程下载。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("清理") {

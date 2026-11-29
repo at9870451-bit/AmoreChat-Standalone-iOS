@@ -2,7 +2,8 @@ import Foundation
 import Compression
 
 /// ZIP32 subset documented by deepseek-ai/chat-demo/src/services/chat/history/README.md.
-/// No extraction to disk: every filename is validated before any payload is decompressed.
+/// Every filename/header is validated before decoding. Attachments are streamed only to
+/// importer-generated private temporary filenames (never to a filename supplied by the ZIP).
 struct DeepSeekImportZIP {
     struct Entry {
         let path: String
@@ -19,6 +20,7 @@ struct DeepSeekImportZIP {
     private let bytes: Data
     let entries: [Entry]
     private let centralStart: Int
+    private let directoryEntries: [Entry]
 
     init(url: URL) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -79,7 +81,8 @@ struct DeepSeekImportZIP {
             guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0"),
                   !path.prefix(2).contains(":"),
                   components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-                  paths.insert(path.hasSuffix("/") ? String(path.dropLast()) : path).inserted else {
+                  paths.insert((path.hasSuffix("/") ? String(path.dropLast()) : path)
+                    .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))).inserted else {
                 throw DeepSeekImportError.unsafeArchive("路径穿越或重复 ZIP 条目")
             }
             try Self.checkExtra(data, cursor + 46 + nameSize, extraSize)
@@ -101,6 +104,21 @@ struct DeepSeekImportZIP {
             cursor = next
         }
         guard cursor == end else { throw DeepSeekImportError.invalidZIP }
+        let filePaths = Set(found.filter { !$0.path.hasSuffix("/") }.map {
+            $0.path.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        })
+        for entry in found {
+            let parts = entry.path.split(separator: "/")
+            if parts.count > 1 {
+                for depth in 1..<parts.count {
+                    let ancestor = parts.prefix(depth).joined(separator: "/")
+                        .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                    guard !filePaths.contains(ancestor) else {
+                        throw DeepSeekImportError.unsafeArchive("文件与目录路径冲突")
+                    }
+                }
+            }
+        }
         found.sort { $0.offset < $1.offset }
         for (index, entry) in found.enumerated() {
             let boundary = index + 1 == found.count ? centralStart : found[index + 1].offset
@@ -108,36 +126,101 @@ struct DeepSeekImportZIP {
         }
         self.centralStart = centralStart
         entries = found.filter { !$0.path.hasSuffix("/") }
+        directoryEntries = found.filter { $0.path.hasSuffix("/") }
+        for entry in directoryEntries { try decode(entry) { _ in } }
     }
 
+    /// JSON is bounded for parser memory safety, not a size limit on the manually picked ZIP.
     func read(_ entry: Entry) throws -> Data {
-        guard let index = entries.firstIndex(where: { $0.offset == entry.offset }) else {
+        guard entry.expanded <= 64 * 1_024 * 1_024 else {
+            throw DeepSeekImportError.unsafeArchive("单个 JSON 超过解析资源预算（64 MiB）")
+        }
+        var result = Data()
+        try decode(entry) { result.append($0) }
+        return result
+    }
+
+    /// Caller supplies a new UUID path in its own 0700 staging directory.
+    func extract(_ entry: Entry, to destination: URL) throws {
+        guard !FileManager.default.fileExists(atPath: destination.path),
+              FileManager.default.createFile(atPath: destination.path, contents: nil,
+                                             attributes: [.posixPermissions: 0o600]) else {
+            throw DeepSeekImportError.invalidData("无法创建临时附件")
+        }
+        let output = try FileHandle(forWritingTo: destination)
+        do {
+            try decode(entry) { try output.write(contentsOf: $0) }
+            try output.close()
+        } catch {
+            try? output.close()
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private func decode(_ entry: Entry, consume: (Data) throws -> Void) throws {
+        guard entries.contains(where: { $0.offset == entry.offset }) ||
+                directoryEntries.contains(where: { $0.offset == entry.offset }) else {
             throw DeepSeekImportError.invalidZIP
         }
-        let boundary = index + 1 == entries.count ? centralStart : entries[index + 1].offset
-        let start = try Self.payloadRange(bytes, entry, boundary).lowerBound
-        let compressed = bytes.subdata(in: start..<start + entry.compressed)
-        let result: Data
-        if entry.method == 0 { result = compressed }
-        else {
-            guard !compressed.isEmpty else { throw DeepSeekImportError.invalidZIP }
-            // One extra byte detects an underestimated output size instead of
-            // accepting a truncated prefix with a matching CRC.
-            let capacity = entry.expanded + 1
-            var output = Data(count: capacity)
-            let written = output.withUnsafeMutableBytes { destination in
-                compressed.withUnsafeBytes { source in
-                    compression_decode_buffer(destination.bindMemory(to: UInt8.self).baseAddress!, capacity,
-                                              source.bindMemory(to: UInt8.self).baseAddress!, compressed.count,
-                                              nil, COMPRESSION_ZLIB)
+        // Local headers were all checked at init, including directory entries.
+        let start = entry.offset + 30 + entry.name.count + Int(bytes.u16(entry.offset + 28))
+        var count = 0, crc: UInt32 = 0xffffffff
+        func emit(_ chunk: Data) throws {
+            try Task.checkCancellation()
+            guard chunk.count <= entry.expanded - count else { throw DeepSeekImportError.invalidZIP }
+            count += chunk.count
+            for byte in chunk {
+                crc ^= UInt32(byte)
+                crc = Self.crcTable[Int(crc & 0xff)] ^ (crc >> 8)
+            }
+            try consume(chunk)
+        }
+        if entry.method == 0 {
+            var position = start
+            while position < start + entry.compressed {
+                let end = min(position + 64 * 1_024, start + entry.compressed)
+                try emit(bytes.subdata(in: position..<end)); position = end
+            }
+        } else {
+            guard entry.compressed > 0 else { throw DeepSeekImportError.invalidZIP }
+            try bytes.withUnsafeBytes { raw in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
+                    throw DeepSeekImportError.invalidZIP
+                }
+                var stream = compression_stream()
+                guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) != COMPRESSION_STATUS_ERROR else {
+                    throw DeepSeekImportError.invalidZIP
+                }
+                defer { compression_stream_destroy(&stream) }
+                stream.src_ptr = base.advanced(by: start)
+                stream.src_size = entry.compressed
+                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64 * 1_024)
+                defer { buffer.deallocate() }
+                while true {
+                    try Task.checkCancellation()
+                    stream.dst_ptr = buffer; stream.dst_size = 64 * 1_024
+                    let before = stream.src_size
+                    let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                    let produced = 64 * 1_024 - stream.dst_size
+                    if produced > 0 { try emit(Data(bytes: buffer, count: produced)) }
+                    if status == COMPRESSION_STATUS_END {
+                        guard stream.src_size == 0 else { throw DeepSeekImportError.invalidZIP }
+                        break
+                    }
+                    guard status == COMPRESSION_STATUS_OK, produced > 0 || stream.src_size < before else {
+                        throw DeepSeekImportError.invalidZIP
+                    }
                 }
             }
-            guard written == entry.expanded else { throw DeepSeekImportError.invalidZIP }
-            output.count = written
-            result = output
         }
-        guard Self.checksum(result) == entry.crc else { throw DeepSeekImportError.invalidZIP }
-        return result
+        guard count == entry.expanded, ~crc == entry.crc else { throw DeepSeekImportError.invalidZIP }
+    }
+
+    private static let crcTable: [UInt32] = (0..<256).map { value in
+        var crc = UInt32(value)
+        for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 1 ? 0xedb88320 : 0) }
+        return crc
     }
 
     private static func payloadRange(_ data: Data, _ entry: Entry, _ boundary: Int) throws -> Range<Int> {

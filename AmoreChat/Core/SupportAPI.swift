@@ -124,7 +124,8 @@ actor SupportClient {
 
     private func receive(_ request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let prepared = await BackendCDNVerification.shared.apply(to: request)
+            let (bytes, response) = try await session.bytes(for: prepared, delegate: ModelNoRedirect.shared)
             defer { bytes.task.cancel() }
             guard let http = response as? HTTPURLResponse else { throw SupportAPIError.invalidResponse }
             guard (200..<300).contains(http.statusCode) else {

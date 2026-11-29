@@ -55,6 +55,10 @@ struct OpenAICompatibleBackend: ChatBackend {
         // URLSession's default 60s would abandon an otherwise valid server reply.
         if profile.provider == .amoreServer { request.timeoutInterval = 180 }
         request.httpBody = body
+        if profile.provider == .amoreServer {
+            request = await BackendCDNVerification.shared.apply(to: request)
+        }
+        try Task.checkCancellation()
         // Never follow a Location header with the bearer token to another origin.
         let transport = session
         let acceptsSkillReceipts = profile.provider == .amoreServer
@@ -157,7 +161,7 @@ struct OpenAICompatibleBackend: ChatBackend {
         for message in messages {
             try Task.checkCancellation()
             let hasText = !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            guard hasText || !message.attachments.isEmpty else { continue }
+            guard hasText || message.attachments.contains(where: { $0.localOnly != true }) else { continue }
             let encoded = try encodeMessage(message)
             if let last = result.last, last["role"] as? String == message.role.rawValue {
                 var combined = last
@@ -183,7 +187,7 @@ struct OpenAICompatibleBackend: ChatBackend {
     private func encodeMessage(_ message: ChatMessage) throws -> [String: Any] {
         var result: [String: Any] = ["role": message.role.rawValue]
         if message.role == .assistant {
-            guard message.attachments.isEmpty else { throw AdapterError.unsupportedAttachment }
+            guard message.attachments.allSatisfy({ $0.localOnly == true }) else { throw AdapterError.unsupportedAttachment }
             result["content"] = message.content
             // Explicitly encode role/content only: source metadata stays local and
             // never enters model history. This adapter does not send tool calls.
@@ -193,7 +197,7 @@ struct OpenAICompatibleBackend: ChatBackend {
         }
         var text = message.content
         var images = [[String: Any]]()
-        for attachment in message.attachments {
+        for attachment in message.attachments where attachment.localOnly != true {
             try Task.checkCancellation()
             guard attachment.localURL.isFileURL else { throw AdapterError.unsupportedAttachment }
             let mime = attachment.type.lowercased()

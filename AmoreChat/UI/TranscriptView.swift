@@ -152,16 +152,6 @@ struct TranscriptView: View {
             .onDisappear(perform: cancelScroll)
         }
         .environment(feedback)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let hint = controller.modelSourceHint {
-                Text("当前模型：" + hint)
-                    .font(.caption2).foregroundStyle(ChatTheme.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 23).padding(.vertical, 5)
-                    .background(ChatTheme.canvas)
-                    .accessibilityIdentifier("transcript.modelSource")
-            }
-        }
     }
 
     private func cancelScroll() {
@@ -218,40 +208,6 @@ private struct MessageHost: View {
                        && (!message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                            || !message.attachments.isEmpty))
             .equatable()
-    }
-}
-
-/// Plain text metadata only: never render skill names as Markdown or model output.
-private struct SkillInjectionReceiptChip: View {
-    let receipts: [SkillInjectionReceipt]
-    @State private var expanded = false
-
-    private var title: String {
-        receipts.isEmpty ? "服务器未附加 Skills" : "服务器已附加 \(receipts.count) 项 Skills"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Button { expanded.toggle() } label: {
-                Label(title, systemImage: "square.stack.3d.up")
-                    .font(.caption)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(ChatTheme.raised, in: Capsule())
-            }
-            .buttonStyle(.plain).foregroundStyle(ChatTheme.muted)
-            .accessibilityIdentifier("message.skills")
-            .accessibilityValue(expanded ? "已展开" : "已折叠")
-            .accessibilityHint("查看服务器回执，不代表模型保证遵循")
-            if expanded {
-                ForEach(receipts) { receipt in
-                    Text(verbatim: "\(receipt.name) · v\(receipt.version)")
-                        .font(.caption).foregroundStyle(ChatTheme.muted)
-                }
-                Text("仅为本次请求的服务器附加回执，不代表模型保证遵循；不含聊天正文或密钥。")
-                    .font(.caption2).foregroundStyle(ChatTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 }
 
@@ -382,10 +338,6 @@ private struct MessageRow: View, Equatable {
                 }
                 if !isUser, let sources = message.sources, !sources.isEmpty {
                     WebSourcesChip(sources: sources)
-                }
-                if !isUser, message.status == .complete, let raw = message.injectedSkills,
-                   let receipts = SkillInjectionReceipt.validated(raw) {
-                    SkillInjectionReceiptChip(receipts: receipts)
                 }
                 if !isUser, message.status == .failed {
                     recoveryActions

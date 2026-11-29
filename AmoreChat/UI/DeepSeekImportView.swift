@@ -15,11 +15,18 @@ struct DeepSeekImportView: View {
         ScrollView {
         VStack(spacing: 16) {
             Text("导入 DeepSeek 历史记录").font(.title3.bold())
-            Text("仅支持官方导出的 ZIP v3。先校验完整压缩包，不覆盖本机聊天。当前只接收纯文本、思考内容和已完成消息；附件、网页工具、模板提示等会使整包报错，不会悄悄丢弃。请保留原始 ZIP 备份。")
+            Text("支持官方 ZIP v3。先在本机校验全部条目与 CRC，再预览，不覆盖本机聊天。文字与思考正常保留；文件原件安全暂存，网页工具、模板、风险提示及原始消息状态完整保存在 JSON 元信息附件中，不作为正常回答发送。缺少原件会明确提醒，不远程下载。应用不会另存完整源 ZIP，请自行保留原始 ZIP 备份。")
                 .font(.footnote).foregroundStyle(.secondary)
             if let parsed {
                 Text("已检查：\(parsed.sourceSessionCount) 个原始会话，\(parsed.sessions.count) 个线性会话（含 \(parsed.branchCount) 个分支副本），\(parsed.messageCount) 条消息。")
                     .font(.subheadline)
+                Text("原件 \(parsed.attachmentCount) 个；缺少原件 \(parsed.missingAttachmentCount) 个；保留非文本片段 \(parsed.preservedFragmentCount) 个。")
+                    .font(.footnote)
+                ForEach(Array(parsed.warnings.enumerated()), id: \.offset) { _, warning in
+                    Text(warning).font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("取消预览") { discardPreview() }.disabled(isBusy)
+                    .accessibilityIdentifier("history.import.discard")
                 Button("确认导入") {
                     isBusy = true
                     Task { @MainActor in
@@ -27,7 +34,7 @@ struct DeepSeekImportView: View {
                         do {
                             let result = try await onCommit(parsed)
                             notice = "已导入 \(result.added) 个会话，跳过 \(result.duplicates) 个重复会话。"
-                            self.parsed = nil
+                            discardPreview()
                         } catch { notice = "保存失败，未提交导入：\(error.localizedDescription)" }
                     }
                 }
@@ -35,7 +42,7 @@ struct DeepSeekImportView: View {
                 .accessibilityIdentifier("history.import.confirm")
             }
             Button("登录 DeepSeek 网页，一键获取") {
-                parsed = nil; notice = nil
+                discardPreview(); notice = nil
                 showingWebImport = true
             }
                 .buttonStyle(.borderedProminent)
@@ -64,7 +71,7 @@ struct DeepSeekImportView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("返回") { dismiss() }.disabled(isBusy)
+                Button("返回") { discardPreview(); dismiss() }.disabled(isBusy)
                     .accessibilityIdentifier("history.import.back")
             }
         }
@@ -86,8 +93,13 @@ struct DeepSeekImportView: View {
         }
     }
 
+    private func discardPreview() {
+        parsed?.staging?.discard()
+        parsed = nil
+    }
+
     private func prepare(_ document: PickedDocument) {
-        parsed = nil; notice = nil; isBusy = true
+        discardPreview(); notice = nil; isBusy = true
         Task { @MainActor in
             defer { isBusy = false }
             do {

@@ -118,16 +118,44 @@ final class DeepSeekImportTests: XCTestCase {
         XCTAssertEqual(controller.currentID, localID)
     }
 
-    func testUnexpectedOrTruncatedMessagesFailWithoutPartialResult() throws {
+    func testUnknownFragmentsAndNonfinishedStatesArePreservedNotSilentlyLost() throws {
         let (manifest, session, index) = example()
-        XCTAssertThrowsError(try parse([("manifest.json", manifest),
-             ("chat_sessions/synthetic-1.json", session.replacingOccurrences(of: "\"RESPONSE\"", with: "\"FILE\"")),
-             ("chat_session_index.json", index)]))
+        let result = try parse([("manifest.json", manifest),
+             ("chat_sessions/synthetic-1.json", session.replacingOccurrences(of: "\"RESPONSE\"", with: "\"SYNTHETIC_FUTURE_TYPE\"")),
+             ("chat_session_index.json", index)])
+        XCTAssertEqual(result.preservedFragmentCount, 2)
+        XCTAssertTrue(result.warnings.contains { $0.contains("未知类型") })
+        let metadata = try XCTUnwrap(result.sessions.first?.messages[1].attachments.first)
+        XCTAssertEqual(metadata.type, "application/json")
+        XCTAssertTrue(try String(contentsOf: metadata.localURL, encoding: .utf8).contains("SYNTHETIC_FUTURE_TYPE"))
+        let failed = try parse([("manifest.json", manifest),
+             ("chat_sessions/synthetic-1.json", session.replacingOccurrences(of: "\"FINISHED\"", with: "\"FAILED\"")),
+             ("chat_session_index.json", index)])
+        XCTAssertEqual(failed.sessions.first?.messages.first?.status, .failed)
+        XCTAssertFalse(failed.warnings.isEmpty)
         XCTAssertThrowsError(try parse([("manifest.json", manifest),
              ("chat_sessions/synthetic-1.json", session)]))
-        XCTAssertThrowsError(try parse([("manifest.json", manifest),
-             ("chat_sessions/synthetic-1.json", session.replacingOccurrences(of: "\"FINISHED\"", with: "\"FAILED\"")),
-             ("chat_session_index.json", index)]))
+    }
+
+    func testOfficialFileFragmentStagesOriginalWarnsMissingAndDiscardsPreview() throws {
+        let (manifest, session, index) = example()
+        let file = #"{"type":"FILE","files":[{"id":"synthetic-image","file_name":"invented.webp","export_path":"chat_sessions/synthetic-1_files/invented.webp","is_image":true},{"id":"synthetic-absent","file_name":"absent.txt","export_path":null,"is_image":false}]}"#
+        let withFiles = session.replacingOccurrences(of: #"{"type":"REQUEST","content":"你好"}"#, with: file)
+        let result = try parse([("manifest.json", manifest), ("chat_session_index.json", index),
+            ("chat_sessions/synthetic-1.json", withFiles),
+            ("chat_sessions/synthetic-1_files/invented.webp", "SYNTHETIC-WEBP-TEST-BYTES")])
+        XCTAssertEqual(result.attachmentCount, 1)
+        XCTAssertEqual(result.missingAttachmentCount, 1)
+        XCTAssertEqual(result.preservedFragmentCount, 1)
+        let attachments = try XCTUnwrap(result.sessions.first?.messages.first?.attachments)
+        XCTAssertEqual(attachments.filter { $0.type == "application/json" }.count, 1)
+        let original = try XCTUnwrap(attachments.first { $0.type != "application/json" })
+        XCTAssertEqual(try Data(contentsOf: original.localURL), Data("SYNTHETIC-WEBP-TEST-BYTES".utf8))
+        XCTAssertTrue(result.staging?.owns(original.localURL) == true)
+        let directory = try XCTUnwrap(result.staging?.directory)
+        result.staging?.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertFalse(result.staging?.owns(original.localURL) == true)
     }
 
     func testZipTraversalDuplicateSymlinkEncryptedAndVersionRejected() throws {
