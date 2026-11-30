@@ -36,6 +36,20 @@ final class BackendAuthStore {
     @ObservationIgnored private var publicConfigUpdatedAt: Date?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var forcedSignedOut = false
+    @ObservationIgnored private var foregroundActive = true
+
+    /// Pause autonomous renewal while suspended. Never cancel a rotating POST
+    /// already in flight: its response must still be safely committed or rejected.
+    func setForegroundActive(_ active: Bool) {
+        guard foregroundActive != active else { return }
+        foregroundActive = active
+        if active {
+            if started { scheduleRenewal() }
+        } else {
+            expiryTask?.cancel()
+            expiryTask = nil
+        }
+    }
 
     init(client: BackendClient = BackendClient(), persistence: (any AuthSessionPersistence)? = nil) {
         self.client = client
@@ -199,16 +213,20 @@ final class BackendAuthStore {
         guard credentials != nil else {
             phase = .signedOut
             authStatus = .signedOut
-            Task { [weak self] in await self?.loadPublicConfig() }
+            Task { [weak self] in
+                guard let self, self.foregroundActive, self.generation == epoch else { return }
+                await self.loadPublicConfig()
+            }
             return
         }
         authStatus = requiresReauthentication ? .renewalRequired : .validating
         // Verified local identity is restored synchronously above, before any network await.
         Task { [weak self] in
-            guard let self, self.generation == epoch else { return }
+            guard let self, self.foregroundActive, self.generation == epoch else { return }
             await self.refreshUser()
-            guard self.generation == epoch else { return }
+            guard self.foregroundActive, self.generation == epoch else { return }
             await self.loadPublicConfig()
+            guard self.foregroundActive, self.generation == epoch else { return }
             await self.loadServerModels()
         }
     }
@@ -244,8 +262,9 @@ final class BackendAuthStore {
             guard generation == epoch else { revokeLate(response); return }
             try completeAuthentication(response)
             Task { [weak self] in
-                guard let self, self.generation == epoch else { return }
+                guard let self, self.foregroundActive, self.generation == epoch else { return }
                 await self.loadPublicConfig()
+                guard self.foregroundActive, self.generation == epoch else { return }
                 await self.loadServerModels()
             }
         } catch {
@@ -268,8 +287,9 @@ final class BackendAuthStore {
             guard generation == epoch else { revokeLate(response); return }
             try completeAuthentication(response)
             Task { [weak self] in
-                guard let self, self.generation == epoch else { return }
+                guard let self, self.foregroundActive, self.generation == epoch else { return }
                 await self.loadPublicConfig()
+                guard self.foregroundActive, self.generation == epoch else { return }
                 await self.loadServerModels()
             }
         } catch {
@@ -348,7 +368,7 @@ final class BackendAuthStore {
 
     private func scheduleRenewal() {
         expiryTask?.cancel()
-        guard let expiry = credentials?.expiresAt,
+        guard foregroundActive, let expiry = credentials?.expiresAt,
               credentials?.requiresRenewal != true, credentials?.refreshPending != true else { return }
         let epoch = generation
         let token = credentials?.accessToken
@@ -357,7 +377,8 @@ final class BackendAuthStore {
         let delay = max(5, remaining - min(45, max(0, remaining / 2)))
         expiryTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            guard let self, self.generation == epoch, self.credentials?.accessToken == token else { return }
+            guard let self, self.foregroundActive, self.generation == epoch,
+                  self.credentials?.accessToken == token else { return }
             await self.refreshUser()
         }
     }

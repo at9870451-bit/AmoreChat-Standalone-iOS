@@ -40,8 +40,12 @@ struct BackendGateView: View {
         .task(id: scenePhase) {
             // A BGAppRefresh-only launch must not restore accounts or start auth
             // rotation; the anonymous refresher owns that background opportunity.
+            auth.setForegroundActive(scenePhase == .active)
             guard scenePhase == .active else { return }
             await auth.start()
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            auth.setForegroundActive(phase == .active)
         }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
@@ -102,6 +106,9 @@ struct RootView: View {
         .dynamicTypeSize(displayTextSize)
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            // A locked background cold launch may have been unable to read BYOK
+            // Keychain items; retry setup when the device/app becomes active.
+            controller.refreshBackend()
             await backend.adoptBackgroundPublicConfig()
             guard !preparedForeground, !Task.isCancelled else { return }
             preparedForeground = true

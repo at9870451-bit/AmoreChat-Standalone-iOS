@@ -3,6 +3,7 @@ import Foundation
 /// Background refresh storage is isolated from account snapshots and chat archives.
 /// No Keychain access, login, API credentials, conversations or model generation.
 actor BackgroundPublicConfigStore {
+    private enum CacheError: Error { case tooLarge }
     static let shared = BackgroundPublicConfigStore()
     private let directory: URL
     private let maximumBytes = 262_144
@@ -29,7 +30,7 @@ actor BackgroundPublicConfigStore {
         try Task.checkCancellation()
         guard snapshot.isUsable(origin: origin, now: Date()) else { return }
         let data = try JSONEncoder().encode(snapshot)
-        guard data.count <= maximumBytes else { throw CocoaError(.fileWriteFileTooLarge) }
+        guard data.count <= maximumBytes else { throw CacheError.tooLarge }
         var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         #if os(iOS)
         attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
