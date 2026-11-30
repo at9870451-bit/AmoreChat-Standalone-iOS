@@ -33,6 +33,7 @@ final class BackendAuthStore {
     @ObservationIgnored private var refreshID: UUID?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var verifiedAt = Date()
+    @ObservationIgnored private var publicConfigUpdatedAt: Date?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var forcedSignedOut = false
 
@@ -182,6 +183,7 @@ final class BackendAuthStore {
                stored.userID == snapshot.user.id, snapshot.user.enabled {
                 user = snapshot.user
                 publicConfig = snapshot.publicConfig
+                publicConfigUpdatedAt = snapshot.publicConfig == nil ? nil : snapshot.verifiedAt
                 serverModels = snapshot.models
                 verifiedAt = snapshot.verifiedAt
                 phase = .signedIn
@@ -540,6 +542,19 @@ final class BackendAuthStore {
         }
     }
 
+    /// Adopt public-only background cache on foreground activation. It cannot
+    /// alter identity, credentials, balance, model readiness, or local messages.
+    func adoptBackgroundPublicConfig() async {
+        guard !isTestMode else { return }
+        let epoch = generation
+        guard let snapshot = await BackgroundPublicConfigStore.shared.load(origin: BackendConfig.baseURL),
+              epoch == generation, !Task.isCancelled,
+              snapshot.fetchedAt > (publicConfigUpdatedAt ?? .distantPast) else { return }
+        publicConfig = snapshot.publicConfig
+        publicConfigUpdatedAt = snapshot.fetchedAt
+        persistSnapshot()
+    }
+
     func loadPublicConfig() async {
         guard !isTestMode || publicConfig == nil else { return }
         let epoch = generation
@@ -547,6 +562,7 @@ final class BackendAuthStore {
             let config = try await client.publicConfig()
             guard generation == epoch else { return }
             publicConfig = config
+            publicConfigUpdatedAt = Date()
             persistSnapshot()
         } catch {
             // Optional discovery failure never changes cloud authorization or local entry.

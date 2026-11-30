@@ -50,6 +50,9 @@ xcrun --sdk macosx swiftc \
   -target "${ARCH}-apple-macosx14.0" \
   -module-cache-path "$WORK/module-cache" \
   -module-name AmoreChatNativeAuthSelfCheck \
+  "$ROOT/AmoreChat/Core/BackendPublicConfig.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
   "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
@@ -109,3 +112,12 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
   "$ROOT/scripts/native_chat_auth_selfcheck.swift" -o "$WORK/native-chat-auth-selfcheck"
 "$WORK/native-chat-auth-selfcheck"
+
+# Background refresh policies and public-only cache schema, no UIKit or network.
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/Core/BackendPublicConfig.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
+  "$ROOT/scripts/native_background_refresh_selfcheck.swift" -o "$WORK/native-background-refresh-selfcheck"
+"$WORK/native-background-refresh-selfcheck"

@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum SettingsPage: String, Identifiable {
-    case account, models, data, language, font, personalization, updates, agreement, help
+    case account, models, data, language, font, personalization, backgroundRefresh, updates, agreement, help
     var id: String { rawValue }
 }
 
@@ -44,6 +44,8 @@ struct SettingsView: View {
                     row("字体大小", symbol: "textformat", page: .font)
                     separator
                     row("个性化", symbol: "wand.and.stars", page: .personalization)
+                    separator
+                    row("后台 App 刷新", symbol: "arrow.clockwise", value: "系统控制", page: .backgroundRefresh)
                 }
                 section("语音") {
                     Button { showVoice = true } label: {
@@ -166,6 +168,7 @@ struct SettingsView: View {
     private func title(for page: SettingsPage) -> String {
         switch page { case .account: "账户管理"; case .models: "添加模型 / 服务商"; case .data: "数据管理"; case .language: "语言"
         case .font: "字体大小"; case .personalization: "个性化"
+        case .backgroundRefresh: "后台 App 刷新"
         case .updates: "检查更新"; case .agreement: "服务协议"
         case .help: "帮助与反馈" }
     }
@@ -207,6 +210,7 @@ struct SettingsView: View {
                 .padding(16)
             }
             .background(ChatTheme.settingsBackground.ignoresSafeArea())
+        case .backgroundRefresh: BackgroundRefreshSettingsView()
         case .updates: UpdateCheckPage(version: version)
         case .agreement: ServiceDisclosuresView()
         case .help: HelpFeedbackView()

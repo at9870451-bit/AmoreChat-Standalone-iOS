@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AmoreChatStandaloneApp: App {
+    @UIApplicationDelegateAdaptor(BackgroundRefreshAppDelegate.self) private var appDelegate
     @State private var auth = BackendAuthStore()
     @State private var controller = AppControllerFactory.make()
     @State private var speech = SpeechInput()
@@ -23,6 +24,7 @@ struct BackendGateView: View {
     @Bindable var speech: SpeechInput
     @Bindable var reader: SpeechReader
     @Environment(LocalProfileStore.self) private var localProfile
+    @Environment(\.scenePhase) private var scenePhase
 
     private var avatarSetupPresented: Binding<Bool> {
         Binding(get: {
@@ -35,7 +37,12 @@ struct BackendGateView: View {
         // account check. Server credentials remain optional and server-validated.
         RootView(controller: controller, speech: speech, reader: reader)
         .environment(auth)
-        .task { await auth.start() }
+        .task(id: scenePhase) {
+            // A BGAppRefresh-only launch must not restore accounts or start auth
+            // rotation; the anonymous refresher owns that background opportunity.
+            guard scenePhase == .active else { return }
+            await auth.start()
+        }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
         }
@@ -57,6 +64,7 @@ struct RootView: View {
     @State private var historyJump: HistoryJump?
     @State private var keyboardDismissSignal = 0
     @State private var forceBottomSignal = 0
+    @State private var preparedForeground = false
     @State private var speechStartTask: Task<Void, Never>?
     @State private var speechPermissionTask: Task<Void, Never>?
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
@@ -92,8 +100,12 @@ struct RootView: View {
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
         .dynamicTypeSize(displayTextSize)
-        .task {
-            // Make the user-managed destination available in Files on first launch.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await backend.adoptBackgroundPublicConfig()
+            guard !preparedForeground, !Task.isCancelled else { return }
+            preparedForeground = true
+            // Background-only launches do not prepare user folders or load accounts.
             await Task.detached(priority: .utility) { _ = try? ImportFolder.directory() }.value
             controller.setServerChatAuthorization(backend.chatAuthorization)
             await backend.loadServerModels()
@@ -135,6 +147,7 @@ struct RootView: View {
             } else if phase == .background {
                 controller.prepareForBackground()
                 cancelSpeech(); reader.stop()
+                BackgroundRefreshCoordinator.shared.schedule()
                 Task { await controller.flushLocalState() }
             } else if phase == .active && !controller.isGenerating && !backend.isTestMode {
                 Task { await backend.refreshUser() }
