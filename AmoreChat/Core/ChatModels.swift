@@ -161,6 +161,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
 struct ChatOptions: Sendable {
     let deepThinking: Bool
     let webSearch: Bool
+    var marketPrompt: String? = nil
 }
 
 enum BackendChunk: Sendable {
