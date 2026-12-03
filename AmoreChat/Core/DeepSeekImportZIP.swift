@@ -135,8 +135,8 @@ struct DeepSeekImportZIP {
     /// JSON parsing still needs contiguous memory; the archive itself is effectively
     /// unbounded and 1 GiB attachments are streamed to disk.
     func read(_ entry: Entry) throws -> Data {
-        guard entry.expanded <= 512 * 1_024 * 1_024 else {
-            throw DeepSeekImportError.unsafeArchive("单个 JSON 超过解析资源预算（512 MiB）")
+        guard entry.expanded <= 1_024 * 1_024 * 1_024 else {
+            throw DeepSeekImportError.unsafeArchive("单个 JSON 超过解析资源预算（1 GiB）")
         }
         var result = Data()
         try decode(entry) { result.append($0) }

@@ -5,7 +5,7 @@
 - No credentials or remote fetches are used by the parser. ZIP entry names are lookup keys only; extraction destinations are UUIDs in a private temporary directory.
 - Preview staging directory: 0700; files: 0600; iOS complete file protection; directory and files excluded from backup.
 - Central/local headers, entry bounds, UTF-8/NFC paths, case-folded duplicate paths, ancestor file conflicts, encryption, symlinks/special files, ZIP64 and compression ratios are checked. Payloads, including unreferenced resources and directory members, are decoded with expanded-size and CRC checks before success.
-- Manually selected ZIPs have no small archive/file-copy cap. JSON parsing retains the existing 512 MiB per-object resource budget; totals up to 2 GiB; branch/message/text expansion budgets still apply.
+- Manually selected ZIPs have no small archive/file-copy cap. JSON parsing retains the existing 1 GiB per-object resource budget; totals up to 2 GiB; branch/message/text expansion budgets still apply.
 - User profile JSON is validated but never persisted. Deterministic namespace/message/session UUID mapping and duplicate-session handling are unchanged.
 - Complete original ZIP is NOT copied to ChatArchive. The picker source remains untouched; web-download temporary ZIPs are deleted after parsing. Keep a separate original ZIP backup.
 

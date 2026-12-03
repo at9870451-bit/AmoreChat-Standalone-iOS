@@ -104,8 +104,8 @@ enum DeepSeekImport {
             let branches = try parseSession(source, namespace: namespace, updated: updated,
                                             pinned: item["pinned"] as? Bool ?? source["pinned"] as? Bool ?? false,
                                             resources: resources)
-            guard sessions.count + branches.count <= 4_096 else {
-                throw DeepSeekImportError.unsafeArchive("分支过多（上限 4096）")
+            guard sessions.count + branches.count <= 65_535 else {
+                throw DeepSeekImportError.unsafeArchive("分支过多（上限 65535）")
             }
             for branch in branches {
                 messages += branch.messages.count
