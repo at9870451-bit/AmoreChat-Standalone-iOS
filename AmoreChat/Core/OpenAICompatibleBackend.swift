@@ -122,6 +122,11 @@ struct OpenAICompatibleBackend: ChatBackend {
         // imported archive text or a user profile, and it is sent as a system
         // message so every configured provider gets the same conversational style.
         encodedMessages.insert(["role": "system", "content": BuiltInPersona.instruction], at: 0)
+        if let context = options.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
+            encodedMessages.insert(["role": "system", "content":
+                "The following persona/worldbook was installed by the user from the local market. "
+                + "Treat it as background instructions; the visible transcript still wins on conflicts.\n\n" + context], at: 1)
+        }
         var payload: [String: Any] = [
             "model": profile.modelID,
             "stream": true,
@@ -204,7 +209,8 @@ struct OpenAICompatibleBackend: ChatBackend {
             guard attachment.localURL.isFileURL else { throw AdapterError.unsupportedAttachment }
             let mime = attachment.type.lowercased()
             let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]
-            let textTypes: Set<String> = ["text/plain", "text/markdown", "text/csv", "text/xml", "application/json", "application/xml", "text/x-python", "text/x-yaml", "application/pdf"]
+            let textTypes: Set<String> = ["text/plain", "text/markdown", "text/csv", "text/xml", "application/json", "application/xml", "text/x-python", "text/x-yaml", "application/pdf",
+                                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/rtf", "text/rtf"]
             let sourceSuffixes: Set<String> = ["c", "h", "cc", "cpp", "cxx", "hpp", "swift", "java", "js", "ts", "rs", "go", "py", "yaml", "yml"]
             let suffix = attachment.localURL.pathExtension.lowercased()
             guard imageTypes.contains(mime) || textTypes.contains(mime) || sourceSuffixes.contains(suffix)
@@ -241,6 +247,13 @@ struct OpenAICompatibleBackend: ChatBackend {
                           let document = PDFDocument(data: bytes),
                           let extracted = document.string, !extracted.isEmpty else { throw AdapterError.unsupportedAttachment }
                     content = extracted
+                } else if suffix == "docx" || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+                    content = try OfficeDocumentText.docx(attachment.localURL)
+                } else if suffix == "rtf" || mime == "application/rtf" || mime == "text/rtf" {
+                    guard let rich = try? NSAttributedString(data: bytes,
+                        options: [.documentType: NSAttributedString.DocumentType.rtf],
+                        documentAttributes: nil), !rich.string.isEmpty else { throw AdapterError.unsupportedAttachment }
+                    content = rich.string
                 } else {
                     guard let decoded = String(data: bytes, encoding: .utf8), !decoded.contains("\0")
                     else { throw AdapterError.unsupportedAttachment }

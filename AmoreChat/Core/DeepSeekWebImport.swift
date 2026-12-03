@@ -12,7 +12,7 @@ import CoreFoundation
 /// unknown storage hosts and redirects are deliberately NOT followed or granted credentials.
 enum DeepSeekWebImportPolicy {
     static let pageURL = URL(string: "https://chat.deepseek.com/")!
-    static let maxArchiveBytes = 64 * 1_024 * 1_024
+    static let maxArchiveBytes = 1_024 * 1_024 * 1_024
     static let chunkBytes = 48 * 1_024
     static let maxBase64Characters = chunkBytes / 3 * 4
 
@@ -61,7 +61,7 @@ enum DeepSeekWebImportFailure: String, LocalizedError, Sendable {
         case .unsupportedResponse: reason = "官网导出接口或数据格式已变化，已停止自动获取。"
         case .downloadHost: reason = "官方返回的下载地址不在本功能的 DeepSeek HTTPS 安全范围内，已停止下载。"
         case .downloadUnavailable: reason = "浏览器无法直接读取官方 ZIP（可能是跨域下载限制、重定向或下载链接失效）。"
-        case .archiveTooLarge: reason = "网页获取的 ZIP 超过 64 MiB 限制，已停止下载。"
+        case .archiveTooLarge: reason = "网页获取的 ZIP 超过 1 GiB 限制，已停止下载。"
         case .network: reason = "无法连接官网，或官网安全验证阻止了自动获取。"
         case .pageChanged: reason = "网页已切换或重载，已取消本次获取。"
         case .invalidBridge: reason = "归档传输校验失败，已丢弃临时文件。"

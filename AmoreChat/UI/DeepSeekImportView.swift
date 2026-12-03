@@ -15,7 +15,7 @@ struct DeepSeekImportView: View {
         ScrollView {
         VStack(spacing: 16) {
             Text("导入 DeepSeek 历史记录").font(.title3.bold())
-            Text("支持官方 ZIP v3。先在本机校验全部条目与 CRC，再预览，不覆盖本机聊天。文字与思考正常保留；文件原件安全暂存，网页工具、模板、风险提示及原始消息状态完整保存在 JSON 元信息附件中，不作为正常回答发送。缺少原件会明确提醒，不远程下载。应用不会另存完整源 ZIP，请自行保留原始 ZIP 备份。")
+            Text("支持官方 ZIP v3，手动导入不设 1 GiB 以下的总大小门槛。先在本机校验全部条目与 CRC，再预览，不覆盖本机聊天。文字与思考正常保留；文件原件安全暂存，网页工具、模板、风险提示及原始消息状态完整保存在 JSON 元信息附件中，不作为正常回答发送。缺少原件会明确提醒，不远程下载。应用不会另存完整源 ZIP，请自行保留原始 ZIP 备份。")
                 .font(.footnote).foregroundStyle(.secondary)
             if let parsed {
                 Text("已检查：\(parsed.sourceSessionCount) 个原始会话，\(parsed.sessions.count) 个线性会话（含 \(parsed.branchCount) 个分支副本），\(parsed.messageCount) 条消息。")

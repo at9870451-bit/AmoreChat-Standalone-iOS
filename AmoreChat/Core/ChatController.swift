@@ -331,17 +331,54 @@ import CryptoKit
         return lhs.updatedAt > rhs.updatedAt
     }
 
-    func newChat() {
+    func newChat(marketPrompt: String? = nil) {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         syncComposer()
         localEditRevision &+= 1
-        let session = ChatSession()
+        let session = ChatSession(marketPrompt: marketPrompt)
         sessions.insert(session, at: 0)
         currentID = session.id
         restoreComposer(from: session)
         transcriptRevision &+= 1
         errorText = nil
         persist()
+    }
+
+    /// Installs public-market persona/worldbook text into the current or a chosen local session.
+    /// The text is sent as a separate system context and is never inserted into visible messages.
+    @discardableResult
+    func injectMarketContext(_ text: String, title: String, into sessionID: UUID? = nil) -> Bool {
+        guard !isGenerating && !isImporting else {
+            errorText = "请先停止生成或等待导入完成。"; return false
+        }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.utf8.count <= 2_000_000 else {
+            errorText = "人设或世界书内容为空或超过 2 MB，无法注入。"; return false
+        }
+        let id = sessionID ?? currentID
+        guard let id, let index = sessions.firstIndex(where: { $0.id == id }) else {
+            errorText = "请先选择要注入的会话。"; return false
+        }
+        syncComposer()
+        localEditRevision &+= 1
+        var session = sessions[index]
+        let safeTitle = String(title.prefix(80)).replacingOccurrences(of: "\n", with: " ")
+        let block = "【\(safeTitle)】\n\(clean)"
+        if let previous = session.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !previous.isEmpty {
+            session.marketPrompt = String((previous + "\n\n" + block).prefix(2_000_000))
+        } else {
+            session.marketPrompt = block
+        }
+        session.updatedAt = .now
+        sessions[index] = session
+        if currentID == id { transcriptRevision &+= 1 }
+        persist()
+        return true
+    }
+
+    private var currentMarketPrompt: String? {
+        guard let id = currentID else { return nil }
+        return sessions.first(where: { $0.id == id })?.marketPrompt
     }
 
     func open(_ id: UUID) {
@@ -512,7 +549,8 @@ import CryptoKit
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch)
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt)
         if currentID == nil {
             let session = ChatSession()
             sessions.insert(session, at: 0)
@@ -548,7 +586,8 @@ import CryptoKit
         guard canContinueResponse(replyID), let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch)
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt)
         var reply = sessions[index].messages[sessions[index].messages.count - 1]
         var history = Array(sessions[index].messages.dropLast())
         if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -595,7 +634,8 @@ import CryptoKit
             return copy
         }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch)
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt)
         let reply = ChatMessage(role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking, status: .streaming)
         let suffix = " · 重新执行"
@@ -632,7 +672,8 @@ import CryptoKit
 
     private func restartResponse(in id: UUID, at index: Int) {
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch)
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt)
         let old = sessions[index].messages[sessions[index].messages.count - 1]
         let reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,

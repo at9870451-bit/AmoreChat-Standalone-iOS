@@ -8,6 +8,7 @@ struct ChatHeaderView: View {
     @Binding var readerMuted: Bool
     let onSidebar: () -> Void
     let onModels: () -> Void
+    let onMarket: () -> Void
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 16
 
     var body: some View {
@@ -50,13 +51,16 @@ struct ChatHeaderView: View {
                 }
                 .accessibilityLabel(readerMuted ? "开启朗读" : "静音朗读")
                 .accessibilityIdentifier("root.reader.mute")
-                Button { controller.newChat() } label: {
+                Menu {
+                    Button { controller.newChat() } label: { Label("新建对话", systemImage: "square.and.pencil") }
+                    Button { onMarket() } label: { Label("人设与世界书市场", systemImage: "books.vertical") }
+                } label: {
                     Image(systemName: "plus.message")
                         .font(.system(size: 20))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("新建对话")
+                .accessibilityLabel("新建对话或打开市场")
                 .accessibilityIdentifier("root.chat.new")
             }
             .buttonStyle(.plain)

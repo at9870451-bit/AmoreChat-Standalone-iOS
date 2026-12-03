@@ -112,8 +112,8 @@ enum DeepSeekImport {
                 for message in branch.messages {
                     textBytes += message.content.utf8.count + (message.reasoning?.utf8.count ?? 0)
                 }
-                guard messages <= 50_000, textBytes <= 24 * 1_024 * 1_024 else {
-                    throw DeepSeekImportError.unsafeArchive("分支展开后消息过多或文字超过 24 MiB")
+                guard messages <= 1_000_000, textBytes <= 2 * 1_024 * 1_024 * 1_024 else {
+                    throw DeepSeekImportError.unsafeArchive("分支展开后消息过多或文字超过 2 GiB")
                 }
             }
             sessions.append(contentsOf: branches)
@@ -143,7 +143,7 @@ enum DeepSeekImport {
                                      pinned: Bool, resources: DeepSeekImportResourceParser) throws -> [ChatSession] {
         guard let id = source["id"] as? String, !id.isEmpty,
               let rawTitle = source["title"], (rawTitle is NSNull || rawTitle is String),
-              let raw = source["messages"] as? [[String: Any]], raw.count <= 5_000,
+              let raw = source["messages"] as? [[String: Any]], raw.count <= 200_000,
               let created = date(source["inserted_at"]) else {
             throw DeepSeekImportError.invalidData("会话元数据无效")
         }

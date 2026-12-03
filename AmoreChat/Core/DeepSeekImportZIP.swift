@@ -16,7 +16,7 @@ struct DeepSeekImportZIP {
         let name: Data
     }
 
-    static let maxEntries = 4_096
+    static let maxEntries = 65_535
     private let bytes: Data
     let entries: [Entry]
     private let centralStart: Int
@@ -62,7 +62,9 @@ struct DeepSeekImportZIP {
                 throw DeepSeekImportError.unsafeArchive("条目过大或 ZIP64 不受支持")
             }
             let sum = total.addingReportingOverflow(expanded)
-            guard !sum.overflow else { throw DeepSeekImportError.unsafeArchive("解压总量过大") }
+            guard !sum.overflow, sum.partialValue <= 4 * 1_024 * 1_024 * 1_024 else {
+                throw DeepSeekImportError.unsafeArchive("解压总量超过 ZIP32 的 4 GiB 上限")
+            }
             total = sum.partialValue
             guard expanded <= compressed * 250 + 1_024 else {
                 throw DeepSeekImportError.unsafeArchive("疑似 ZIP 炸弹（压缩比过高）")
@@ -130,10 +132,11 @@ struct DeepSeekImportZIP {
         for entry in directoryEntries { try decode(entry) { _ in } }
     }
 
-    /// JSON is bounded for parser memory safety, not a size limit on the manually picked ZIP.
+    /// JSON parsing still needs contiguous memory; the archive itself is effectively
+    /// unbounded and 1 GiB attachments are streamed to disk.
     func read(_ entry: Entry) throws -> Data {
-        guard entry.expanded <= 64 * 1_024 * 1_024 else {
-            throw DeepSeekImportError.unsafeArchive("单个 JSON 超过解析资源预算（64 MiB）")
+        guard entry.expanded <= 512 * 1_024 * 1_024 else {
+            throw DeepSeekImportError.unsafeArchive("单个 JSON 超过解析资源预算（512 MiB）")
         }
         var result = Data()
         try decode(entry) { result.append($0) }

@@ -65,6 +65,7 @@ struct RootView: View {
     @State private var settingsOpen = false
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
+    @State private var marketOpen = false
     @State private var historyJump: HistoryJump?
     @State private var keyboardDismissSignal = 0
     @State private var forceBottomSignal = 0
@@ -170,6 +171,9 @@ struct RootView: View {
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
+        .onChange(of: marketOpen) { _, open in
+            if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
+        }
         .onChange(of: modelSettingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
@@ -177,6 +181,9 @@ struct RootView: View {
             if historyJump?.sessionID != id { historyJump = nil }
             cancelSpeech()
             reader.stop()
+        }
+        .sheet(isPresented: $marketOpen) {
+            MarketView(controller: controller)
         }
         .sheet(isPresented: $settingsOpen) {
             NavigationStack { SettingsView(controller: controller) }
@@ -345,6 +352,7 @@ struct RootView: View {
     private var header: some View {
         ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
                        onSidebar: { setSidebar(!sidebarOpen) },
-                       onModels: { modelSettingsOpen = true })
+                       onModels: { modelSettingsOpen = true },
+                       onMarket: { marketOpen = true })
     }
 }

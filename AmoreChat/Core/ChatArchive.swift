@@ -62,9 +62,21 @@ actor ChatArchive {
         let destination = mediaURL.appendingPathComponent(id.uuidString)
             .appendingPathExtension(safeExtension.isEmpty ? "bin" : safeExtension)
         let byteCount = try LocalDocumentImport.copy(source, to: destination, maxBytes: maxBytes)
-        let type = UTType(filenameExtension: safeExtension)?.preferredMIMEType ?? "application/octet-stream"
-        return ChatAttachment(id: id, name: displayName, localURL: destination, type: type, byteCount: byteCount)
+        let mime = UTType(filenameExtension: safeExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let sendable = Self.sendableTextExtensions.contains(safeExtension) ||
+            ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
+             "application/pdf"].contains(mime)
+        // Any other document is still imported and shareable, but marked local-only so
+        // a picker file the current backend cannot encode never blocks sending.
+        return ChatAttachment(id: id, name: displayName, localURL: destination, type: mime,
+                              byteCount: byteCount, localOnly: sendable ? nil : true)
     }
+
+    private static let sendableTextExtensions: Set<String> = [
+        "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "docx", "rtf",
+        "c", "h", "cc", "cpp", "cxx", "hpp", "swift", "java", "js", "ts", "tsx", "jsx",
+        "rs", "go", "py", "rb", "php", "sh", "sql", "log"
+    ]
 
     func importImage(_ data: Data) throws -> ChatAttachment {
         guard !data.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
