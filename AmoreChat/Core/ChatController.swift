@@ -640,7 +640,7 @@ import CryptoKit
                                 thinkingRequested: options.deepThinking, status: .streaming)
         let suffix = " · 重新执行"
         let branchTitle = String(source.title.prefix(80 - suffix.count)) + suffix
-        let branch = ChatSession(title: branchTitle, messages: history + [reply])
+        let branch = ChatSession(title: branchTitle, messages: history + [reply], marketPrompt: source.marketPrompt)
         sessions.insert(branch, at: 0)
         sessions.sort(by: order)
         currentID = branch.id

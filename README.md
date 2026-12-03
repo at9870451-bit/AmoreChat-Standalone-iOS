@@ -4,6 +4,8 @@
 
 ## 当前可用
 
+- 0.5.27：DeepSeek 手动导入取消业务总大小门槛，1 GiB 归档按映射读取、附件流式写盘；单会话 JSON 保留 512 MiB 解析预算，展开文字上限 2 GiB。聊天附件可选 DOCX/DOC 等任意普通文档，DOCX 在本机提取正文，不能提取的文档仍保存为仅本机附件。右上角新会话按钮新增独立“人设与世界书市场”：公开列表与匿名下载，登录后可上传 txt/md/text/json/docx/doc/pdf（上限由后台系统配置控制），支持保存到 Files、注入当前/历史会话或一键注入新会话。市场与管理员 Skills 完全分开，注入内容作为独立 system 上下文持久化在本机会话中。尚无实体手机逐项验收。
+
 - 0.5.18：按用户最新要求撤下外部图片生成、API 配音、API 识别和分轮语音对话，删除对应网络客户端、录放工具、配置页和分类导航，启动不再请求媒体目录。「添加模型」恢复纯聊天。系统 SpeechInput、系统朗读、本机头像、照片/文件附件、完整历史、Skills、思考/搜索、继续/重新执行与局部复制保留；不删除旧 GeneratedMedia 或 Keychain 数据。消息列表一次读取稳定历史，操作按钮使用当前行值而非逐帧扫描整段历史，最新失败行才计算继续条件；兼容快照 API 仍保留。只做设备编译与包体验证，不声称真机性能已验收。
 
 ### 历史版本（0.5.16/17 的媒体接入已撤下）
@@ -44,7 +46,7 @@
 
 ## 设置页功能边界
 
-外观支持系统跟随与强制浅／深色，个性化开关可在思考结束后自动折叠。朗读音色使用 iOS 系统音色，可滑动、试听并确认保存，不冒充 DeepSeek 的云端音色。数据管理支持本地 JSON 导出、清除和 DeepSeek ZIP v3 导入。导入参考 [DeepSeek 官网归档的公开读取规范](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/experimental/deepseek-chat-import/README.zh.md)：已完成的纯文字／思考子集保留时间、思考耗时（若有）和分支；分支作为单独会话，重复导入去重，不覆盖本机记录。含附件、工具、模板或不支持状态的归档会整包拒绝。只有公开格式和合成样本，没有实测用户的 iOS 官方导出文件。应用现在接入 AmoreChat 账户服务：首次打开必须用账号密码登录或在邀请码下注册；设置中显示真实 token 余额、邀请码和额度流水；服务器不保存聊天记录、附件或照片，本地附件不受服务器大小限制；服务协议及权限页说明账号数据与仅本机保存策略。额度显示与后台账本已接通；服务器 API 的每次回复按上游返回的真实用量扣减账户 token，BYOK 模型不扣服务器 token。模型用量不能等同于供应商账单；后台调整、奖励和异常消费均记录流水。公式支持有限 LaTeX 子集。
+外观支持系统跟随与强制浅／深色，个性化开关可在思考结束后自动折叠。朗读音色使用 iOS 系统音色，可滑动、试听并确认保存，不冒充 DeepSeek 的云端音色。数据管理支持本地 JSON 导出、清除和 DeepSeek ZIP v3 导入。导入参考 [DeepSeek 官网归档的公开读取规范](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/experimental/deepseek-chat-import/README.zh.md)：已完成的纯文字／思考子集保留时间、思考耗时（若有）和分支；分支作为单独会话，重复导入去重，不覆盖本机记录。附件原件按官方 export_path 安全暂存，工具、模板、风险与原始状态保存在本地 JSON 元信息中；不再因附件存在而整包拒绝。只有公开格式和合成样本，没有实测用户的 iOS 官方导出文件。应用现在接入 AmoreChat 账户服务：首次打开必须用账号密码登录或在邀请码下注册；设置中显示真实 token 余额、邀请码和额度流水；服务器不保存聊天记录、附件或照片，本地附件不受服务器大小限制；服务协议及权限页说明账号数据与仅本机保存策略。额度显示与后台账本已接通；服务器 API 的每次回复按上游返回的真实用量扣减账户 token，BYOK 模型不扣服务器 token。模型用量不能等同于供应商账单；后台调整、奖励和异常消费均记录流水。公式支持有限 LaTeX 子集。
 
 ## 从文件导入
 
@@ -54,7 +56,7 @@
 
 ## 构建
 
-需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.18`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
+需要 macOS 和 Xcode 26.x（目标 iOS 18+）。先用 `xcodegen generate --spec project.yml` 生成 `AmoreChatStandalone.xcodeproj`，再运行 `xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。GitHub Actions 的 `Standalone iOS Device Build` 和 `Standalone iOS UI Screens` 分别核验真 iOS 设备目标与模拟器。版本 `0.5.27`，Bundle ID `app.amorechat.standalone`，**不会覆盖旧 Amore App**。正式真机安装仍需自己的签名；本项目不自带或读取服务商密钥，在线模型请求、付费搜索与系统权限需在用户配置后验收。
 
 项目结构：`AmoreChat/App.swift` App 入口与导航；`Core/ChatModels.swift` 数据与后端协议；`Core/ChatController.swift` 状态与流式生命周期；`Core/ChatArchive.swift` 本地原子持久化；`Core/SpeechInput.swift` 原生语音服务；`UI/` 全部独立 SwiftUI 组件。原创应用图标由 `scripts/make_icon.py` 生成。
 
