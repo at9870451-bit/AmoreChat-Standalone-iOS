@@ -381,6 +381,22 @@ import CryptoKit
         return sessions.first(where: { $0.id == id })?.marketPrompt
     }
 
+    /// First line of the installed market text, used only for a removable status chip.
+    var currentMarketTitle: String? {
+        guard let block = currentMarketPrompt, !block.isEmpty,
+              let first = block.split(separator: "\n", maxSplits: 1).first else { return nil }
+        let raw = String(first).trimmingCharacters(in: CharacterSet(charactersIn: "【】"))
+        return raw.isEmpty ? "已注入人设或世界书" : raw
+    }
+
+    func clearMarketContext() {
+        guard !isGenerating, !isImporting, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        syncComposer(); localEditRevision &+= 1
+        sessions[index].marketPrompt = nil; sessions[index].updatedAt = .now
+        transcriptRevision &+= 1; persist()
+    }
+
     func open(_ id: UUID) {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         guard sessions.contains(where: { $0.id == id }) else { return }

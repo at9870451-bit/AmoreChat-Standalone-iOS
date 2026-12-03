@@ -242,6 +242,22 @@ struct RootView: View {
             }
             VStack(spacing: 0) {
                 header
+                if let title = controller.currentMarketTitle {
+                    HStack(spacing: 7) {
+                        Image(systemName: "books.vertical.fill").font(.system(size: 13))
+                        Text("已注入：").font(.system(size: 13))
+                        Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button { controller.clearMarketContext() } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除市场上下文")
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20).padding(.vertical, 6)
+                    .background(ChatTheme.surface.opacity(0.9))
+                }
                 if controller.isLoading {
                     ProgressView("正在读取会话…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
