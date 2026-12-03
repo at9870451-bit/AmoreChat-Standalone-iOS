@@ -121,3 +121,31 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
   "$ROOT/scripts/native_background_refresh_selfcheck.swift" -o "$WORK/native-background-refresh-selfcheck"
 "$WORK/native-background-refresh-selfcheck"
+# Synthetic DOCX and Office text extraction. No user document or network.
+python3 - "$WORK/synthetic.docx" <<'PY'
+import sys,zipfile
+p=sys.argv[1]
+xml='''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>合成 DOCX 正文</w:t></w:r></w:p><w:p><w:r><w:t>second line</w:t></w:r></w:p>
+</w:body></w:document>'''
+with zipfile.ZipFile(p,'w',zipfile.ZIP_DEFLATED) as z:
+    z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+    z.writestr('word/document.xml',xml)
+PY
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatNativeMarketSelfCheck \
+  "$ROOT/AmoreChat/Core/OfficeDocumentText.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImportZIP.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImport.swift" \
+  "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatArchive.swift" \
+  "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
+  "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \
+  "$ROOT/scripts/native_market_selfcheck.swift" -o "$WORK/native-market-selfcheck"
+"$WORK/native-market-selfcheck" "$WORK/synthetic.docx"

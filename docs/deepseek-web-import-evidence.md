@@ -44,7 +44,7 @@ http.get("/api/v0/export_all")
 - main frame 只允许精确 `https://chat.deepseek.com[:443]`；验证码 iframe 限官方 JS 中可见的 Cloudflare/hCaptcha/AWS WAF 范围。弹窗、Apple 外部授权页、未知 host、userinfo/非 HTTPS/异常端口、file/javascript/data 导航及网页下载均阻断。
 - bridge 随机通道 + operation UUID，必须同时匹配当前 WebView、main frame、frameInfo 请求 URL 和 securityOrigin 的 HTTPS host/port。只接受固定状态/错误代码及有界 ZIP chunk，不桥接 token、cookie、签名 URL、服务端原文错误或 DOM。
 - 导出 API `same-origin`、禁止 redirect；归档下载 `credentials: omit`、无 Authorization/device headers/referrer、禁止 redirect。下载 URL 只接受 DeepSeek 所有的 `deepseek.com`/`.deepseek.com` HTTPS 域名，不放宽到未核实的云存储域。
-- API JSON 上限 64 KiB；ZIP 上限 **64 MiB，仅网页获取**；48 KiB 原始块，逐块等待原生 reply，顺序校验并写私有临时文件，不传递整包 base64。校验 Content-Length（若有）、总字节、ZIP 文件头；最终必须继续原严格 ZIP/CRC/内容校验。
+- API JSON 上限 64 KiB；ZIP 上限 **1 GiB，仅网页获取**；48 KiB 原始块，逐块等待原生 reply，顺序校验并写私有临时文件，不传递整包 base64。校验 Content-Length（若有）、总字节、ZIP 文件头；最终必须继续原严格 ZIP/CRC/内容校验。
 - 最多等待 10 分钟；单 API 30 秒、下载 120 秒。不存在任务时仅创建一次，不循环触发限频。
 - 取消/退出：中止脚本、取消网络/验证任务、停止页面、移除 bridge、替换为空文档、清理该 nonPersistent store、释放引用；临时 ZIP 删除。解析任务取消在原解析器可响应取消处退出并最终清理，不发布部分结果。
 

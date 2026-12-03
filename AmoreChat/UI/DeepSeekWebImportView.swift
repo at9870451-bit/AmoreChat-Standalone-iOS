@@ -16,7 +16,7 @@ struct DeepSeekWebImportView: View {
                         .font(.subheadline.bold())
                     Text("在官网用手机验证码或密码登录，然后点下方按钮。凭据仅留在本次手机 WebKit 会话，不发送给 AmoreChat 服务器；退出即清除。暂不支持 Apple 等弹窗登录。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("获取官方 ZIP（最多 64 MiB），仍须完整校验和预览确认；不会覆盖本机原文。官网可能耗时数分钟，失败可返回手动导入 ZIP。")
+                    Text("获取官方 ZIP（最多 1 GiB），仍须完整校验和预览确认；不会覆盖本机原文。官网可能耗时数分钟，失败可返回手动导入 ZIP。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal)
@@ -153,7 +153,7 @@ private final class DeepSeekWebImportSession: NSObject, ObservableObject {
                 switch value {
                 case "starting": status = "正在检查官网导出任务…"
                 case "pending": status = "官网正在生成完整 ZIP（每 5 秒检查一次，最多等待 10 分钟）…"
-                default: status = "正在从官方地址获取 ZIP，接收上限 64 MiB…"
+                default: status = "正在从官方地址获取 ZIP，接收上限 1 GiB…"
                 }
             case .begin(let expected):
                 guard let archive else { throw DeepSeekWebImportFailure.invalidBridge }
