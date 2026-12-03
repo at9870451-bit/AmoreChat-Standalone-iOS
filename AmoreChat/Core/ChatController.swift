@@ -490,7 +490,7 @@ import CryptoKit
         isAttachingFile = true
         defer { isAttachingFile = false }
         do {
-            let file = try await archive.importFile(url, maxBytes: Int(uploadFileLimitBytes))
+            let file = try await archive.importFile(url, maxBytes: .max)
             if !Task.isCancelled && currentID == sessionAtSelection && !isImporting && !isGenerating {
                 attachments.append(file)
                 errorText = nil
@@ -510,10 +510,6 @@ import CryptoKit
         let sessionAtSelection = currentID
         isAttachingFile = true
         defer { isAttachingFile = false }
-        guard Int64(data.count) <= uploadImageLimitBytes else {
-            errorText = "图片超过后台设置的 \(ByteCountFormatter.string(fromByteCount: uploadImageLimitBytes, countStyle: .file)) 上限。"
-            return
-        }
         do {
             let file = try await archive.importImage(data)
             if !Task.isCancelled && currentID == sessionAtSelection && !isImporting && !isGenerating {
