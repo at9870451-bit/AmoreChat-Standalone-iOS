@@ -344,7 +344,7 @@ private struct MarketDetailView: View {
 
     private func injectNew() async throws {
         let text = try await contextText()
-        controller.newChat(marketPrompt: "【\(item.title)】\n\(text)")
+        controller.newChat(marketPrompt: "【\(item.title)】\n\(text)", title: String(item.title.prefix(40)))
         onDismissAll()
     }
 

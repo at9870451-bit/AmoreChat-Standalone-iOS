@@ -331,11 +331,11 @@ import CryptoKit
         return lhs.updatedAt > rhs.updatedAt
     }
 
-    func newChat(marketPrompt: String? = nil) {
+    func newChat(marketPrompt: String? = nil, title: String = "新对话") {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         syncComposer()
         localEditRevision &+= 1
-        let session = ChatSession(marketPrompt: marketPrompt)
+        let session = ChatSession(title: title, marketPrompt: marketPrompt)
         sessions.insert(session, at: 0)
         currentID = session.id
         restoreComposer(from: session)
