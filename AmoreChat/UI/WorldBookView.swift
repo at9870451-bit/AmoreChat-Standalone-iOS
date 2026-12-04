@@ -134,7 +134,7 @@ private struct WorldBookEditor: View {
             }
             .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.data, .content, .item]) { result in
                 do {
-                    guard let url = try result.get().first else { return }
+                    let url = try result.get()
                     importing = true; error = ""
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
