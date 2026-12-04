@@ -71,8 +71,12 @@ struct MarketView: View {
                 await load()
             }
             .onDisappear { task?.cancel() }
-            .fileImporter(isPresented: $showingPicker, allowedContentTypes: uploadTypes,
-                          allowsMultipleSelection: false, onCompletion: picked)
+            .sheet(isPresented: $showingPicker) {
+                AnyDocumentPicker(onPick: { url in
+                    showingPicker = false
+                    picked(.success([url]))
+                }, onCancel: { showingPicker = false })
+            }
             .sheet(item: $pending) { value in
                 MarketUploadForm(file: value.file, maxBytes: maxUpload, busy: false) { kind, title, desc in
                     try await upload(value.file, kind: kind, title: title, description: desc)
@@ -87,12 +91,6 @@ struct MarketView: View {
                 Button("好", role: .cancel) {}
             } message: { Text(notice ?? "") }
         }
-    }
-
-    private var uploadTypes: [UTType] {
-        // Document UTIs for Markdown/DOCX are not declared consistently on every
-        // iOS version; allow any file and validate the extension after picking.
-        [.data, .content, .item]
     }
 
     private func card(_ item: MarketItem) -> some View {

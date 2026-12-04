@@ -132,10 +132,10 @@ private struct WorldBookEditor: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.data, .content, .item]) { result in
+            .sheet(isPresented: $showingPicker) {
+                AnyDocumentPicker(onPick: { url in
+                showingPicker = false; importing = true; error = ""
                 do {
-                    let url = try result.get()
-                    importing = true; error = ""
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     let text = try ContextFileReader.text(from: url)
@@ -152,7 +152,9 @@ private struct WorldBookEditor: View {
                     importing = false
                     self.error = error.localizedDescription
                 }
+                }, onCancel: { showingPicker = false })
             }
+            .onChange(of: showingPicker) { _, open in if !open { importing = false } }
         }
     }
 }

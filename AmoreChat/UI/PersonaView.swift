@@ -107,22 +107,24 @@ private struct PersonaEditor: View {
                 }
             }
             .navigationTitle(value.name.isEmpty ? "新增人设" : "编辑人设")
-            .fileImporter(isPresented: $showingJSON, allowedContentTypes: [.json, .data]) { result in
-                do {
-                    let url = try result.get()
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    let text = try ContextFileReader.text(from: url)
-                    guard let parsed = ContextJSON.persona(text) else {
-                        importError = "不是可识别的角色卡 JSON。"; return
-                    }
-                    if !parsed.name.isEmpty { value.name = parsed.name }
-                    if !parsed.description.isEmpty { value.description = parsed.description }
-                    if !parsed.basic.isEmpty { value.basic = parsed.basic }
-                    if !parsed.systemPrompt.isEmpty { value.systemPrompt = parsed.systemPrompt }
-                    if !parsed.instruction.isEmpty { value.instruction = parsed.instruction }
-                    importError = ""
-                } catch { importError = error.localizedDescription }
+            .sheet(isPresented: $showingJSON) {
+                AnyDocumentPicker(onPick: { url in
+                    showingJSON = false
+                    do {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        let text = try ContextFileReader.text(from: url)
+                        guard let parsed = ContextJSON.persona(text) else {
+                            importError = "不是可识别的角色卡 JSON。"; return
+                        }
+                        if !parsed.name.isEmpty { value.name = parsed.name }
+                        if !parsed.description.isEmpty { value.description = parsed.description }
+                        if !parsed.basic.isEmpty { value.basic = parsed.basic }
+                        if !parsed.systemPrompt.isEmpty { value.systemPrompt = parsed.systemPrompt }
+                        if !parsed.instruction.isEmpty { value.instruction = parsed.instruction }
+                        importError = ""
+                    } catch { importError = error.localizedDescription }
+                }, onCancel: { showingJSON = false })
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
