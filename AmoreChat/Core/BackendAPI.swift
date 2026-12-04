@@ -3,12 +3,12 @@ import Security
 
 enum BackendConfig {
     static let baseURL: URL = {
-        let raw = (Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String ?? "www.daykai.asia")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // Keep the host editable in Info.plist without forcing a scheme there.
-        let normalized = raw.contains("://") ? raw : "http://" + raw
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String
+            ?? "https://www.daykai.asia").trimmingCharacters(in: .whitespacesAndNewlines)
+        // HTTPS avoids App Transport Security upgrades/blocking while the host stays editable.
+        let normalized = raw.contains("://") ? raw : "https://" + raw
         if let url = URL(string: normalized) { return url }
-        return URL(string: "http://www.daykai.asia")!
+        return URL(string: "https://www.daykai.asia")!
     }()
 
     static func apiURL(_ path: String) -> URL {
