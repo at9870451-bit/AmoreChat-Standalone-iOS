@@ -100,7 +100,7 @@ actor SupportClient {
         guard !filename.isEmpty, filename.utf8.count <= 128,
               filename.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }),
               ["png", "jpg", "jpeg"].contains((filename as NSString).pathExtension.lowercased()),
-              let url = BackendConfig.absoluteURL(path), url.scheme == "https",
+              let url = BackendConfig.absoluteURL(path), url.scheme == BackendConfig.baseURL.scheme,
               url.host == BackendConfig.baseURL.host, url.port == BackendConfig.baseURL.port else { return nil }
         return url
     }

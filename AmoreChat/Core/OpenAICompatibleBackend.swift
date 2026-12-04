@@ -122,6 +122,9 @@ struct OpenAICompatibleBackend: ChatBackend {
         // imported archive text or a user profile, and it is sent as a system
         // message so every configured provider gets the same conversational style.
         encodedMessages.insert(["role": "system", "content": BuiltInPersona.instruction], at: 0)
+        if let library = options.contextPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !library.isEmpty {
+            messages.append(["role": "system", "content": "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n" + library])
+        }
         if let context = options.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
             encodedMessages.insert(["role": "system", "content":
                 "The following persona/worldbook was installed by the user from the local market. "

@@ -142,7 +142,12 @@ actor MarketClient {
         let plain = ISO8601DateFormatter()
         decoder.dateDecodingStrategy = .custom { value in
             let text = try value.singleValueContainer().decode(String.self)
-            if let date = fractional.date(from: text) ?? plain.date(from: text) { return date }
+            // The server stores DATETIME(6) and serializes six fractional digits;
+            // Foundation's ISO8601 parser is reliable with milliseconds only.
+            let normalized = text.replacingOccurrences(
+                of: #"(\.\d{3})\d+"#, with: "$1", options: .regularExpression)
+            if let date = fractional.date(from: normalized) ?? plain.date(from: normalized)
+                ?? fractional.date(from: text) ?? plain.date(from: text) { return date }
             throw MarketError.invalidResponse
         }
         return decoder

@@ -66,6 +66,8 @@ struct RootView: View {
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
     @State private var marketOpen = false
+    @State private var personaOpen = false
+    @State private var worldBookOpen = false
     @State private var historyJump: HistoryJump?
     @State private var keyboardDismissSignal = 0
     @State private var forceBottomSignal = 0
@@ -182,6 +184,8 @@ struct RootView: View {
             cancelSpeech()
             reader.stop()
         }
+        .sheet(isPresented: $personaOpen) { PersonaView() }
+        .sheet(isPresented: $worldBookOpen) { WorldBookView() }
         .sheet(isPresented: $marketOpen) {
             MarketView(controller: controller)
         }
@@ -369,6 +373,8 @@ struct RootView: View {
         ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
                        onSidebar: { setSidebar(!sidebarOpen) },
                        onModels: { modelSettingsOpen = true },
+                       onPersona: { personaOpen = true },
+                       onWorldBook: { worldBookOpen = true },
                        onMarket: { marketOpen = true })
     }
 }

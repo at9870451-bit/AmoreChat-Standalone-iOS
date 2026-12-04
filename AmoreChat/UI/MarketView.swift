@@ -90,11 +90,9 @@ struct MarketView: View {
     }
 
     private var uploadTypes: [UTType] {
-        var values: [UTType] = [.plainText, .json, .pdf]
-        for ext in ["md", "markdown", "docx", "doc"] {
-            if let type = UTType(filenameExtension: ext) { values.append(type) }
-        }
-        return values
+        // Document UTIs for Markdown/DOCX are not declared consistently on every
+        // iOS version; allow any file and validate the extension after picking.
+        [.data, .content, .item]
     }
 
     private func card(_ item: MarketItem) -> some View {

@@ -3,11 +3,12 @@ import Security
 
 enum BackendConfig {
     static let baseURL: URL = {
-        let raw = Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String
-        if let raw, let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            return url
-        }
-        return URL(string: "https://www.daykai.asia")!
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String ?? "www.daykai.asia")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the host editable in Info.plist without forcing a scheme there.
+        let normalized = raw.contains("://") ? raw : "http://" + raw
+        if let url = URL(string: normalized) { return url }
+        return URL(string: "http://www.daykai.asia")!
     }()
 
     static func apiURL(_ path: String) -> URL {
@@ -223,7 +224,7 @@ actor BackendClient {
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String,
                                                   body: B?, token: String?, as type: T.Type) async throws -> T {
         let url = BackendConfig.apiURL(path)
-        guard Self.sameOrigin(url, BackendConfig.baseURL), url.scheme == "https" else {
+        guard Self.sameOrigin(url, BackendConfig.baseURL), url.scheme == BackendConfig.baseURL.scheme else {
             throw BackendError.invalidResponse
         }
         var request = URLRequest(url: url)

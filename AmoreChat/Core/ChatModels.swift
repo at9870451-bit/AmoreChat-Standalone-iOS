@@ -162,6 +162,7 @@ struct ChatOptions: Sendable {
     let deepThinking: Bool
     let webSearch: Bool
     var marketPrompt: String? = nil
+    var contextPrompt: String? = nil
 }
 
 enum BackendChunk: Sendable {

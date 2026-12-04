@@ -555,6 +555,13 @@ import CryptoKit
         }
     }
 
+    private func currentContextPrompt(query: String? = nil) -> String? {
+        let q = query ?? sessions.first(where: { $0.id == currentID })?
+            .messages.last(where: { $0.role == .user })?.content ?? ""
+        return ContextLibraryStore.shared.library.injectionText(
+            query: q, sessions: sessions, currentSessionID: currentID)
+    }
+
     func send() {
         guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
@@ -562,7 +569,7 @@ import CryptoKit
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt)
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
         if currentID == nil {
             let session = ChatSession()
             sessions.insert(session, at: 0)
@@ -599,7 +606,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt)
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         var reply = sessions[index].messages[sessions[index].messages.count - 1]
         var history = Array(sessions[index].messages.dropLast())
         if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -647,7 +654,7 @@ import CryptoKit
         }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt)
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         let reply = ChatMessage(role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking, status: .streaming)
         let suffix = " · 重新执行"
@@ -685,7 +692,7 @@ import CryptoKit
     private func restartResponse(in id: UUID, at index: Int) {
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt)
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         let old = sessions[index].messages[sessions[index].messages.count - 1]
         let reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
