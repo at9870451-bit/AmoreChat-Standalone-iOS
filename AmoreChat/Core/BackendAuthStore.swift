@@ -519,11 +519,11 @@ final class BackendAuthStore {
     }
 
     func membershipPlans() async throws -> [MembershipPlan] {
-        try await authorized { try await self.client.membershipPlans() }.0
+        try await authorized { _ in try await self.client.membershipPlans() }.0
     }
 
     func membershipProviders() async throws -> [MembershipProvider] {
-        try await authorized { try await self.client.membershipProviders() }.0
+        try await authorized { _ in try await self.client.membershipProviders() }.0
     }
 
     func createMembershipOrder(planID: Int64, provider: String) async throws -> MembershipOrder {

@@ -201,6 +201,11 @@ private struct BackendErrorEnvelope: Decodable {
 
 private struct BackendEmpty: Codable {}
 
+private struct MembershipOrderRequest: Encodable {
+    let planId: Int64
+    let provider: String
+}
+
 actor BackendClient {
     private let session: URLSession
     private let encoder = JSONEncoder()
@@ -267,7 +272,8 @@ actor BackendClient {
 
     func createMembershipOrder(token: String, planID: Int64, provider: String) async throws -> MembershipOrder {
         try await send("/api/v1/membership/orders", method: "POST",
-                       body: ["planId": planID, "provider": provider], token: token, as: MembershipOrder.self)
+                       body: MembershipOrderRequest(planId: planID, provider: provider),
+                       token: token, as: MembershipOrder.self)
     }
 
     func membershipOrder(token: String, orderNo: String) async throws -> MembershipOrder {
