@@ -126,7 +126,7 @@ struct ContextLibrary: Codable, Equatable, Sendable {
             .union(.whitespacesAndNewlines)).filter { $0.count >= 2 }.prefix(30)
         if !cleaned.isEmpty { return cleaned.map { String($0.prefix(24)) } }
         let chars = Array(text.lowercased())
-        guard chars.count > 2 else { return [] }
+        if chars.count <= 2 { return chars.isEmpty ? [] : [String(chars)] }
         return (0..<(chars.count - 1)).prefix(30).map { String(chars[$0...$0 + 1]) }
     }
 }
