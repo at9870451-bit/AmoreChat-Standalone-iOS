@@ -239,11 +239,13 @@ private struct MessageHost: View {
                    onRegenerate: { controller.regenerate() },
                    onContinue: { controller.continueResponse(message.id) },
                    onReexecute: { controller.reexecuteMessage(message.id) },
+                   onEdit: { controller.editUserMessage(message.id, content: $0) },
                    canRegenerate: isLast && controller.backendReady && !controller.isGenerating
                        && message.role == .assistant,
                    showContinue: isLast && message.role == .assistant && message.status == .failed,
                    canContinue: isLast && message.role == .assistant && message.status == .failed
                        && controller.canContinueResponse(message.id),
+                   canEdit: message.role == .user && controller.messageActionsAvailable,
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
                            || !message.attachments.isEmpty))
@@ -257,7 +259,7 @@ private struct MessageRow: View, Equatable {
             && lhs.message.reasoning?.utf8.count == rhs.message.reasoning?.utf8.count
             && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
-            && lhs.canReexecute == rhs.canReexecute
+            && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
@@ -265,11 +267,15 @@ private struct MessageRow: View, Equatable {
     let onRegenerate: () -> Void
     let onContinue: () -> Void
     let onReexecute: () -> Void
+    let onEdit: (String) -> Void
     let canRegenerate: Bool
     let showContinue: Bool
     let canContinue: Bool
+    let canEdit: Bool
     let canReexecute: Bool
     @State private var showDeleteConfirm = false
+    @State private var showEdit = false
+    @State private var editDraft = ""
     @State private var selection: TextSelectionRequest?
 
     private struct TextSelectionRequest: Identifiable {
@@ -419,6 +425,24 @@ private struct MessageRow: View, Equatable {
         .sheet(item: $selection) { request in
             MessageTextSelectionView(text: request.text, title: request.title)
         }
+        .sheet(isPresented: $showEdit) {
+            NavigationStack {
+                TextEditor(text: $editDraft)
+                    .font(.body)
+                    .padding(12)
+                    .navigationTitle("编辑消息")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("取消") { showEdit = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("保存") {
+                                let value = editDraft
+                                showEdit = false
+                                onEdit(value)
+                            }.disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+            }
+        }
         .confirmationDialog("删除这条及之后的消息？", isPresented: $showDeleteConfirm,
                             titleVisibility: .visible) {
             Button("删除后续消息", role: .destructive, action: onDeleteFrom)
@@ -464,6 +488,13 @@ private struct MessageRow: View, Equatable {
             ShareLink(item: message.content) { Label("分享文本", systemImage: "square.and.arrow.up") }
         }
         if isUser {
+            if canEdit {
+                Button("编辑内容", systemImage: "pencil") {
+                    editDraft = message.content
+                    showEdit = true
+                }
+                .accessibilityIdentifier("message.edit")
+            }
             Button("重新执行", systemImage: "arrow.clockwise", action: onReexecute)
                 .disabled(!canReexecute)
                 .accessibilityIdentifier("message.reexecute")
