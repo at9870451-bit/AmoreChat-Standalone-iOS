@@ -9,6 +9,7 @@ struct BackendAccountView: View {
     @State private var showsAvatarEditor = false
     @State private var showsAuthentication = false
     @State private var showsNetworkVerification = false
+    @State private var showsMembership = false
 
     var body: some View {
         ScrollView {
@@ -26,6 +27,7 @@ struct BackendAccountView: View {
                     profileCard
                     sessionCard
                     quotaCard
+                    membershipCard
                     inviteCard
                     ledgerCard
                 }
@@ -48,6 +50,7 @@ struct BackendAccountView: View {
         .sheet(isPresented: $showsNetworkVerification) {
             BackendCDNVerificationView { Task { await backend.retryConnection() } }
         }
+        .sheet(isPresented: $showsMembership) { MembershipView() }
         .task {
             guard !backend.isTestMode else { return }
             await backend.refreshUser()
@@ -111,6 +114,41 @@ struct BackendAccountView: View {
             .accessibilityLabel("更换头像")
             .accessibilityIdentifier("account.editAvatar")
         }
+    }
+
+    private var membershipCard: some View {
+        accountCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("会员", systemImage: "crown")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Button("会员与充值") { showsMembership = true }
+                        .font(.footnote.weight(.medium))
+                }
+                if let plan = backend.user?.membershipPlan,
+                   let raw = backend.user?.membershipExpiresAt, !raw.isEmpty {
+                    Text(plan).font(.body.weight(.semibold))
+                    Text("到期：" + beijingTime(raw)).font(.caption).foregroundStyle(ChatTheme.muted)
+                } else {
+                    Text("未开通按时间会员；可按天/周/月购买，或购买按量 Token 套餐。")
+                        .font(.caption).foregroundStyle(ChatTheme.muted)
+                }
+            }
+        }
+    }
+
+    private func beijingTime(_ value: String) -> String {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        let normalized = value.replacingOccurrences(of: #"(\.\d{3})\d+"#, with: "$1", options: .regularExpression)
+        guard let date = fractional.date(from: normalized) ?? plain.date(from: normalized) else { return value }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: date)
     }
 
     private var quotaCard: some View {

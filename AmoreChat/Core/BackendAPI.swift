@@ -31,8 +31,49 @@ struct BackendUser: Codable, Identifiable, Equatable, Sendable {
     let enabled: Bool
     let createdAt: String?
     let lastLoginAt: String?
+    let membershipExpiresAt: String? = nil
+    let membershipPlan: String? = nil
 
     var isAdmin: Bool { role == "ADMIN" }
+}
+
+
+struct MembershipPlan: Decodable, Identifiable, Sendable, Equatable {
+    let id: Int64
+    let name: String
+    let description: String
+    let priceCents: Int64
+    let mode: String
+    let durationDays: Int
+    let quotaTokens: Int64
+    let enabled: Bool
+    let sortOrder: Int
+    var isTime: Bool { mode == "TIME" }
+    var priceText: String { "¥" + String(format: "%.2f", Double(priceCents) / 100) }
+}
+
+struct MembershipProvider: Decodable, Identifiable, Sendable, Equatable {
+    let id: Int64
+    let code: String
+    let name: String
+    let channel: String
+    let enabled: Bool
+}
+
+struct MembershipOrder: Decodable, Sendable, Equatable {
+    let orderNo: String
+    let planName: String
+    let amountCents: Int64
+    let mode: String
+    let durationDays: Int
+    let quotaTokens: Int64
+    let provider: String
+    let status: String
+    let payUrl: String?
+    let createdAt: String
+    let paidAt: String?
+    let expiresAt: String
+    var isPaid: Bool { status == "PAID" }
 }
 
 struct BackendAuthResponse: Decodable, Sendable {
@@ -215,6 +256,23 @@ actor BackendClient {
                        method: "GET", token: token, as: BackendLedgerPage.self)
     }
 
+
+    func membershipPlans() async throws -> [MembershipPlan] {
+        try await send("/api/v1/public/membership/plans", method: "GET", token: nil, as: [MembershipPlan].self)
+    }
+
+    func membershipProviders() async throws -> [MembershipProvider] {
+        try await send("/api/v1/public/membership/providers", method: "GET", token: nil, as: [MembershipProvider].self)
+    }
+
+    func createMembershipOrder(token: String, planID: Int64, provider: String) async throws -> MembershipOrder {
+        try await send("/api/v1/membership/orders", method: "POST",
+                       body: ["planId": planID, "provider": provider], token: token, as: MembershipOrder.self)
+    }
+
+    func membershipOrder(token: String, orderNo: String) async throws -> MembershipOrder {
+        try await send("/api/v1/membership/orders/\(orderNo)", method: "GET", token: token, as: MembershipOrder.self)
+    }
 
     private func send<T: Decodable>(_ path: String, method: String, token: String?,
                                     as type: T.Type) async throws -> T {
