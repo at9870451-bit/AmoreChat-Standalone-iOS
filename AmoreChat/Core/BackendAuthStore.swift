@@ -518,6 +518,26 @@ final class BackendAuthStore {
         scheduleRenewal()
     }
 
+    func membershipPlans() async throws -> [MembershipPlan] {
+        try await authorized { try await self.client.membershipPlans() }.0
+    }
+
+    func membershipProviders() async throws -> [MembershipProvider] {
+        try await authorized { try await self.client.membershipProviders() }.0
+    }
+
+    func createMembershipOrder(planID: Int64, provider: String) async throws -> MembershipOrder {
+        try await authorized { token in
+            try await self.client.createMembershipOrder(token: token, planID: planID, provider: provider)
+        }.0
+    }
+
+    func membershipOrder(orderNo: String) async throws -> MembershipOrder {
+        try await authorized { token in
+            try await self.client.membershipOrder(token: token, orderNo: orderNo)
+        }.0
+    }
+
     func refreshUser() async {
         guard !isTestMode, credentials != nil else { return }
         let epoch = generation
