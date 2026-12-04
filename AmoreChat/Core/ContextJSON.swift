@@ -82,9 +82,10 @@ enum ContextJSON {
         else { keys = [] }
         let content = string(entry, "content", "text")
         guard !content.isEmpty else { return "" }
-        var line = "## \(title)"
-        if !keys.isEmpty { line += "（触发词：\(keys.joined(separator: "、"))）" }
-        return line + "\n" + content
+        _ = title
+        _ = keys
+        // Only the entry body is model-facing; comments/trigger keys stay metadata.
+        return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func readable(_ object: [String: Any], depth: Int = 0) -> String {
