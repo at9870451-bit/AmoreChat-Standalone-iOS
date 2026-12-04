@@ -720,6 +720,25 @@ import CryptoKit
         removeUnreferencedMedia(removed.flatMap(\.attachments))
     }
 
+    /// Editing a user turn truncates the stale suffix; the caller may resend.
+    func editUserMessage(_ messageID: UUID, content: String) {
+        guard !isImporting, !isGenerating, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }),
+              sessions[index].messages[offset].role == .user else { return }
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 300_000 else { return }
+        let removed = Array(sessions[index].messages[(offset + 1)...])
+        sessions[index].messages[offset].content = text
+        sessions[index].messages.removeSubrange((offset + 1)...)
+        sessions[index].updatedAt = .now
+        errorText = "消息已修改，后续回复已移除；可重新发送。"
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
+    }
+
     func stop() {
         interruptResponse(reason: .cancelled, message: isCompactingContext
             ? "已停止上下文摘要；完整本机历史和附件已保留，未发起后续回复。已发出的摘要请求可能计费。"
