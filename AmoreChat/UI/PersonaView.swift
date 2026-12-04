@@ -83,6 +83,8 @@ private struct PersonaEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var value: PersonaProfile
     @State private var tab = 0
+    @State private var showingJSON = false
+    @State private var importError = ""
     let onSave: (PersonaProfile) -> Void
 
     init(initial: PersonaProfile, onSave: @escaping (PersonaProfile) -> Void) {
@@ -105,6 +107,23 @@ private struct PersonaEditor: View {
                 }
             }
             .navigationTitle(value.name.isEmpty ? "新增人设" : "编辑人设")
+            .fileImporter(isPresented: $showingJSON, allowedContentTypes: [.json, .data]) { result in
+                do {
+                    let url = try result.get()
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let text = try ContextFileReader.text(from: url)
+                    guard let parsed = ContextJSON.persona(text) else {
+                        importError = "不是可识别的角色卡 JSON。"; return
+                    }
+                    if !parsed.name.isEmpty { value.name = parsed.name }
+                    if !parsed.description.isEmpty { value.description = parsed.description }
+                    if !parsed.basic.isEmpty { value.basic = parsed.basic }
+                    if !parsed.systemPrompt.isEmpty { value.systemPrompt = parsed.systemPrompt }
+                    if !parsed.instruction.isEmpty { value.instruction = parsed.instruction }
+                    importError = ""
+                } catch { importError = error.localizedDescription }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -121,6 +140,10 @@ private struct PersonaEditor: View {
 
     @ViewBuilder private var basicTab: some View {
         Section("基础设置") {
+            Button { showingJSON = true } label: {
+                Label("导入角色卡 JSON", systemImage: "square.and.arrow.down")
+            }
+            if !importError.isEmpty { Text(importError).foregroundStyle(.red).font(.caption) }
             TextField("人设名称", text: $value.name)
             TextField("简介", text: $value.description, axis: .vertical).lineLimit(2...6)
             TextField("基础设定", text: $value.basic, axis: .vertical)

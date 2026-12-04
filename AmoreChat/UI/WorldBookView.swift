@@ -139,10 +139,14 @@ private struct WorldBookEditor: View {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     let text = try ContextFileReader.text(from: url)
+                    let fallback = url.deletingPathExtension().lastPathComponent
+                    let parsed = url.pathExtension.lowercased() == "json"
+                        ? ContextJSON.world(text, fallback: fallback)
+                        : (fallback, text)
                     if book.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        book.name = url.deletingPathExtension().lastPathComponent
+                        book.name = parsed.0
                     }
-                    book.content = text
+                    book.content = parsed.1
                     importing = false
                 } catch {
                     importing = false

@@ -178,7 +178,7 @@ enum MarketDocument {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard !data.isEmpty, let value = String(data: data, encoding: .utf8),
                   !value.contains("\0") else { throw MarketError.invalidResponse }
-            return value
+            return ext == "json" ? ContextJSON.readable(value) : value
         case "docx":
             return try OfficeDocumentText.docx(url)
         case "pdf":
