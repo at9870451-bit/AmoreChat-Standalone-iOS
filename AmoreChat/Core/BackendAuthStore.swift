@@ -302,8 +302,8 @@ final class BackendAuthStore {
     /// Registration is idempotent by username. If the response is lost after the
     /// account was created, retry once and fall back to login instead of surfacing
     /// a false "registration failed".
-    private func registerWithRecovery(_ username: String, _ password: String,
-                                      _ inviteCode: String) async throws -> BackendAuthResponse {
+    private func registerWithRecovery(_ username: String, password: String,
+                                      inviteCode: String) async throws -> BackendAuthResponse {
         do {
             return try await client.register(username: username, password: password, inviteCode: inviteCode)
         } catch let error as BackendError {
