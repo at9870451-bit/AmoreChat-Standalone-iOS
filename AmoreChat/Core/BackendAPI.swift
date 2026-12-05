@@ -2,14 +2,40 @@ import Foundation
 import Security
 
 enum BackendConfig {
-    static let baseURL: URL = {
+    private static let originLock = NSLock()
+    private static var selectedOrigin = URL(string: "https://ww.uc0.cn")!
+    private static var didResolveOrigin = false
+
+    static var preferredBaseURL: URL {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String
-            ?? "http://www.daykai.asia").trimmingCharacters(in: .whitespacesAndNewlines)
-        // HTTPS avoids App Transport Security upgrades/blocking while the host stays editable.
-        let normalized = raw.contains("://") ? raw : "http://" + raw
-        if let url = URL(string: normalized) { return url }
-        return URL(string: "http://www.daykai.asia")!
-    }()
+            ?? "https://ww.uc0.cn").trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = raw.contains("://") ? raw : "https://" + raw
+        guard let url = URL(string: normalized), url.scheme?.lowercased() == "https",
+              url.host != nil, url.user == nil, url.password == nil else {
+            return URL(string: "https://ww.uc0.cn")!
+        }
+        return url
+    }
+
+    static var fallbackBaseURL: URL { URL(string: "https://www.daykai.asia")! }
+
+    static var baseURL: URL {
+        originLock.lock(); defer { originLock.unlock() }
+        return selectedOrigin
+    }
+
+    static func prepareOrigin() async {
+        let selected = await BackendOriginResolver.shared.resolve(preferred: preferredBaseURL,
+                                                                   fallback: fallbackBaseURL)
+        commitOrigin(selected)
+    }
+
+    private static func commitOrigin(_ selected: URL) {
+        originLock.lock(); defer { originLock.unlock() }
+        guard !didResolveOrigin else { return }
+        selectedOrigin = selected
+        didResolveOrigin = true
+    }
 
     static func apiURL(_ path: String) -> URL {
         URL(string: path, relativeTo: baseURL)?.absoluteURL ?? baseURL
@@ -18,6 +44,63 @@ enum BackendConfig {
     static func absoluteURL(_ path: String) -> URL? {
         guard !path.isEmpty else { return nil }
         return URL(string: path, relativeTo: baseURL)?.absoluteURL
+    }
+
+    static func origin(preferred: URL, fallback: URL, primaryHealthValid: Bool) -> URL {
+        primaryHealthValid ? preferred : fallback
+    }
+}
+
+/// Makes one anonymous, side-effect-free HTTPS health request per foreground
+/// launch. A fresh launch retries the preferred host; no API request is replayed.
+actor BackendOriginResolver {
+    static let shared = BackendOriginResolver()
+    private var resolution: Task<URL, Never>?
+
+    func resolve(preferred: URL, fallback: URL) async -> URL {
+        if let resolution { return await resolution.value }
+        let task = Task {
+            let valid = await Self.healthIsValid(preferred)
+            return BackendConfig.origin(preferred: preferred, fallback: fallback, primaryHealthValid: valid)
+        }
+        resolution = task
+        return await task.value
+    }
+
+    private static func healthIsValid(_ origin: URL) async -> Bool {
+        guard origin.scheme?.lowercased() == "https", let host = origin.host else { return false }
+        var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
+        components?.path = "/api/v1/public/health"
+        components?.query = nil
+        components?.fragment = nil
+        guard let url = components?.url else { return false }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        request.httpMethod = "GET"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration, delegate: ModelNoRedirect.shared, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: ModelNoRedirect.shared)
+            defer { bytes.task.cancel() }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme?.lowercased() == "https", http.url?.host?.lowercased() == host.lowercased(),
+                  (http.mimeType?.lowercased() == "application/json" || http.mimeType?.lowercased().hasSuffix("+json") == true),
+                  response.expectedContentLength <= 4_096 else { return false }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 4_096 else { return false }
+                data.append(byte)
+            }
+            guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  body["status"] as? String == "ok" else { return false }
+            return true
+        } catch { return false }
     }
 }
 
@@ -208,10 +291,12 @@ private struct MembershipOrderRequest: Encodable {
 
 actor BackendClient {
     private let session: URLSession
+    private let resolvesOrigin: Bool
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     init(session: URLSession? = nil) {
+        resolvesOrigin = session == nil
         // Login bodies and bearer tokens belong only to the configured origin.
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -287,6 +372,7 @@ actor BackendClient {
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String,
                                                   body: B?, token: String?, as type: T.Type) async throws -> T {
+        if resolvesOrigin { await BackendConfig.prepareOrigin() }
         let url = BackendConfig.apiURL(path)
         guard Self.sameOrigin(url, BackendConfig.baseURL), url.scheme == BackendConfig.baseURL.scheme else {
             throw BackendError.invalidResponse
