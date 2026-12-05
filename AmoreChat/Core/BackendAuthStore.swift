@@ -281,9 +281,9 @@ final class BackendAuthStore {
         doingNetworkWork = true
         defer { if generation == epoch { doingNetworkWork = false } }
         do {
-            let response = try await client.register(username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                     password: password,
-                                                     inviteCode: inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+            let response = try await registerWithRecovery(
+                username.trimmingCharacters(in: .whitespacesAndNewlines), password: password,
+                inviteCode: inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
             guard generation == epoch else { revokeLate(response); return }
             try completeAuthentication(response)
             Task { [weak self] in
@@ -295,6 +295,31 @@ final class BackendAuthStore {
         } catch {
             guard generation == epoch else { return }
             errorText = userMessage(error)
+        }
+    }
+
+
+    /// Registration is idempotent by username. If the response is lost after the
+    /// account was created, retry once and fall back to login instead of surfacing
+    /// a false "registration failed".
+    private func registerWithRecovery(_ username: String, _ password: String,
+                                      _ inviteCode: String) async throws -> BackendAuthResponse {
+        do {
+            return try await client.register(username: username, password: password, inviteCode: inviteCode)
+        } catch let error as BackendError {
+            if case .http(409, "USERNAME_TAKEN", _) = error {
+                return try await client.login(username: username, password: password)
+            }
+            guard case .network = error else { throw error }
+            try await Task.sleep(for: .milliseconds(800))
+            do {
+                return try await client.register(username: username, password: password, inviteCode: inviteCode)
+            } catch let second as BackendError {
+                if case .http(409, "USERNAME_TAKEN", _) = second {
+                    return try await client.login(username: username, password: password)
+                }
+                throw second
+            }
         }
     }
 
