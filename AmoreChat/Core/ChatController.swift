@@ -689,14 +689,97 @@ import CryptoKit
         restartResponse(in: id, at: index)
     }
 
+    /// Browse earlier answers of the same assistant turn without losing any of them.
+    func selectMessageVersion(_ messageID: UUID, index: Int) {
+        guard !isGenerating, let id = currentID,
+              let sessionIndex = sessions.firstIndex(where: { $0.id == id }),
+              let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        var message = sessions[sessionIndex].messages[messageIndex]
+        guard message.status != .streaming, message.selectVersion(index) else { return }
+        sessions[sessionIndex].messages[messageIndex] = message
+        sessions[sessionIndex].updatedAt = .now
+        localEditRevision &+= 1
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+    }
+
+    /// Edit the user's turn and immediately request a new answer. The previous
+    /// assistant reply is kept as a selectable version instead of being lost.
+    func editAndRegenerate(_ messageID: UUID, content: String) {
+        guard canStartMessageAction, let id = currentID,
+              let sessionIndex = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }),
+              sessions[sessionIndex].messages[offset].role == .user else { return }
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 300_000 else { return }
+        syncComposer()
+        let original = sessions[sessionIndex]
+        let branchSuffix = " · 编辑前"
+        var priorBranch = ChatSession(id: UUID(),
+            title: String(original.title.prefix(80 - branchSuffix.count)) + branchSuffix,
+            createdAt: original.createdAt, updatedAt: .now, isPinned: false,
+            draft: original.draft, draftAttachments: original.draftAttachments,
+            messages: original.messages, marketPrompt: original.marketPrompt)
+        priorBranch.contextCompaction = original.contextCompaction
+
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        var oldReply: ChatMessage?
+        if offset + 1 < sessions[sessionIndex].messages.count,
+           sessions[sessionIndex].messages[offset + 1].role == .assistant {
+            oldReply = sessions[sessionIndex].messages[offset + 1]
+            oldReply?.syncCurrentVersion()
+        }
+        var user = sessions[sessionIndex].messages[offset]
+        user.content = text
+        sessions[sessionIndex].messages[offset] = user
+        let removed = Array(sessions[sessionIndex].messages[(offset + 1)...])
+        sessions[sessionIndex].messages.removeSubrange((offset + 1)...)
+        var reply = ChatMessage(id: oldReply?.id ?? UUID(), role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking,
+                                createdAt: oldReply?.createdAt ?? .now, status: .streaming)
+        if let oldReply {
+            let previous = oldReply.versions ?? [ChatMessageVersion(
+                content: oldReply.content, reasoning: oldReply.reasoning,
+                reasoningDuration: oldReply.reasoningDuration, sources: oldReply.sources,
+                status: oldReply.status, failureReason: oldReply.failureReason,
+                createdAt: oldReply.createdAt)]
+            reply.versions = previous + [ChatMessageVersion(
+                content: "", reasoning: nil, status: .streaming, createdAt: .now)]
+            reply.versionIndex = reply.versions!.count - 1
+        }
+        sessions[sessionIndex].messages.append(reply)
+        sessions[sessionIndex].updatedAt = .now
+        priorBranch.updatedAt = .now
+        sessions.insert(priorBranch, at: 0)
+        sessions.sort(by: order)
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
+        startResponse(in: id, reply: reply, options: options)
+    }
+
     private func restartResponse(in id: UUID, at index: Int) {
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
-        let old = sessions[index].messages[sessions[index].messages.count - 1]
-        let reply = ChatMessage(id: old.id, role: .assistant, content: "",
+        var old = sessions[index].messages[sessions[index].messages.count - 1]
+        old.syncCurrentVersion()
+        let previous = old.versions ?? [ChatMessageVersion(
+            content: old.content, reasoning: old.reasoning, reasoningDuration: old.reasoningDuration,
+            sources: old.sources, status: old.status, failureReason: old.failureReason,
+            createdAt: old.createdAt)]
+        var reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
                                 createdAt: old.createdAt, status: .streaming)
+        reply.versions = previous + [ChatMessageVersion(
+            content: "", reasoning: nil, status: .streaming, createdAt: old.createdAt)]
+        reply.versionIndex = reply.versions!.count - 1
         sessions[index].messages[sessions[index].messages.count - 1] = reply
         sessions[index].updatedAt = .now
         errorText = nil
@@ -833,7 +916,8 @@ import CryptoKit
             streamCheckpointTask?.cancel(); streamCheckpointTask = nil
             if let i = sessions.firstIndex(where: { $0.id == id }),
                let j = sessions[i].messages.lastIndex(where: { $0.id == reply.id }),
-               let streamedReply {
+               var streamedReply {
+                streamedReply.syncCurrentVersion()
                 sessions[i].messages[j] = streamedReply
             }
             streamedReply = nil
@@ -941,7 +1025,8 @@ import CryptoKit
         }
         if let i = sessions.firstIndex(where: { $0.id == buffer.sessionID }),
            let j = sessions[i].messages.lastIndex(where: { $0.id == buffer.replyID }),
-           let streamedReply {
+           var streamedReply {
+            streamedReply.syncCurrentVersion()
             sessions[i].messages[j] = streamedReply
         }
         let expired = streamTask
@@ -1035,6 +1120,7 @@ import CryptoKit
         // Mutate only one assistant value. No nested sessions/messages COW,
         // updatedAt changes or sidebar ordering work on each publication.
         edit(&streamedReply!)
+        streamedReply?.syncCurrentVersion()
         transcriptRevision &+= 1
     }
 

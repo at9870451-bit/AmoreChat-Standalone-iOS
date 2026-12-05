@@ -23,25 +23,19 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.5.34"
-        CURRENT_PROJECT_VERSION: "46"
+        MARKETING_VERSION: "0.5.35"
+        CURRENT_PROJECT_VERSION: "47"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
     info:
       path: AmoreChat/Info.plist
       properties:
         CFBundleDisplayName: AmoreChat
-        BackendBaseURL: http://www.daykai.asia
+        BackendBaseURL: https://ww.uc0.cn
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
           - app.amorechat.standalone.refresh
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
-          NSExceptionDomains:
-            daykai.asia:
-              NSIncludesSubdomains: true
-              NSExceptionAllowsInsecureHTTPLoads: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}

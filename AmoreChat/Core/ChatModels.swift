@@ -85,6 +85,18 @@ struct SkillInjectionReceipt: Codable, Identifiable, Sendable, Equatable {
     }
 }
 
+/// One selectable answer/edit version. Kept inside ChatMessage so old archives
+/// decode unchanged (the whole property is optional and absent there).
+struct ChatMessageVersion: Codable, Sendable, Equatable {
+    var content: String
+    var reasoning: String?
+    var reasoningDuration: TimeInterval? = nil
+    var sources: [WebSource]? = nil
+    var status: MessageStatus
+    var failureReason: MessageFailureReason? = nil
+    var createdAt: Date
+}
+
 struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let role: ChatRole
@@ -101,6 +113,10 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     let createdAt: Date
     var status: MessageStatus
     var failureReason: MessageFailureReason? = nil
+    /// All versions of this message in chronological order, including the one
+    /// currently shown. nil means a legacy single version.
+    var versions: [ChatMessageVersion]? = nil
+    var versionIndex: Int? = nil
 
     init(id: UUID = UUID(), role: ChatRole, content: String,
          reasoning: String? = nil, thinkingRequested: Bool? = nil,
@@ -110,6 +126,54 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
         self.reasoning = reasoning; self.thinkingRequested = thinkingRequested
         self.attachments = attachments
         self.createdAt = createdAt; self.status = status
+    }
+
+    var versionCount: Int { max(versions?.count ?? 1, 1) }
+
+    var currentVersionIndex: Int {
+        guard let versions, !versions.isEmpty else { return 0 }
+        return min(max(versionIndex ?? versions.count - 1, 0), versions.count - 1)
+    }
+
+    /// Snapshot the live fields into the selected version slot.
+    mutating func syncCurrentVersion() {
+        guard var versions, !versions.isEmpty else { return }
+        let index = min(max(versionIndex ?? versions.count - 1, 0), versions.count - 1)
+        versions[index] = ChatMessageVersion(content: content, reasoning: reasoning,
+                                             reasoningDuration: reasoningDuration,
+                                             sources: sources, status: status,
+                                             failureReason: failureReason, createdAt: createdAt)
+        self.versions = versions
+        self.versionIndex = index
+    }
+
+    /// Append a snapshot of the current fields as a new selected version.
+    mutating func pushCurrentVersion() {
+        var versions = versions ?? [ChatMessageVersion(content: content, reasoning: reasoning,
+                                                        reasoningDuration: reasoningDuration,
+                                                        sources: sources, status: status,
+                                                        failureReason: failureReason, createdAt: createdAt)]
+        versions.append(ChatMessageVersion(content: content, reasoning: reasoning,
+                                           reasoningDuration: reasoningDuration,
+                                           sources: sources, status: status,
+                                           failureReason: failureReason, createdAt: createdAt))
+        self.versions = versions
+        self.versionIndex = versions.count - 1
+    }
+
+    /// Switch the visible content to another version. Returns false for a bad index.
+    @discardableResult
+    mutating func selectVersion(_ index: Int) -> Bool {
+        guard let versions, versions.indices.contains(index) else { return false }
+        let version = versions[index]
+        content = version.content
+        reasoning = version.reasoning
+        reasoningDuration = version.reasoningDuration
+        sources = version.sources
+        status = version.status
+        failureReason = version.failureReason
+        versionIndex = index
+        return true
     }
 }
 

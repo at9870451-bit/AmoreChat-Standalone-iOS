@@ -240,6 +240,8 @@ private struct MessageHost: View {
                    onContinue: { controller.continueResponse(message.id) },
                    onReexecute: { controller.reexecuteMessage(message.id) },
                    onEdit: { controller.editUserMessage(message.id, content: $0) },
+                   onEditAndRegenerate: { controller.editAndRegenerate(message.id, content: $0) },
+                   onSelectVersion: { controller.selectMessageVersion(message.id, index: $0) },
                    canRegenerate: isLast && controller.backendReady && !controller.isGenerating
                        && message.role == .assistant,
                    showContinue: isLast && message.role == .assistant && message.status == .failed,
@@ -268,6 +270,8 @@ private struct MessageRow: View, Equatable {
     let onContinue: () -> Void
     let onReexecute: () -> Void
     let onEdit: (String) -> Void
+    let onEditAndRegenerate: (String) -> Void
+    let onSelectVersion: (Int) -> Void
     let canRegenerate: Bool
     let showContinue: Bool
     let canContinue: Bool
@@ -376,6 +380,9 @@ private struct MessageRow: View, Equatable {
                 if !isUser, let sources = message.sources, !sources.isEmpty {
                     WebSourcesChip(sources: sources)
                 }
+                if !isUser, message.versionCount > 1, message.status != .streaming {
+                    versionPager
+                }
                 if !isUser, message.status == .failed {
                     recoveryActions
                 }
@@ -427,9 +434,23 @@ private struct MessageRow: View, Equatable {
         }
         .sheet(isPresented: $showEdit) {
             NavigationStack {
-                TextEditor(text: $editDraft)
-                    .font(.body)
+                VStack(spacing: 0) {
+                    TextEditor(text: $editDraft)
+                        .font(.body)
+                        .padding(12)
+                    Button {
+                        let value = editDraft
+                        showEdit = false
+                        onEditAndRegenerate(value)
+                    } label: {
+                        Label("保存并重新生成", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(.borderedProminent)
                     .padding(12)
+                    .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("message.editRegenerate")
+                }
                     .navigationTitle("编辑消息")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("取消") { showEdit = false } }
@@ -448,6 +469,26 @@ private struct MessageRow: View, Equatable {
             Button("删除后续消息", role: .destructive, action: onDeleteFrom)
             Button("取消", role: .cancel) {}
         } message: { Text("为了保持上下文一致，将从此处截断本机历史，无法撤销。") }
+    }
+
+    private var versionPager: some View {
+        HStack(spacing: 10) {
+            Button { onSelectVersion(message.currentVersionIndex - 1) } label: {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(message.currentVersionIndex <= 0)
+            .accessibilityLabel("上一个版本")
+            Text("版本 \(message.currentVersionIndex + 1)/\(message.versionCount)")
+                .font(.caption).monospacedDigit()
+            Button { onSelectVersion(message.currentVersionIndex + 1) } label: {
+                Image(systemName: "chevron.right")
+            }
+            .disabled(message.currentVersionIndex >= message.versionCount - 1)
+            .accessibilityLabel("下一个版本")
+        }
+        .foregroundStyle(ChatTheme.muted)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("message.versionPager")
     }
 
     private var recoveryActions: some View {
