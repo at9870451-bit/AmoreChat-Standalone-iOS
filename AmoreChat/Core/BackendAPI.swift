@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 
 enum BackendConfig {
     private static let originLock = NSLock()
@@ -314,7 +315,8 @@ actor BackendClient {
 
     func register(username: String, password: String, inviteCode: String) async throws -> BackendAuthResponse {
         try await send("/api/v1/auth/register", method: "POST",
-                       body: ["username": username, "password": password, "inviteCode": inviteCode],
+                       body: ["username": username, "password": password, "inviteCode": inviteCode,
+                              "deviceId": UIDevice.current.identifierForVendor?.uuidString ?? ""],
                        token: nil, as: BackendAuthResponse.self)
     }
 
