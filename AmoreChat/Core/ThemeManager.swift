@@ -5,10 +5,12 @@ import os
 /// Global, observable theme state. The chat, composer, bubbles and chrome read
 /// tokens from here through `ChatTheme`, so switching a theme re-renders only
 /// the views that depend on those tokens — no restart, no session reload.
-@MainActor
+/// Observable theme state. Reads happen while rendering SwiftUI on the main
+/// actor; every mutation entry point below is `@MainActor` so the snapshot can
+/// never be written from a background thread.
 @Observable
 final class ThemeManager {
-    static let shared = ThemeManager()
+    @MainActor static let shared = ThemeManager()
 
     private static let cacheKey = "standalone.theme.config.v1"
     private static let metaKey = "standalone.theme.meta.v1"
