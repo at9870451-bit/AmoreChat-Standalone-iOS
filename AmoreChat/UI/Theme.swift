@@ -78,36 +78,36 @@ enum ChatTheme {
         })
     }
 
-    static var canvasUIColor: UIColor { Default.canvasUIColor }
-    static var canvas: Color { themed(.canvas, Default.canvasUIColor) }
+    @MainActor static var canvasUIColor: UIColor { Default.canvasUIColor }
+    @MainActor static var canvas: Color { themed(.canvas, Default.canvasUIColor) }
 
     static var settingsBackgroundUIColor: UIColor { Default.settingsBackgroundUIColor }
-    static var settingsBackground: Color { Color(uiColor: settingsBackgroundUIColor) }
-    static var drawerPreview: Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+    @MainActor static var settingsBackground: Color { Color(uiColor: settingsBackgroundUIColor) }
+    @MainActor static var drawerPreview: Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(white: 0.116, alpha: 1) : UIColor(white: 0.959, alpha: 1) }) }
 
-    static var surface: Color { themed(.card, Default.surface) }
-    static var raised: Color { Default.raised }
-    static var text: Color { themed(.cardText, Color(uiColor: .label)) }
-    static var muted: Color { Color(uiColor: .secondaryLabel) }
-    static var line: Color { themed(.divider, Default.line) }
-    static var accent: Color { themed(.accent, Default.accent) }
-    static var thinkingBlue: Color { Default.thinkingBlue }
-    static var accentWash: Color { Default.accentWash }
-    static var danger: Color { Color(uiColor: .systemRed) }
-    static var radius: CGFloat {
+    @MainActor static var surface: Color { themed(.card, Default.surface) }
+    @MainActor static var raised: Color { Default.raised }
+    @MainActor static var text: Color { themed(.cardText, Color(uiColor: .label)) }
+    @MainActor static var muted: Color { Color(uiColor: .secondaryLabel) }
+    @MainActor static var line: Color { themed(.divider, Default.line) }
+    @MainActor static var accent: Color { themed(.accent, Default.accent) }
+    @MainActor static var thinkingBlue: Color { Default.thinkingBlue }
+    @MainActor static var accentWash: Color { Default.accentWash }
+    @MainActor static var danger: Color { Color(uiColor: .systemRed) }
+    @MainActor static var radius: CGFloat {
         ThemeManager.shared.hasCustomTheme ? ThemeManager.shared.bubbleRadius : 16
     }
 
     /// Resolves a remote token, keeping the UIKit value when it is absent/invalid.
-    private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {
+    @MainActor private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {
         let manager = ThemeManager.shared
         guard manager.hasCustomTheme else { return Color(uiColor: fallback) }
         let resolver = UIColor { _ in fallback }
         return manager.color(key, fallback: Color(uiColor: resolver))
     }
 
-    private static func themed(_ key: ThemeManager.TokenKey, _ fallback: Color) -> Color {
+    @MainActor private static func themed(_ key: ThemeManager.TokenKey, _ fallback: Color) -> Color {
         let manager = ThemeManager.shared
         guard manager.hasCustomTheme else { return fallback }
         return manager.color(key, fallback: fallback)

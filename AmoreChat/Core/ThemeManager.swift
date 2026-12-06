@@ -75,6 +75,43 @@ final class ThemeManager {
         case navigation, navigationText, card, cardText, divider
     }
 
+    // MARK: - Input bar tokens
+
+    var input: ThemeConfig.InputBar? { config.inputBar }
+
+    func inputColor(_ hex: String?, fallback: Color) -> Color { ThemeColor.parse(hex, fallback: fallback) }
+
+    var inputBackgroundColor: Color? {
+        guard hasCustomTheme, let raw = input?.bg else { return nil }
+        return ThemeColor.parse(raw, fallback: .clear)
+    }
+
+    var inputCornerRadius: CGFloat { CGFloat(input?.radius ?? 29) }
+    var inputBorderWidth: CGFloat { CGFloat(input?.borderWidth ?? 0.7) }
+    var inputBlur: Double { input?.blur ?? 0 }
+    var inputAlpha: Double { input?.alpha ?? 1 }
+    var inputHeight: CGFloat? { input?.height.map { CGFloat($0) } }
+    var inputPaddingX: CGFloat { CGFloat(input?.paddingX ?? 16) }
+    var inputPaddingY: CGFloat { CGFloat(input?.paddingY ?? 10) }
+    var inputFontSize: CGFloat? { input?.fontSize.map { CGFloat($0) } }
+    var inputCaretColor: Color? {
+        guard hasCustomTheme, let raw = input?.caret else { return nil }
+        return ThemeColor.parse(raw, fallback: .blue)
+    }
+
+    /// Button token lookup with fallback to the caller's default.
+    func control(_ name: String) -> ThemeConfig.InputBar.Control? {
+        hasCustomTheme ? input?.buttons?[name] : nil
+    }
+
+    func chipLabel(_ name: String) -> ThemeConfig.InputBar.Label? {
+        hasCustomTheme ? input?.labels?[name] : nil
+    }
+
+    func state(_ name: String) -> ThemeConfig.InputBar.State? {
+        hasCustomTheme ? input?.states?[name] : nil
+    }
+
     var bubbleRadius: CGFloat { CGFloat(config.userBubble?.radius ?? 18) }
     var assistantBubbleRadius: CGFloat { CGFloat(config.assistantBubble?.radius ?? 18) }
     var inputRadius: CGFloat { CGFloat(config.inputBar?.radius ?? 20) }

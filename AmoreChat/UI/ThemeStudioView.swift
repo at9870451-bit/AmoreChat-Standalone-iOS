@@ -141,19 +141,26 @@ struct ThemeStudioView: View {
                 colorRow("背景色", \.canvas)
             }
             group("我的气泡") {
-                colorRow("背景", \.userBubble)
-                colorRow("文字", \.userBubbleText)
+                colorRow("背景", \.userColor)
+                colorRow("文字", \.userTextColor)
                 sliderRow("圆角", value: $draft.userRadius, range: 0...32, suffix: "pt")
             }
             group("AI 气泡") {
-                colorRow("背景", \.assistantBubble)
-                colorRow("文字", \.assistantBubbleText)
+                colorRow("背景", \.assistantColor)
+                colorRow("文字", \.assistantTextColor)
                 sliderRow("圆角", value: $draft.assistantRadius, range: 0...32, suffix: "pt")
             }
-            group("输入栏") {
-                colorRow("背景", \.inputBar)
-                colorRow("文字", \.inputText)
-                sliderRow("圆角", value: $draft.inputRadius, range: 0...32, suffix: "pt")
+            group("输入框") {
+                colorRow("背景", \.inputColor)
+                colorRow("文字", \.inputTextColor)
+                colorRow("占位文字", \.inputPlaceholder)
+                colorRow("光标 / 强调", \.inputCaret)
+                colorRow("边框", \.inputBorder)
+                sliderRow("圆角", value: $draft.inputRadius, range: 0...36, suffix: "pt")
+                sliderRow("边框粗细", value: $draft.inputBorderWidth, range: 0...4, suffix: "pt")
+                sliderRow("透明度", value: $draft.inputAlpha, range: 0.2...1, suffix: "")
+                sliderRow("模糊程度", value: $draft.inputBlur, range: 0...40, suffix: "pt")
+                sliderRow("文字大小", value: $draft.inputFontSize, range: 12...22, suffix: "pt")
             }
             group("强调色") {
                 colorRow("按钮 / 强调", \.accent)
@@ -197,7 +204,7 @@ struct ThemeStudioView: View {
                 }
         }
         .padding(12)
-        .background(draft.canvasColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(draft.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -244,6 +251,13 @@ struct Draft {
     var assistantTextColor = Color.black
     var inputColor = Color.white
     var inputTextColor = Color.black
+    var inputPlaceholder = Color(white: 0.45)
+    var inputCaret = Color(red: 0.23, green: 0.39, blue: 0.84)
+    var inputBorder = Color(white: 0.8)
+    var inputBorderWidth: Double = 0.7
+    var inputAlpha: Double = 1
+    var inputBlur: Double = 0
+    var inputFontSize: Double = 16.5
     var accent = Color.blue
     var userRadius: Double = 18
     var assistantRadius: Double = 18
@@ -262,6 +276,13 @@ struct Draft {
         userRadius = config.userBubble?.radius ?? userRadius
         assistantRadius = config.assistantBubble?.radius ?? assistantRadius
         inputRadius = config.inputBar?.radius ?? inputRadius
+        inputPlaceholder = ThemeColor.parse(config.inputBar?.placeholder, fallback: inputPlaceholder)
+        inputCaret = ThemeColor.parse(config.inputBar?.caret, fallback: inputCaret)
+        inputBorder = ThemeColor.parse(config.inputBar?.borderColor, fallback: inputBorder)
+        inputBorderWidth = config.inputBar?.borderWidth ?? inputBorderWidth
+        inputAlpha = config.inputBar?.alpha ?? inputAlpha
+        inputBlur = config.inputBar?.blur ?? inputBlur
+        inputFontSize = config.inputBar?.fontSize ?? inputFontSize
     }
 
     /// Pushes the draft into ThemeManager so the whole app previews instantly.
@@ -275,7 +296,12 @@ struct Draft {
         cfg.background = .init(type: "color", color: canvas.hexString)
         cfg.userBubble = .init(bg: userColor.hexString, fg: userTextColor.hexString, radius: userRadius, alpha: 1)
         cfg.assistantBubble = .init(bg: assistantColor.hexString, fg: assistantTextColor.hexString, radius: assistantRadius, alpha: 1)
-        cfg.inputBar = .init(bg: inputColor.hexString, fg: inputTextColor.hexString, radius: inputRadius, alpha: 1)
+        cfg.inputBar = .init(bg: inputColor.hexString, fg: inputTextColor.hexString,
+                             placeholder: inputPlaceholder.hexString,
+                             borderColor: inputBorder.hexString, radius: inputRadius,
+                             alpha: inputAlpha, blur: inputBlur,
+                             borderWidth: inputBorderWidth, fontSize: inputFontSize,
+                             caret: inputCaret.hexString)
         cfg.buttons = .init(primaryBg: accent.hexString, primaryFg: "#FFFFFF", radius: 14, iconSize: 20)
         return cfg
     }

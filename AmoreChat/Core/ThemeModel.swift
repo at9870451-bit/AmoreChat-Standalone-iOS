@@ -61,6 +61,58 @@ struct ThemeConfig: Codable, Sendable, Equatable {
         var sendFg: String? = nil
         var voiceBg: String? = nil
         var voiceFg: String? = nil
+
+        // Extended input-bar theming (all optional, defaults keep the old look).
+        var imageUrl: String? = nil
+        var borderWidth: Double? = nil
+        var height: Double? = nil
+        var paddingX: Double? = nil
+        var paddingY: Double? = nil
+        var bottomInset: Double? = nil
+        var fontSize: Double? = nil
+        var fontWeight: String? = nil
+        var lineHeight: Double? = nil
+        var caret: String? = nil
+        var innerBg: String? = nil
+        var innerAlpha: Double? = nil
+        var buttons: [String: Control]? = nil
+        var labels: [String: Label]? = nil
+        var states: [String: State]? = nil
+
+        /// One functional button (attach / send / voice / call / thinking / search).
+        struct Control: Codable, Sendable, Equatable {
+            var icon: String? = nil
+            var bg: String? = nil
+            var size: Double? = nil
+            var minSize: Double? = nil
+            var radius: Double? = nil
+            var borderWidth: Double? = nil
+            var borderColor: String? = nil
+            var alpha: Double? = nil
+            var pressedAlpha: Double? = nil
+        }
+
+        /// Toggle chip such as 深度思考 / 智能搜索.
+        struct Label: Codable, Sendable, Equatable {
+            var bg: String? = nil
+            var onBg: String? = nil
+            var fg: String? = nil
+            var onFg: String? = nil
+            var icon: String? = nil
+            var onIcon: String? = nil
+            var radius: Double? = nil
+            var borderColor: String? = nil
+            var gap: Double? = nil
+            var alpha: Double? = nil
+        }
+
+        /// default / focus / typing / expanded / recording / sending.
+        struct State: Codable, Sendable, Equatable {
+            var bg: String? = nil
+            var borderColor: String? = nil
+            var alpha: Double? = nil
+            var shadow: Double? = nil
+        }
     }
 
     struct Buttons: Codable, Sendable, Equatable {
