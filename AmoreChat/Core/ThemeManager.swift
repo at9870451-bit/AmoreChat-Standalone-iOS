@@ -151,7 +151,7 @@ final class ThemeManager {
         return ThemeProtocol.decode(.object(doc))
     }
 
-    private lazy var builtInGallery: [ThemeSummary] = bundledThemes.keys.sorted(by: >).compactMap { id in
+    @ObservationIgnored private lazy var builtInGallery: [ThemeSummary] = bundledThemes.keys.sorted(by: >).compactMap { id in
         guard let code = bundledThemes[id], let (cfg, _) = preset(id) else { return nil }
         return ThemeSummary(id: id, code: code, name: cfg.themeName ?? code, category: code,
                             version: cfg.themeVersion ?? 1, previewUrl: cfg.assets?.preview)
