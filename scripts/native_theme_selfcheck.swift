@@ -3,7 +3,7 @@ import Foundation
 @main struct NativeThemeSelfcheck {
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
-        let source = Data(#"{"schema_version":1,"theme_name":"试验","future":{"kept":7},"user_bubble":{"bg":"#FFFF00","radius":false},"input_bar":{"radius":"bad","fontSize":18,"alpha":4,"buttons":{"attach":{"glyph":"heart","future":6}}}}"#.utf8)
+        let source = Data(#"{"schema_version":1,"theme_name":"试验","future":{"kept":7},"user_bubble":{"bg":"\#FFFF00","radius":false},"input_bar":{"radius":"bad","fontSize":18,"alpha":4,"buttons":{"attach":{"glyph":"heart","future":6}}}}"#.utf8)
         let (config, normal) = try ThemeProtocol.decode(source)
         precondition(config.schemaVersion == 1 && config.inputBar?.fontSize == 18)
         precondition(config.inputBar?.radius == nil && config.inputBar?.alpha == nil)
