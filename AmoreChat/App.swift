@@ -18,8 +18,8 @@ struct AmoreChatStandaloneApp: App {
                 .task {
                     // Theme tokens are cached locally and applied before any network
                     // call, so the first frame already matches the user's theme.
-                    theme.bind { [auth] in auth.currentAccessToken }
-                    theme.start()
+                    theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
+                    await theme.start()
                 }
         }
     }

@@ -285,6 +285,19 @@ private struct BackendErrorEnvelope: Decodable {
     let error: Detail
 }
 
+private struct ThemeApplyRequest: Encodable {
+    let themeId: Int64?
+    enum CodingKeys: String, CodingKey { case themeId }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let themeId { try c.encode(themeId, forKey: .themeId) } else { try c.encodeNil(forKey: .themeId) }
+    }
+}
+
+private struct ThemeCustomRequest: Encodable {
+    let config: ThemeJSONValue
+}
+
 private struct BackendEmpty: Codable {}
 
 private struct MembershipOrderRequest: Encodable {
@@ -307,6 +320,34 @@ actor BackendClient {
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         self.session = session ?? URLSession(configuration: config, delegate: ModelNoRedirect.shared, delegateQueue: nil)
+    }
+
+    func themes(token: String?) async throws -> [ThemeSummary] {
+        try await send("/api/v1/themes", method: "GET", token: token, as: [ThemeSummary].self)
+    }
+
+    func favoriteThemes(token: String) async throws -> [ThemeSummary] {
+        try await send("/api/v1/user/themes/favorites", method: "GET", token: token, as: [ThemeSummary].self)
+    }
+
+    func userTheme(token: String) async throws -> ThemeJSONValue {
+        try await send("/api/v1/user/theme", method: "GET", token: token, as: ThemeJSONValue.self)
+    }
+
+    func themeConfiguration(id: Int64, token: String?) async throws -> ThemeJSONValue {
+        try await send("/api/v1/themes/\(id)/config", method: "GET", token: token, as: ThemeJSONValue.self)
+    }
+
+    func applyTheme(_ id: Int64?, token: String) async throws {
+        _ = try await send("/api/v1/user/theme", method: "POST", body: ThemeApplyRequest(themeId: id), token: token, as: BackendEmpty.self)
+    }
+
+    func saveCustomTheme(_ config: ThemeJSONValue, token: String) async throws {
+        _ = try await send("/api/v1/user/theme/custom", method: "POST", body: ThemeCustomRequest(config: config), token: token, as: BackendEmpty.self)
+    }
+
+    func toggleThemeFavorite(id: Int64, token: String) async throws {
+        _ = try await send("/api/v1/user/themes/\(id)/favorite", method: "POST", token: token, as: BackendEmpty.self)
     }
 
     func login(username: String, password: String) async throws -> BackendAuthResponse {

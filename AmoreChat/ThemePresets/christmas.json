@@ -1,0 +1,388 @@
+{
+  "schema_version": 1,
+  "theme_name": "圣诞夜 🎄",
+  "theme_version": 2,
+  "theme_category": "christmas",
+  "background": {
+    "type": "image",
+    "color": "#0C2127",
+    "imageUrl": "/theme-presets/christmas-background.png",
+    "fit": "fill",
+    "scale": 1,
+    "cropX": 0.5,
+    "cropY": 0.5,
+    "alpha": 1,
+    "overlayAlpha": 0.06,
+    "perPage": {
+      "sidebar": {
+        "type": "color",
+        "color": "#0E3030"
+      },
+      "settings": {
+        "type": "color",
+        "color": "#0C2127"
+      }
+    }
+  },
+  "user_bubble": {
+    "bg": "#C62B3A",
+    "fg": "#FFFFFF",
+    "radius": 20,
+    "alpha": 1,
+    "borderWidth": 1,
+    "borderColor": "#F2D9A0",
+    "fontSize": 16.5,
+    "fontWeight": "regular",
+    "paddingX": 13,
+    "paddingY": 9,
+    "maxWidthRatio": 0.78,
+    "shadow": 3,
+    "shadowColor": "#00000062"
+  },
+  "assistant_bubble": {
+    "bg": "#12352F",
+    "fg": "#E9F5EE",
+    "radius": 20,
+    "alpha": 1,
+    "borderWidth": 1,
+    "borderColor": "#2E7D5B",
+    "fontSize": 16.5,
+    "fontWeight": "regular",
+    "paddingX": 13,
+    "paddingY": 9,
+    "maxWidthRatio": 0.91,
+    "shadow": 3,
+    "shadowColor": "#00000062"
+  },
+  "input_bar": {
+    "bg": "#0E3030",
+    "fg": "#F3FAF5",
+    "placeholder": "#BFD8CC",
+    "borderColor": "#569888",
+    "radius": 24,
+    "alpha": 0.97,
+    "blur": 14,
+    "borderWidth": 1,
+    "sendBg": "#C62B3A",
+    "sendFg": "#FFFFFF",
+    "voiceBg": "#0E3030",
+    "voiceFg": "#F3FAF5",
+    "caret": "#F2D9A0",
+    "fontSize": 16.5,
+    "buttons": {
+      "attach": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "send": {
+        "bg": "#C62B3A",
+        "icon": "#FFFFFF",
+        "iconSize": 17,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "voice": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "call": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "thinking": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "search": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "image": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      },
+      "file": {
+        "bg": "#0C2127",
+        "icon": "#F3FAF5",
+        "iconSize": 19,
+        "minSize": 44,
+        "radius": 15,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#235B70",
+          "icon": "#F3FAF5",
+          "alpha": 0.88
+        },
+        "disabled": {
+          "bg": "#0E3030",
+          "icon": "#BFD8CC",
+          "alpha": 0.48
+        }
+      }
+    },
+    "labels": {
+      "thinking": {
+        "bg": "#0C2127",
+        "onBg": "#C62B3A",
+        "fg": "#BFD8CC",
+        "onFg": "#FFFFFF",
+        "icon": "#BFD8CC",
+        "onIcon": "#F2D9A0",
+        "radius": 16,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "gap": 6,
+        "alpha": 1
+      },
+      "search": {
+        "bg": "#0C2127",
+        "onBg": "#235B70",
+        "fg": "#BFD8CC",
+        "onFg": "#FFFFFF",
+        "icon": "#BFD8CC",
+        "onIcon": "#F2D9A0",
+        "radius": 16,
+        "borderColor": "#569888",
+        "borderWidth": 0.8,
+        "gap": 6,
+        "alpha": 1
+      }
+    },
+    "states": {
+      "default": {
+        "borderColor": "#569888"
+      },
+      "focus": {
+        "borderColor": "#F2D9A0",
+        "borderWidth": 1.4
+      },
+      "typing": {
+        "borderColor": "#F2D9A0"
+      },
+      "expanded": {
+        "radius": 20
+      },
+      "sending": {
+        "borderColor": "#F2D9A0",
+        "alpha": 0.94
+      },
+      "recording": {
+        "bg": "#C62B3A",
+        "borderColor": "#F2D9A0",
+        "shadowColor": "#C62B3A",
+        "shadow": 9
+      },
+      "keyboard": {
+        "bottomInset": 7
+      },
+      "call": {
+        "bg": "#235B70",
+        "borderColor": "#F2D9A0"
+      }
+    },
+    "innerBg": "#0C2127",
+    "innerAlpha": 0.4,
+    "shadow": 6,
+    "shadowColor": "#00000077",
+    "bottomInset": 10,
+    "paddingX": 13,
+    "paddingY": 9,
+    "glassAlpha": 0.98,
+    "height": 72,
+    "fontWeight": "regular",
+    "lineSpacing": 3
+  },
+  "buttons": {
+    "primaryBg": "#C62B3A",
+    "primaryFg": "#FFFFFF",
+    "radius": 14,
+    "iconSize": 20,
+    "floating": {
+      "bg": "#C62B3A",
+      "fg": "#F3FAF5",
+      "radius": 20,
+      "shadow": 3
+    }
+  },
+  "icons": {
+    "tint": "#F3FAF5",
+    "size": 20
+  },
+  "navigation": {
+    "bg": "#0C2127",
+    "fg": "#F3FAF5",
+    "blur": 14,
+    "divider": "#569888",
+    "titleSize": 17,
+    "drawer": {
+      "bg": "#0E3030",
+      "fg": "#F3FAF5"
+    },
+    "bottom": {
+      "bg": "#0E3030",
+      "fg": "#F3FAF5"
+    }
+  },
+  "cards": {
+    "bg": "#0E3030",
+    "fg": "#F3FAF5",
+    "radius": 16,
+    "borderColor": "#569888",
+    "borderWidth": 1,
+    "shadow": 2,
+    "shadowColor": "#00000042",
+    "actionBar": {
+      "bg": "#0C2127",
+      "fg": "#BFD8CC",
+      "radius": 8
+    },
+    "avatar": {
+      "bg": "#C62B3A",
+      "fg": "#F3FAF5",
+      "radius": 16
+    }
+  },
+  "typography": {
+    "titleSize": 22,
+    "bodySize": 16,
+    "captionSize": 12,
+    "lineHeight": 1.28,
+    "fg": "#F3FAF5",
+    "muted": "#BFD8CC",
+    "fontFamily": "sans-serif"
+  },
+  "glass_effect": {
+    "enabled": true,
+    "blur": 14,
+    "tint": "#0C2127",
+    "alpha": 0.88
+  },
+  "animations": {
+    "snow": {
+      "enabled": true,
+      "density": 34,
+      "speed": 1.0
+    },
+    "splash": {
+      "enabled": true,
+      "festival": "christmas",
+      "imageUrl": "/theme-presets/christmas-splash.png"
+    }
+  },
+  "assets": {
+    "background": "/theme-presets/christmas-background.png",
+    "preview": "/theme-presets/christmas-cover.png",
+    "splash": "/theme-presets/christmas-splash.png"
+  }
+}
