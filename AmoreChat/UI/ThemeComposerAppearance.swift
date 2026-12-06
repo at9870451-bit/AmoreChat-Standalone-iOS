@@ -67,14 +67,8 @@ struct ThemeComposerAppearance {
         return ZStack {
             if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
             shape.fill(fill.opacity(alpha * glass))
-            if let url = ThemeProtocol.imageURL(original?.imageUrl ?? navigation?.imageUrl) {
-                GeometryReader { geo in
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height)
-                        }
-                    }
-                }.opacity(alpha * glass).blur(radius: CGFloat(blur))
+            if let reference = original?.imageUrl ?? navigation?.imageUrl {
+                ThemeImageLayer(raw: reference, bundledName: nil, fit: false, alpha: alpha * glass, blur: CGFloat(blur))
             }
         }
         .clipShape(shape)

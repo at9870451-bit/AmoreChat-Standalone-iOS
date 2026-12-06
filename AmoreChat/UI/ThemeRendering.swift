@@ -5,10 +5,11 @@ import UIKit
 /// inherit the account's bearer token, photos, or conversation content.
 struct ThemeCanvas: View {
     var page = "chat"
+    var preview: ThemeConfig? = nil
     private var manager: ThemeManager { ThemeManager.shared }
 
     var body: some View {
-        let root = manager.config.background
+        let root = (preview ?? manager.config).background
         let background = root?.perPage?[page] ?? root
         ZStack {
             ThemeColor.parse(ThemeProtocol.validColor(background?.color) ? background?.color : nil,
@@ -39,7 +40,7 @@ struct ThemeCanvas: View {
     }
 }
 
-private struct ThemeImageLayer: View {
+struct ThemeImageLayer: View {
     let raw: String?
     let bundledName: String?
     let fit: Bool
@@ -110,10 +111,16 @@ struct ThemedMessageBubbleStyle: ViewModifier {
             .padding(.horizontal, CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
             .padding(.vertical, CGFloat(ThemeProtocol.clamped(bubble?.paddingY, 0...48, fallback: isUser ? 11 : 0)))
             .background {
-                if ThemeProtocol.validColor(bubble?.bg) {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(ThemeColor.parse(bubble?.bg, fallback: .clear)
-                            .opacity(ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)))
+                let alpha = ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)
+                ZStack {
+                    if ThemeProtocol.validColor(bubble?.bg) {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(ThemeColor.parse(bubble?.bg, fallback: .clear).opacity(alpha))
+                    }
+                    if let image = bubble?.imageUrl {
+                        ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: alpha, blur: 0)
+                            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    }
                 }
             }
             .overlay {

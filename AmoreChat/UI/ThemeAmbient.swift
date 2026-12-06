@@ -6,12 +6,15 @@ import SwiftUI
 /// user asked for reduced motion.
 struct ThemeAmbientOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    var preview: ThemeConfig.Animations? = nil
+    private var effect: ThemeConfig.Animations? { preview ?? ThemeManager.shared.animations }
 
     private var snowEnabled: Bool {
-        !reduceMotion && (ThemeManager.shared.animations?.snow?.enabled ?? false)
+        !reduceMotion && scenePhase == .active && (effect?.snow?.enabled ?? false)
     }
     private var fireworksEnabled: Bool {
-        !reduceMotion && (ThemeManager.shared.animations?.fireworks?.enabled ?? false)
+        !reduceMotion && scenePhase == .active && (effect?.fireworks?.enabled ?? false)
     }
 
     var body: some View {
@@ -30,8 +33,8 @@ struct ThemeAmbientOverlay: View {
     }
 
     private func drawSnow(_ context: inout GraphicsContext, size: CGSize, time t: TimeInterval) {
-        let count = Int(ThemeManager.shared.animations?.snow?.density ?? 30).clamped(to: 6...80)
-        let speed = ThemeManager.shared.animations?.snow?.speed ?? 1
+        let count = Int(ThemeProtocol.clamped(effect?.snow?.density, 1...48, fallback: 30))
+        let speed = ThemeProtocol.clamped(effect?.snow?.speed, 0.25...3, fallback: 1)
         for i in 0..<count {
             // Deterministic pseudo-random layout: no per-frame allocation.
             let seed = Double(i) * 12.9898
@@ -46,13 +49,14 @@ struct ThemeAmbientOverlay: View {
     }
 
     private func drawFireworks(_ context: inout GraphicsContext, size: CGSize, time t: TimeInterval) {
-        let bursts = Int(ThemeManager.shared.animations?.fireworks?.density ?? 10).clamped(to: 3...20)
+        let bursts = min(7, Int(ThemeProtocol.clamped(effect?.fireworks?.density, 1...48, fallback: 12)))
+        let speed = ThemeProtocol.clamped(effect?.fireworks?.speed, 0.25...3, fallback: 1)
         let gold = Color(red: 0.91, green: 0.72, blue: 0.35)
         let red = Color(red: 0.78, green: 0.06, blue: 0.18)
         for b in 0..<bursts {
             let cycle = 3.2
             let offset = Double(b) * 0.73
-            let phase = ((time + offset).truncatingRemainder(dividingBy: cycle)) / cycle
+            let phase = ((t * speed + offset).truncatingRemainder(dividingBy: cycle)) / cycle
             let originX = (sin(Double(b) * 7.31) * 0.5 + 0.5) * size.width
             let originY = (cos(Double(b) * 3.17) * 0.5 + 0.5) * size.height * 0.55
             let radius = phase * 90

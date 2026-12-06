@@ -14,6 +14,12 @@ struct ChatHeaderView: View {
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 16
 
     var body: some View {
+        let config = ThemeManager.shared.config
+        let nav = config.navigation
+        let bg = ThemeComposerAppearance.color(nav?.bg, .clear)
+        let fg = ThemeComposerAppearance.color(nav?.fg, ChatTheme.text)
+        let tint = ThemeComposerAppearance.color(config.icons?.tint, fg)
+        let titleSize = CGFloat(ThemeProtocol.clamped(nav?.titleSize, 10...36, fallback: Double(headerTitleSize)))
         HStack(spacing: 12) {
             Button { onSidebar() } label: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -31,7 +37,7 @@ struct ChatHeaderView: View {
             if !controller.storedMessages.isEmpty {
                 Button { onModels() } label: {
                     Text(controller.sessions.first(where: { $0.id == controller.currentID })?.title ?? "新对话")
-                        .font(.system(size: headerTitleSize, weight: .regular)).lineLimit(1)
+                        .font(.system(size: titleSize, weight: .regular)).foregroundStyle(fg).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -71,9 +77,15 @@ struct ChatHeaderView: View {
             .background(ChatTheme.surface, in: Capsule())
             .overlay { Capsule().strokeBorder(ChatTheme.line.opacity(0.68), lineWidth: 0.5).allowsHitTesting(false) }
         }
-        .foregroundStyle(ChatTheme.text)
+        .foregroundStyle(tint)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
+        .background(bg)
+        .overlay(alignment: .bottom) {
+            if ThemeProtocol.validColor(nav?.divider) {
+                ThemeComposerAppearance.color(nav?.divider, ChatTheme.line).frame(height: 0.5).allowsHitTesting(false)
+            }
+        }
     }
 }

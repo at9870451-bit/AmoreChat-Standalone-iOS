@@ -57,6 +57,14 @@ struct BackendGateView: View {
         }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
+            if scenePhase == .active && !auth.isTestMode { await ThemeManager.shared.start() }
+        }
+        .task(id: scenePhase == .active && !auth.isTestMode ? auth.sessionRevision : nil) {
+            guard scenePhase == .active, !auth.isTestMode else { return }
+            while !Task.isCancelled {
+                await ThemeManager.shared.start()
+                try? await Task.sleep(for: .seconds(90))
+            }
         }
         .fullScreenCover(isPresented: avatarSetupPresented) {
             AvatarSetupView(isInitialSetup: true)

@@ -100,6 +100,14 @@ enum ThemeProtocol {
         return (try JSONDecoder().decode(ThemeConfig.self, from: bytes), safe)
     }
 
+    static func wire(_ source: ThemeJSONValue) -> ThemeJSONValue {
+        guard var root = source.dictionary else { return source }
+        for (snake, camel) in aliases where ["schema", "theme", "user_bubble", "assistant_bubble", "input_bar", "glass_effect"].contains(where: { snake.hasPrefix($0) }) {
+            if let value = root.removeValue(forKey: camel) { root[snake] = value }
+        }
+        return .object(root)
+    }
+
     static func decode(_ source: ThemeJSONValue) -> (ThemeConfig, ThemeJSONValue)? {
         guard let data = source.encoded() else { return nil }
         return try? decode(data)
@@ -118,6 +126,20 @@ enum ThemeProtocol {
             }
         }
         return .object(result)
+    }
+
+    static func available(_ start: String?, _ end: String?, now: Date = Date()) -> Bool {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func parse(_ raw: String) -> Date? {
+            parser.formatOptions.insert(.withFractionalSeconds)
+            if let date = parser.date(from: raw) { return date }
+            parser.formatOptions.remove(.withFractionalSeconds)
+            return parser.date(from: raw)
+        }
+        if let start, let date = parse(start), date > now { return false }
+        if let end, let date = parse(end), date <= now { return false }
+        return true
     }
 
     static func validColor(_ value: String?) -> Bool {

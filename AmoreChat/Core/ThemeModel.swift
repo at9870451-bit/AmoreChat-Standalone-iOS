@@ -258,6 +258,18 @@ struct ThemeSummary: Codable, Identifiable, Sendable, Equatable {
     let endAt: String?
     let official: Bool
 
+    init(id: Int64, code: String, name: String, category: String, version: Int, previewUrl: String?) {
+        self.id = id; self.code = code; self.name = name; self.category = category
+        self.version = version; self.previewUrl = previewUrl
+        self.status = "PUBLISHED"; self.schemaVersion = 1; self.official = true
+        self.startAt = nil; self.endAt = nil
+    }
+
+    var scheduled: Bool {
+        official && ["christmas", "spring", "festival", "valentine", "summer"].contains(category) &&
+        startAt != nil && endAt != nil && ThemeProtocol.available(startAt, endAt)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, code, name, category, status, version, schemaVersion, previewUrl, startAt, endAt, official
     }

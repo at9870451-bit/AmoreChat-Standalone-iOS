@@ -343,7 +343,28 @@ actor BackendClient {
     }
 
     func saveCustomTheme(_ config: ThemeJSONValue, token: String) async throws {
-        _ = try await send("/api/v1/user/theme/custom", method: "POST", body: ThemeCustomRequest(config: config), token: token, as: BackendEmpty.self)
+        _ = try await send("/api/v1/user/theme/custom", method: "POST", body: ThemeCustomRequest(config: ThemeProtocol.wire(config)), token: token, as: BackendEmpty.self)
+    }
+
+    func uploadThemeImage(_ jpeg: Data, token: String) async throws -> String {
+        guard !jpeg.isEmpty, jpeg.count <= 16 * 1024 * 1024 else { throw BackendError.invalidResponse }
+        await BackendConfig.prepareOrigin()
+        let url = BackendConfig.apiURL("/api/v1/user/themes/upload")
+        let boundary = "Theme-\(UUID().uuidString)"
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"theme.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
+        body.append(jpeg)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.upload(for: request, from: body)
+        struct Uploaded: Decodable { let url: String }
+        guard let http = response as? HTTPURLResponse, http.url == url,
+              (200..<300).contains(http.statusCode), data.count <= 4096,
+              let result = try? JSONDecoder().decode(Uploaded.self, from: data),
+              ThemeProtocol.imageURL(result.url) != nil else { throw BackendError.invalidResponse }
+        return result.url
     }
 
     func toggleThemeFavorite(id: Int64, token: String) async throws {

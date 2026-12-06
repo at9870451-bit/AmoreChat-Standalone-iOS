@@ -14,6 +14,9 @@ final class ThemeManager {
     private let log = Logger(subsystem: "app.amorechat.standalone", category: "theme")
     private var sourceDocument: ThemeJSONValue?
     private var previewing = false
+    private var automatic = false
+    private var localOnly = false
+    private let bundledThemes: [Int64: String] = [-1:"christmas", -2:"spring"]
     private var revision: UInt64 = 0
 
     private(set) var config: ThemeConfig = .default
@@ -37,7 +40,7 @@ final class ThemeManager {
         guard accountID != next else { return }
         accountID = next
         revision &+= 1
-        gallery = []
+        gallery = builtInGallery
         favorites = []
         syncing = false
         lastError = nil
@@ -52,9 +55,12 @@ final class ThemeManager {
 
     private func restore() {
         let defaults = UserDefaults.standard
+        localOnly = defaults.bool(forKey: cacheAccountKey + ".local")
+        automatic = defaults.bool(forKey: cacheAccountKey + ".automatic")
         if let data = defaults.data(forKey: cacheAccountKey),
            let document = ThemeJSONValue.parse(data),
-           let (decoded, safe) = ThemeProtocol.decode(document) {
+           let (decoded, safe) = ThemeProtocol.decode(document),
+           ThemeProtocol.available(decoded.themeStartTime, decoded.themeEndTime) {
             config = decoded
             sourceDocument = safe
             appliedThemeId = decoded.themeId
@@ -71,6 +77,8 @@ final class ThemeManager {
     private func persist() {
         guard let data = sourceDocument?.encoded() else { return }
         UserDefaults.standard.set(data, forKey: cacheAccountKey)
+        UserDefaults.standard.set(localOnly, forKey: cacheAccountKey + ".local")
+        UserDefaults.standard.set(automatic, forKey: cacheAccountKey + ".automatic")
     }
 
     var hasCustomTheme: Bool { appliedThemeId != nil || config.themeName != nil }
@@ -133,12 +141,33 @@ final class ThemeManager {
     func chipLabel(_ name: String) -> ThemeConfig.InputBar.Label? { hasCustomTheme ? input?.labels?[name] : nil }
     func state(_ name: String) -> ThemeConfig.InputBar.State? { hasCustomTheme ? input?.states?[name] : nil }
 
+    private func preset(_ id: Int64) -> (ThemeConfig, ThemeJSONValue)? {
+        guard let code = bundledThemes[id],
+              let url = Bundle.main.url(forResource: code, withExtension: "json", subdirectory: "ThemePresets")
+                ?? Bundle.main.url(forResource: code, withExtension: "json"),
+              let data = try? Data(contentsOf: url), data.count < 64_000,
+              var doc = ThemeJSONValue.parse(data)?.dictionary else { return nil }
+        doc["themeId"] = .integer(id)
+        return ThemeProtocol.decode(.object(doc))
+    }
+
+    private lazy var builtInGallery: [ThemeSummary] = bundledThemes.keys.sorted(by: >).compactMap { id in
+        guard let code = bundledThemes[id], let (cfg, _) = preset(id) else { return nil }
+        return ThemeSummary(id: id, code: code, name: cfg.themeName ?? code, category: code,
+                            version: cfg.themeVersion ?? 1, previewUrl: cfg.assets?.preview)
+    }
+
+    private func mergeGallery(_ remote: [ThemeSummary]) -> [ThemeSummary] {
+        remote.filter { row in !builtInGallery.contains { $0.code == row.code && $0.version > row.version } }
+        + builtInGallery.filter { preset in !remote.contains { $0.code == preset.code && $0.version >= preset.version } }
+    }
+
     func refreshGallery() async {
         let requestRevision = revision
         do {
             let items = try await client.themes(token: nil)
             guard requestRevision == revision else { return }
-            gallery = items
+            gallery = mergeGallery(items)
             lastError = nil
         } catch { report(error) }
     }
@@ -156,29 +185,66 @@ final class ThemeManager {
 
     func refreshFromServer() async {
         selectAccount()
-        let owner = accountID
-        guard let token = tokenProvider() else { return }
-        let requestRevision = revision
+        if !ThemeProtocol.available(config.themeStartTime, config.themeEndTime) { clearPresentation() }
+        let owner = accountID, requestRevision = revision, token = tokenProvider()
+        guard !syncing else { return }
         syncing = true
-        defer { if requestRevision == revision { syncing = false } }
+        defer { if owner == accountID { syncing = false } }
         await refreshGallery()
         do {
-            let response = try await client.userTheme(token: token)
-            guard let payload = response.dictionary, let raw = payload["config"],
-                  owner == accountID, requestRevision == revision,
-                  tokenProvider() == token, accountProvider() == owner else { return }
-            guard let (decoded, document) = ThemeProtocol.decode(raw) else { throw BackendError.invalidResponse }
-            config = decoded
-            sourceDocument = document
-            previewing = false
-            appliedThemeId = Self.integer(payload["themeId"]) ?? decoded.themeId
-            appliedThemeName = Self.string(payload["themeName"]) ?? decoded.themeName
-            lastError = nil
-            persist()
+            let response: ThemeJSONValue?
+            if let token { response = try await client.userTheme(token: token) } else { response = nil }
+            guard owner == accountID, requestRevision == revision, tokenProvider() == token,
+                  accountProvider() == owner, !previewing, !localOnly, !Task.isCancelled else { return }
+            if let payload = response?.dictionary, let raw = payload["config"],
+               let (decoded, document) = ThemeProtocol.decode(raw), ThemeProtocol.available(decoded.themeStartTime, decoded.themeEndTime) {
+                automatic = false
+                assign(decoded, document, id: Self.integer(payload["themeId"]), name: Self.string(payload["themeName"]))
+            } else if response?.dictionary?["updatedAt"] != nil {
+                clearPresentation()
+            } else if config == .default || automatic {
+                if let row = gallery.first(where: { $0.id > 0 && $0.scheduled }) {
+                    let response = try await client.themeConfiguration(id: row.id, token: nil)
+                    guard owner == accountID, requestRevision == revision, !previewing, !localOnly else { return }
+                    if let raw = response.dictionary?["config"], let (decoded, document) = ThemeProtocol.decode(raw) {
+                        automatic = true
+                        assign(decoded, document, id: row.id, name: row.name)
+                    }
+                } else if automatic { clearPresentation() }
+            }
         } catch {
-            guard requestRevision == revision else { return }
+            guard requestRevision == revision, !Task.isCancelled else { return }
             report(error)
         }
+    }
+
+    private func assign(_ value: ThemeConfig, _ document: ThemeJSONValue, id: Int64? = nil, name: String? = nil) {
+        config = value; sourceDocument = document; previewing = false
+        appliedThemeId = id ?? value.themeId; appliedThemeName = name ?? value.themeName
+        lastError = nil; persist()
+    }
+
+    private func clearPresentation() {
+        config = .default; sourceDocument = nil; previewing = false; automatic = false; localOnly = false
+        appliedThemeId = nil; appliedThemeName = nil
+        let defaults = UserDefaults.standard
+        for suffix in ["", ".automatic", ".local"] { defaults.removeObject(forKey: cacheAccountKey + suffix) }
+    }
+
+    var draftDocument: ThemeJSONValue? {
+        UserDefaults.standard.data(forKey: cacheAccountKey + ".draft").flatMap(ThemeJSONValue.parse)
+    }
+    func saveDraft(_ document: ThemeJSONValue?) {
+        UserDefaults.standard.set(document?.encoded(), forKey: cacheAccountKey + ".draft")
+    }
+    var canUpload: Bool { tokenProvider() != nil }
+    func uploadImage(_ jpeg: Data) async throws -> String {
+        selectAccount()
+        guard let token = tokenProvider() else { throw BackendError.sessionUnavailable }
+        let owner = accountID
+        let url = try await client.uploadThemeImage(jpeg, token: token)
+        guard accountProvider() == owner else { throw BackendError.sessionUnavailable }
+        return url
     }
 
     private static func integer(_ value: ThemeJSONValue?) -> Int64? {
@@ -233,7 +299,12 @@ final class ThemeManager {
 
     func apply(themeId: Int64, name: String?) async {
         selectAccount()
-        guard let token = tokenProvider() else { lastError = "请先登录"; return }
+        if let (next, document) = preset(themeId) {
+            automatic = false; localOnly = true; revision &+= 1
+            assign(next, document, id: themeId, name: name)
+            return
+        }
+        let token = tokenProvider()
         syncing = true
         defer { syncing = false }
         let owner = accountID, requestRevision = revision
@@ -243,53 +314,42 @@ final class ThemeManager {
             guard let payload = response.dictionary,
                   let raw = payload["config"] ?? payload["theme"]?.dictionary?["config"],
                   let (next, document) = ThemeProtocol.decode(raw) else { throw BackendError.invalidResponse }
-            try await client.applyTheme(themeId, token: token)
+            if let token { try await client.applyTheme(themeId, token: token) }
             guard owner == accountID, requestRevision == revision, tokenProvider() == token else { return }
-            config = next
-            sourceDocument = document
-            previewing = false
-            appliedThemeId = themeId
-            appliedThemeName = name ?? Self.string(payload["name"]) ?? next.themeName
-            lastError = nil
-            persist()
+            automatic = false; localOnly = token == nil
+            assign(next, document, id: themeId, name: name ?? Self.string(payload["name"]))
         } catch { report(error) }
     }
 
     func applyCustom(_ draft: ThemeConfig) async {
-        let document = ThemeProtocol.merging(sourceDocument, Self.encode(draft))
-        guard let document else { lastError = "主题配置不可保存"; return }
-        config = draft
-        sourceDocument = document
-        previewing = false
-        guard let token = tokenProvider() else {
-            appliedThemeId = nil
-            appliedThemeName = draft.themeName ?? "本机草稿"
-            persist()
-            lastError = "未登录：已保存在本机"
-            return
-        }
-        let owner = accountID, requestRevision = revision
+        guard let document = ThemeProtocol.merging(sourceDocument, Self.encode(draft)) else { return }
+        _ = await applyDocument(document)
+    }
+
+    @discardableResult func applyDocument(_ document: ThemeJSONValue) async -> Bool {
+        selectAccount()
+        guard var raw = document.dictionary else { return false }
+        for key in ["theme_id", "themeId", "theme_start_time", "themeStartTime", "theme_end_time", "themeEndTime", "themeStatus", "theme_status"] { raw.removeValue(forKey: key) }
+        raw["themeCategory"] = .string("diy")
+        guard let (value, safe) = ThemeProtocol.decode(.object(raw)) else { return false }
+        let owner = accountID, token = tokenProvider()
+        revision &+= 1
+        let current = revision
         syncing = true
-        defer { if requestRevision == revision { syncing = false } }
-        do {
-            try await client.saveCustomTheme(document, token: token)
-            guard owner == accountID, requestRevision == revision, tokenProvider() == token else { return }
-            sourceDocument = document
-            previewing = false
-            appliedThemeId = nil
-            appliedThemeName = draft.themeName ?? "我的 DIY 主题"
-            lastError = nil
-            persist()
-        } catch {
-            guard requestRevision == revision else { return }
-            // Network failure retains and applies the locally saved draft.
-            sourceDocument = document
-            previewing = false
-            appliedThemeId = nil
-            appliedThemeName = draft.themeName ?? "本机草稿"
-            persist()
-            report(error)
+        defer { if current == revision { syncing = false } }
+        automatic = false
+        if let token {
+            do { try await client.saveCustomTheme(safe, token: token) }
+            catch {
+                guard accountProvider() == owner, current == revision, !Task.isCancelled else { return false }
+                localOnly = true; assign(value, safe); report(error); return false
+            }
         }
+        guard accountProvider() == owner, current == revision, !Task.isCancelled else { return false }
+        localOnly = token == nil
+        assign(value, safe)
+        saveDraft(nil)
+        return true
     }
 
     func resetToDefault() async {
@@ -299,12 +359,7 @@ final class ThemeManager {
             catch { report(error); return }
         }
         revision &+= 1
-        UserDefaults.standard.removeObject(forKey: cacheAccountKey)
-        config = .default
-        sourceDocument = nil
-        previewing = false
-        appliedThemeId = nil
-        appliedThemeName = nil
+        clearPresentation()
         syncing = false
     }
 
