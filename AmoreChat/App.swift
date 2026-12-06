@@ -44,6 +44,7 @@ struct BackendGateView: View {
         // Local chat, imports, settings and BYOK never depend on a CDN or an
         // account check. Server credentials remain optional and server-validated.
         RootView(controller: controller, speech: speech, reader: reader)
+        .overlay { ThemeAmbientOverlay() }
         .environment(auth)
         .task(id: scenePhase) {
             // A BGAppRefresh-only launch must not restore accounts or start auth

@@ -81,6 +81,9 @@ final class ThemeManager {
 
     var input: ThemeConfig.InputBar? { config.inputBar }
 
+    /// Ambient animation flags (snow / fireworks) from the active theme.
+    var animations: ThemeConfig.Animations? { hasCustomTheme ? config.animations : nil }
+
     func inputColor(_ hex: String?, fallback: Color) -> Color { ThemeColor.parse(hex, fallback: fallback) }
 
     var inputBackgroundColor: Color? {

@@ -1,0 +1,75 @@
+import SwiftUI
+
+/// Cheap, non-interactive ambient layer driven by the theme's `animations`
+/// block. Fixed particle counts and a 30fps timeline keep it from competing
+/// with the chat scroll; it renders nothing when the theme disables it or the
+/// user asked for reduced motion.
+struct ThemeAmbientOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var snowEnabled: Bool {
+        !reduceMotion && (ThemeManager.shared.animations?.snow?.enabled ?? false)
+    }
+    private var fireworksEnabled: Bool {
+        !reduceMotion && (ThemeManager.shared.animations?.fireworks?.enabled ?? false)
+    }
+
+    var body: some View {
+        if snowEnabled || fireworksEnabled {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
+                Canvas { context, size in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    if snowEnabled { drawSnow(&context, size: size, time: t) }
+                    if fireworksEnabled { drawFireworks(&context, size: size, time: t) }
+                }
+            }
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func drawSnow(_ context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let count = Int(ThemeManager.shared.animations?.snow?.density ?? 30).clamped(to: 6...80)
+        let speed = ThemeManager.shared.animations?.snow?.speed ?? 1
+        for i in 0..<count {
+            // Deterministic pseudo-random layout: no per-frame allocation.
+            let seed = Double(i) * 12.9898
+            let x = (sin(seed) * 0.5 + 0.5) * size.width
+            let phase = (t * 0.04 * speed + Double(i) * 0.137).truncatingRemainder(dividingBy: 1)
+            let y = phase * (size.height + 40) - 20
+            let radius = 1.4 + (Double(i % 3) * 0.9)
+            let opacity = 0.35 + 0.4 * (sin(t * 0.6 + seed).magnitude)
+            let rect = CGRect(x: x, y: y, width: radius * 2, height: radius * 2)
+            context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(opacity)))
+        }
+    }
+
+    private func drawFireworks(_ context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+        let bursts = Int(ThemeManager.shared.animations?.fireworks?.density ?? 10).clamped(to: 3...20)
+        let gold = Color(red: 0.91, green: 0.72, blue: 0.35)
+        let red = Color(red: 0.78, green: 0.06, blue: 0.18)
+        for b in 0..<bursts {
+            let cycle = 3.2
+            let offset = Double(b) * 0.73
+            let phase = ((time + offset).truncatingRemainder(dividingBy: cycle)) / cycle
+            let originX = (sin(Double(b) * 7.31) * 0.5 + 0.5) * size.width
+            let originY = (cos(Double(b) * 3.17) * 0.5 + 0.5) * size.height * 0.55
+            let radius = phase * 90
+            let alpha = max(0, 1 - phase) * 0.55
+            guard alpha > 0.02 else { continue }
+            let color = b % 2 == 0 ? gold : red
+            for spoke in 0..<8 {
+                let angle = Double(spoke) * .pi / 4 + Double(b)
+                let point = CGPoint(x: originX + cos(angle) * radius, y: originY + sin(angle) * radius)
+                var dot = Path(ellipseIn: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
+                dot.addEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
+                context.fill(dot, with: .color(color.opacity(alpha)))
+            }
+        }
+    }
+}
+
+private extension Int {
+    func clamped(to range: ClosedRange<Int>) -> Int { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
+}
