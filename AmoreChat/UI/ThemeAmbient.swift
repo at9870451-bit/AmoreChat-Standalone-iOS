@@ -29,7 +29,7 @@ struct ThemeAmbientOverlay: View {
         }
     }
 
-    private func drawSnow(_ context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+    private func drawSnow(_ context: inout GraphicsContext, size: CGSize, time t: TimeInterval) {
         let count = Int(ThemeManager.shared.animations?.snow?.density ?? 30).clamped(to: 6...80)
         let speed = ThemeManager.shared.animations?.snow?.speed ?? 1
         for i in 0..<count {
@@ -45,7 +45,7 @@ struct ThemeAmbientOverlay: View {
         }
     }
 
-    private func drawFireworks(_ context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+    private func drawFireworks(_ context: inout GraphicsContext, size: CGSize, time t: TimeInterval) {
         let bursts = Int(ThemeManager.shared.animations?.fireworks?.density ?? 10).clamped(to: 3...20)
         let gold = Color(red: 0.91, green: 0.72, blue: 0.35)
         let red = Color(red: 0.78, green: 0.06, blue: 0.18)
