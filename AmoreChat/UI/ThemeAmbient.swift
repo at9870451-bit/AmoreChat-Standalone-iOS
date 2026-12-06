@@ -52,7 +52,7 @@ struct ThemeAmbientOverlay: View {
         for b in 0..<bursts {
             let cycle = 3.2
             let offset = Double(b) * 0.73
-            let phase = ((t + offset).truncatingRemainder(dividingBy: cycle)) / cycle
+            let phase = ((time + offset).truncatingRemainder(dividingBy: cycle)) / cycle
             let originX = (sin(Double(b) * 7.31) * 0.5 + 0.5) * size.width
             let originY = (cos(Double(b) * 3.17) * 0.5 + 0.5) * size.height * 0.55
             let radius = phase * 90
