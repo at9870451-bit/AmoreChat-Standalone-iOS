@@ -110,8 +110,8 @@ struct ComposerView: View {
                                 if focused { onInputFocus() }
                             }
                             .onSubmit { sendMessage() }
-                            .font(.system(size: inputSize, weight: .regular))
-                            .tint(ComposerColors.blue)
+                            .font(.system(size: ThemeManager.shared.inputFontSize ?? inputSize, weight: .regular))
+                            .tint(ThemeManager.shared.inputCaretColor ?? ComposerColors.blue)
                             .foregroundStyle(ComposerColors.text)
                             .frame(minHeight: 44, alignment: .topLeading)
                             .accessibilityLabel("消息")
@@ -212,11 +212,22 @@ struct ComposerView: View {
         }
         // A floating, four-corner composer: keep a clear gutter above the home indicator.
         .background {
-            RoundedRectangle(cornerRadius: 29, style: .continuous)
+            let radius = ThemeManager.shared.inputCornerRadius
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(ComposerColors.card)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 29, style: .continuous)
-                        .strokeBorder(ComposerColors.cardBorder, lineWidth: 0.7)
+                    if let raw = ThemeManager.shared.input?.imageUrl, let url = URL(string: raw) {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Color.clear }
+                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                        .allowsHitTesting(false)
+                    }
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(ComposerColors.cardBorder,
+                                      lineWidth: ThemeManager.shared.inputBorderWidth)
                         .allowsHitTesting(false)
                 }
         }
@@ -554,19 +565,30 @@ private struct ModePressStyle: ButtonStyle {
 
 /// Dynamic colors keep the dark reference while remaining readable in light mode.
 private enum ComposerColors {
-    static let actionBlue = Color(red: 0.23, green: 0.39, blue: 0.84)
-    static let text = Color(uiColor: .label)
-    static let secondary = Color(uiColor: .secondaryLabel)
-    static let card = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.155, green: 0.155, blue: 0.16, alpha: 1)
-            : UIColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
-    })
-    static let cardBorder = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(white: 0.30, alpha: 1)
-            : UIColor(white: 0.80, alpha: 1)
-    })
+    private static var manager: ThemeManager { ThemeManager.shared }
+
+    static var actionBlue: Color { manager.inputCaretColor ?? Color(red: 0.23, green: 0.39, blue: 0.84) }
+    static var text: Color { manager.inputColor(manager.input?.fg, fallback: Color(uiColor: .label)) }
+    static var secondary = Color(uiColor: .secondaryLabel)
+    static var card: Color {
+        let base = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.155, green: 0.155, blue: 0.16, alpha: 1)
+                : UIColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
+        })
+        guard let themed = manager.inputBackgroundColor else { return base }
+        let alpha = manager.inputAlpha
+        return alpha >= 0.999 ? themed : themed.opacity(alpha)
+    }
+    static var cardBorder: Color {
+        let base = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0.30, alpha: 1)
+                : UIColor(white: 0.80, alpha: 1)
+        })
+        guard let raw = manager.input?.borderColor else { return base }
+        return manager.inputColor(raw, fallback: base)
+    }
     static let tile = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(white: 0.20, alpha: 1)

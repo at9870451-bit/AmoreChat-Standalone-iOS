@@ -5,10 +5,12 @@ import os
 /// Global, observable theme state. The chat, composer, bubbles and chrome read
 /// tokens from here through `ChatTheme`, so switching a theme re-renders only
 /// the views that depend on those tokens — no restart, no session reload.
-@MainActor
+/// Observable theme state. Reads happen while rendering SwiftUI on the main
+/// actor; every mutation entry point below is `@MainActor` so the snapshot can
+/// never be written from a background thread.
 @Observable
 final class ThemeManager {
-    static let shared = ThemeManager()
+    @MainActor static let shared = ThemeManager()
 
     private static let cacheKey = "standalone.theme.config.v1"
     private static let metaKey = "standalone.theme.meta.v1"
@@ -73,6 +75,46 @@ final class ThemeManager {
         case canvas, userBubble, userBubbleText, assistantBubble, assistantBubbleText
         case inputBar, inputText, placeholder, accent, icon
         case navigation, navigationText, card, cardText, divider
+    }
+
+    // MARK: - Input bar tokens
+
+    var input: ThemeConfig.InputBar? { config.inputBar }
+
+    /// Ambient animation flags (snow / fireworks) from the active theme.
+    var animations: ThemeConfig.Animations? { hasCustomTheme ? config.animations : nil }
+
+    func inputColor(_ hex: String?, fallback: Color) -> Color { ThemeColor.parse(hex, fallback: fallback) }
+
+    var inputBackgroundColor: Color? {
+        guard hasCustomTheme, let raw = input?.bg else { return nil }
+        return ThemeColor.parse(raw, fallback: .clear)
+    }
+
+    var inputCornerRadius: CGFloat { CGFloat(input?.radius ?? 29) }
+    var inputBorderWidth: CGFloat { CGFloat(input?.borderWidth ?? 0.7) }
+    var inputBlur: Double { input?.blur ?? 0 }
+    var inputAlpha: Double { input?.alpha ?? 1 }
+    var inputHeight: CGFloat? { input?.height.map { CGFloat($0) } }
+    var inputPaddingX: CGFloat { CGFloat(input?.paddingX ?? 16) }
+    var inputPaddingY: CGFloat { CGFloat(input?.paddingY ?? 10) }
+    var inputFontSize: CGFloat? { input?.fontSize.map { CGFloat($0) } }
+    var inputCaretColor: Color? {
+        guard hasCustomTheme, let raw = input?.caret else { return nil }
+        return ThemeColor.parse(raw, fallback: .blue)
+    }
+
+    /// Button token lookup with fallback to the caller's default.
+    func control(_ name: String) -> ThemeConfig.InputBar.Control? {
+        hasCustomTheme ? input?.buttons?[name] : nil
+    }
+
+    func chipLabel(_ name: String) -> ThemeConfig.InputBar.Label? {
+        hasCustomTheme ? input?.labels?[name] : nil
+    }
+
+    func state(_ name: String) -> ThemeConfig.InputBar.State? {
+        hasCustomTheme ? input?.states?[name] : nil
     }
 
     var bubbleRadius: CGFloat { CGFloat(config.userBubble?.radius ?? 18) }

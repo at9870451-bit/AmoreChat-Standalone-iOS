@@ -95,9 +95,7 @@ enum ChatTheme {
     static var thinkingBlue: Color { Default.thinkingBlue }
     static var accentWash: Color { Default.accentWash }
     static var danger: Color { Color(uiColor: .systemRed) }
-    static var radius: CGFloat {
-        ThemeManager.shared.hasCustomTheme ? ThemeManager.shared.bubbleRadius : 16
-    }
+    static var radius: CGFloat { 16 }
 
     /// Resolves a remote token, keeping the UIKit value when it is absent/invalid.
     private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {
