@@ -99,15 +99,14 @@ enum ChatTheme {
 
     /// Resolves a remote token, keeping the UIKit value when it is absent/invalid.
     private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {
-        let manager = ThemeManager.shared
-        guard manager.hasCustomTheme else { return Color(uiColor: fallback) }
-        let resolver = UIColor { _ in fallback }
-        return manager.color(key, fallback: Color(uiColor: resolver))
+        themed(key, Color(uiColor: fallback))
     }
 
     private static func themed(_ key: ThemeManager.TokenKey, _ fallback: Color) -> Color {
-        let manager = ThemeManager.shared
-        guard manager.hasCustomTheme else { return fallback }
-        return manager.color(key, fallback: fallback)
+        // Synchronous drawing caches may ask for a fallback off the UI thread.
+        guard Thread.isMainThread else { return fallback }
+        return MainActor.assumeIsolated {
+            ThemeManager.shared.color(key, fallback: fallback)
+        }
     }
 }

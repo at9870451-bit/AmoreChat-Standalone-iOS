@@ -54,6 +54,8 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
   "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
   "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \

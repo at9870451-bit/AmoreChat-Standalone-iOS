@@ -18,8 +18,8 @@ struct AmoreChatStandaloneApp: App {
                 .task {
                     // Theme tokens are cached locally and applied before any network
                     // call, so the first frame already matches the user's theme.
-                    theme.bind { [auth] in auth.currentAccessToken }
-                    theme.start()
+                    theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
+                    await theme.start()
                 }
         }
     }
@@ -44,7 +44,6 @@ struct BackendGateView: View {
         // Local chat, imports, settings and BYOK never depend on a CDN or an
         // account check. Server credentials remain optional and server-validated.
         RootView(controller: controller, speech: speech, reader: reader)
-        .overlay { ThemeAmbientOverlay() }
         .environment(auth)
         .task(id: scenePhase) {
             // A BGAppRefresh-only launch must not restore accounts or start auth
@@ -297,7 +296,13 @@ struct RootView: View {
             // visible after translation, matching the reference rather than reflowing text.
             .frame(width: size.width, height: panelHeight - previewContentInset, alignment: .top)
             .padding(.top, previewContentInset)
-            .background(sidebarOpen ? ChatTheme.drawerPreview : ChatTheme.canvas)
+            .background {
+                ZStack {
+                    if sidebarOpen { ChatTheme.drawerPreview }
+                    else { ThemeCanvas() }
+                    ThemeAmbientOverlay()
+                }
+            }
             .clipShape(panelShape)
             .overlay {
                 panelShape

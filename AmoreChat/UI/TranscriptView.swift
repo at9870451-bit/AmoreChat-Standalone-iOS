@@ -292,6 +292,8 @@ private struct MessageRow: View, Equatable {
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @Environment(MessageFeedbackStore.self) private var feedback
     private var isUser: Bool { message.role == .user }
+    private var userBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.userBubble }
+    private var assistantBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.assistantBubble }
     private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
     private var vote: Int { feedback.value(for: message.id) }
 
@@ -359,11 +361,13 @@ private struct MessageRow: View, Equatable {
                         if isUser {
                             UserMessageBubble(source: message.content)
                                 .equatable()
+                                .modifier(ThemedMessageBubbleStyle(bubble: userBubble, isUser: true))
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming)
                                 .equatable()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("message.assistant.content")
+                                .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
                         }
                     }
                 } else if message.status == .streaming &&
