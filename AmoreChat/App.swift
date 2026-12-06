@@ -243,8 +243,8 @@ struct RootView: View {
         let panelHeight = fullHeight - previewBottomGap + previewTop
         let panelShape = RoundedRectangle(cornerRadius: sidebarOpen ? 38 : 0, style: .continuous)
         return ZStack(alignment: .topLeading) {
-            ChatTheme.canvas.ignoresSafeArea()
-                .frame(width: size.width, height: fullHeight)
+            ThemeCanvas(page: "chat", preview: ThemeManager.shared.config)
+                .ignoresSafeArea().frame(width: size.width, height: fullHeight)
             if sidebarOpen {
                 SidebarView(controller: controller,
                             bottomSafeAreaInset: bottomInset,
