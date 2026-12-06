@@ -10,10 +10,13 @@ import Foundation
         precondition(config.userBubble?.bg == "\u{23}FFFF00" && config.userBubble?.radius == nil)
         precondition(config.inputBar?.buttons?["attach"]?.glyph == "heart")
         let wire = ThemeProtocol.wire(normal).dictionary!
-        let number = NSNumber(value: 18)
-        precondition((wire["input_bar"]?.dictionary?["fontSize"]?.number ?? 0).intValue == number.intValue)
-        precondition((wire["future"]?.dictionary?["kept"]?.number ?? 0).intValue == 7)
-        precondition((wire["input_bar"]?.dictionary?["buttons"]?.dictionary?["attach"]?.dictionary?["future"]?.number ?? 0).intValue == 6)
+        func integer(_ value: ThemeJSONValue?) -> Int64? {
+            guard let value else { return nil }
+            switch value { case .integer(let n): return n; case .number(let n): return Int64(n); default: return nil }
+        }
+        precondition(integer(wire["input_bar"]?.dictionary?["fontSize"]) == 18)
+        precondition(integer(wire["future"]?.dictionary?["kept"]) == 7)
+        precondition(integer(wire["input_bar"]?.dictionary?["buttons"]?.dictionary?["attach"]?.dictionary?["future"]) == 6)
         precondition(ThemeProtocol.imageURL("https://example.test/asset.png") != nil)
         precondition(ThemeProtocol.imageURL("https://name@example.test/asset.png") == nil)
         precondition(ThemeProtocol.imageURL("javascript:example") == nil)
