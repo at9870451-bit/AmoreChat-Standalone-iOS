@@ -40,43 +40,76 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// UIColor's dynamic providers resolve against the *effective* traits of each
+/// UIKit's dynamic providers resolve against the *effective* traits of each
 /// presentation. Do not resolve these colors once using the device's system style:
 /// SwiftUI can explicitly override the style of the root view or a sheet.
+///
+/// Every token is a computed property that first consults the remote theme
+/// (ThemeManager) and falls back to the original Apple-native value. Because the
+/// fallbacks are unchanged, existing views keep working with zero edits, and a
+/// missing or invalid theme field simply restores the default look.
 enum ChatTheme {
-    static let canvasUIColor = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.0588, alpha: 1) : .white }
-    static let canvas = Color(uiColor: canvasUIColor)
+    /// Static defaults — the original palette, used whenever the theme omits a token.
+    enum Default {
+        static let canvasUIColor = UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 0.0588, alpha: 1) : .white }
+        static let settingsBackgroundUIColor = UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 0.12, alpha: 1) : UIColor(white: 0.96, alpha: 1) }
+        static let surface = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 0.1529, alpha: 1) : UIColor(white: 0.9686, alpha: 1) })
+        static let raised = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 0.2, alpha: 1) : UIColor(white: 0.9255, alpha: 1) })
+        static let line = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 0.2588, alpha: 1) : UIColor(white: 0.851, alpha: 1) })
+        static let accent = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.48, green: 0.65, blue: 0.99, alpha: 1)
+                : UIColor(red: 0.20, green: 0.39, blue: 0.84, alpha: 1)
+        })
+        static let thinkingBlue = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.35, green: 0.54, blue: 0.98, alpha: 1)
+                : UIColor(red: 0.19, green: 0.36, blue: 0.79, alpha: 1)
+        })
+        static let accentWash = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.13, green: 0.20, blue: 0.34, alpha: 1)
+                : UIColor(red: 0.91, green: 0.95, blue: 1.00, alpha: 1)
+        })
+    }
 
-    static let settingsBackgroundUIColor = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.12, alpha: 1) : UIColor(white: 0.96, alpha: 1) }
-    static let settingsBackground = Color(uiColor: settingsBackgroundUIColor)
-    static let drawerPreview = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.116, alpha: 1) : UIColor(white: 0.959, alpha: 1) })
+    static var canvasUIColor: UIColor { Default.canvasUIColor }
+    static var canvas: Color { themed(.canvas, Default.canvasUIColor) }
 
-    static let surface = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.1529, alpha: 1) : UIColor(white: 0.9686, alpha: 1) })
-    static let raised = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.2, alpha: 1) : UIColor(white: 0.9255, alpha: 1) })
-    static let text = Color(uiColor: .label)
-    static let muted = Color(uiColor: .secondaryLabel)
-    static let line = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(white: 0.2588, alpha: 1) : UIColor(white: 0.851, alpha: 1) })
-    static let accent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.48, green: 0.65, blue: 0.99, alpha: 1)
-            : UIColor(red: 0.20, green: 0.39, blue: 0.84, alpha: 1)
-    })
-    static let thinkingBlue = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.35, green: 0.54, blue: 0.98, alpha: 1)
-            : UIColor(red: 0.19, green: 0.36, blue: 0.79, alpha: 1)
-    })
-    static let accentWash = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.13, green: 0.20, blue: 0.34, alpha: 1)
-            : UIColor(red: 0.91, green: 0.95, blue: 1.00, alpha: 1)
-    })
-    static let danger = Color(uiColor: .systemRed)
-    static let radius: CGFloat = 16
+    static var settingsBackgroundUIColor: UIColor { Default.settingsBackgroundUIColor }
+    static var settingsBackground: Color { Color(uiColor: settingsBackgroundUIColor) }
+    static var drawerPreview: Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(white: 0.116, alpha: 1) : UIColor(white: 0.959, alpha: 1) }) }
+
+    static var surface: Color { themed(.card, Default.surface) }
+    static var raised: Color { Default.raised }
+    static var text: Color { themed(.cardText, Color(uiColor: .label)) }
+    static var muted: Color { Color(uiColor: .secondaryLabel) }
+    static var line: Color { themed(.divider, Default.line) }
+    static var accent: Color { themed(.accent, Default.accent) }
+    static var thinkingBlue: Color { Default.thinkingBlue }
+    static var accentWash: Color { Default.accentWash }
+    static var danger: Color { Color(uiColor: .systemRed) }
+    static var radius: CGFloat {
+        ThemeManager.shared.hasCustomTheme ? ThemeManager.shared.bubbleRadius : 16
+    }
+
+    /// Resolves a remote token, keeping the UIKit value when it is absent/invalid.
+    private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {
+        let manager = ThemeManager.shared
+        guard manager.hasCustomTheme else { return Color(uiColor: fallback) }
+        let resolver = UIColor { _ in fallback }
+        return manager.color(key, fallback: Color(uiColor: resolver))
+    }
+
+    private static func themed(_ key: ThemeManager.TokenKey, _ fallback: Color) -> Color {
+        let manager = ThemeManager.shared
+        guard manager.hasCustomTheme else { return fallback }
+        return manager.color(key, fallback: fallback)
+    }
 }

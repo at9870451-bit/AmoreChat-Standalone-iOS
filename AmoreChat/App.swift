@@ -8,11 +8,19 @@ struct AmoreChatStandaloneApp: App {
     @State private var speech = SpeechInput()
     @State private var reader = SpeechReader()
     @State private var localProfile = LocalProfileStore()
+    @State private var theme = ThemeManager.shared
 
     var body: some Scene {
         WindowGroup {
             BackendGateView(auth: auth, controller: controller, speech: speech, reader: reader)
                 .environment(localProfile)
+                .environment(theme)
+                .task {
+                    // Theme tokens are cached locally and applied before any network
+                    // call, so the first frame already matches the user's theme.
+                    theme.bind { [auth] in auth.currentAccessToken }
+                    theme.start()
+                }
         }
     }
 }
