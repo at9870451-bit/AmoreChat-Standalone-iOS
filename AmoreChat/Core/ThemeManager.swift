@@ -104,7 +104,7 @@ final class ThemeManager {
     var assistantBubbleRadius: CGFloat { CGFloat(ThemeProtocol.clamped(config.assistantBubble?.radius, 0...64, fallback: 18)) }
     var chromeBlur: Double { ThemeProtocol.clamped(config.glassEffect?.blur, 0...64, fallback: 20) }
 
-    enum TokenKey { case canvas, userBubble, userBubbleText, assistantBubble, assistantBubbleText, inputBar, inputText, placeholder, accent, icon, navigation, navigationText, card, cardText, divider }
+    enum TokenKey { case canvas, userBubble, userBubbleText, assistantBubble, assistantBubbleText, inputBar, inputText, placeholder, accent, icon, navigation, navigationText, card, cardText, divider, muted }
 
     private func rawValue(for key: TokenKey) -> String? {
         switch key {
@@ -122,6 +122,7 @@ final class ThemeManager {
         case .navigationText: config.navigation?.fg
         case .card: config.cards?.bg
         case .cardText: config.cards?.fg
+        case .muted: config.typography?.muted
         case .divider: config.navigation?.divider ?? config.cards?.borderColor
         }
     }

@@ -41,8 +41,8 @@ import UIKit
                 .padding(.bottom, max(0, bottomSafeAreaInset))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .foregroundStyle(ChatTheme.text)
-        .background { ChatTheme.canvas.ignoresSafeArea(.container, edges: .bottom) }
+        .foregroundStyle(ThemeComposerAppearance.color(ThemeManager.shared.config.navigation?.drawer?.fg, ChatTheme.text))
+        .background { ThemeCanvas(page: "sidebar").ignoresSafeArea(.container, edges: .bottom) }
         .sheet(isPresented: $showsAvatarEditor) {
             AvatarSetupView()
         }

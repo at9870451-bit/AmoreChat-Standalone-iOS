@@ -97,7 +97,51 @@ enum ThemeProtocol {
         }
         let safe = normalize(.object(raw))
         guard let bytes = safe.encoded() else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Theme is not encodable")) }
-        return (try JSONDecoder().decode(ThemeConfig.self, from: bytes), safe)
+        let render = sanitized(safe)
+        return (try JSONDecoder().decode(ThemeConfig.self, from: render.encoded() ?? bytes), safe)
+    }
+
+    private static let objectFields: Set<String> = ["background", "userBubble", "assistantBubble", "inputBar", "glassEffect",
+        "buttons", "icons", "navigation", "cards", "typography", "animations", "assets", "perPage", "labels", "states",
+        "navigation", "drawer", "bottom", "actionBar", "avatar", "floating", "default", "focus", "typing", "expanded", "sending",
+        "recording", "call", "keyboard", "attach", "send", "voice", "thinking", "search", "image", "file", "pressed", "disabled",
+        "chat", "sidebar", "settings", "snow", "fireworks", "splash"]
+    private static let colorFields: Set<String> = ["bg", "fg", "borderColor", "shadowColor", "color", "tint", "primaryBg", "primaryFg",
+        "sendBg", "sendFg", "voiceBg", "voiceFg", "placeholder", "caret", "innerBg", "onBg", "onFg", "icon", "onIcon", "divider", "muted"]
+    private static let numbers: [String: ClosedRange<Double>] = {
+        var r: [String: ClosedRange<Double>] = [:]
+        for k in ["alpha","overlayAlpha","innerAlpha","pressedAlpha","disabledAlpha","glassAlpha","cropX","cropY"] { r[k] = 0...1 }
+        for k in ["radius","paddingX","paddingY","bottomInset","gap","blur","shadow","lineSpacing"] { r[k] = 0...64 }
+        for k in ["fontSize","titleSize","bodySize","captionSize"] { r[k] = 10...36 }
+        r["borderWidth"] = 0...8; r["maxWidthRatio"] = 0.35...1; r["angle"] = 0...360; r["scale"] = 1...3
+        r["height"] = 32...220; r["size"] = 10...56; r["iconSize"] = 10...32; r["minSize"] = 36...64
+        r["lineHeight"] = 1...2.5; r["speed"] = 0.25...3; r["density"] = 1...48
+        return r
+    }()
+
+    private static func sanitized(_ value: ThemeJSONValue, level: Int = 0, parent: String = "") -> ThemeJSONValue {
+        guard level < 12, let root = value.dictionary else { return value }
+        var valid: [String:ThemeJSONValue] = [:]
+        for (key, entry) in root {
+            if key == "imageUrl" || (parent == "assets" && ["background","preview","splash"].contains(key)) {
+                if case let .string(raw) = entry, imageURL(raw) != nil { valid[key] = entry }
+            } else if objectFields.contains(key) {
+                if entry.dictionary != nil { valid[key] = sanitized(entry, level: level+1, parent: key) }
+            } else if colorFields.contains(key) {
+                if case let .string(raw) = entry, validColor(raw) { valid[key] = entry }
+            } else if key == "colors" {
+                if case let .array(items) = entry, (2...8).contains(items.count), items.allSatisfy({ if case let .string(raw) = $0 { return validColor(raw) }; return false }) { valid[key] = entry }
+            } else if let range = numbers[key] {
+                let v: Double?
+                switch entry { case let .number(n): v = n; case let .integer(n): v = Double(n); default: v = nil }
+                if let v, v.isFinite && range.contains(v) { valid[key] = entry }
+            } else if key == "enabled" {
+                if case .bool = entry { valid[key] = entry }
+            } else if ["type","fit","fontWeight","fontFamily","glyph","alignment","festival","themeName","themeCategory","themeStartTime","themeEndTime"].contains(key) {
+                if case .string = entry { valid[key] = entry }
+            } else { valid[key] = entry }
+        }
+        return .object(valid)
     }
 
     static func wire(_ source: ThemeJSONValue) -> ThemeJSONValue {

@@ -311,6 +311,7 @@ struct RootView: View {
                     ThemeAmbientOverlay()
                 }
             }
+            .overlay { ThemeFestivalSplash() }
             .clipShape(panelShape)
             .overlay {
                 panelShape

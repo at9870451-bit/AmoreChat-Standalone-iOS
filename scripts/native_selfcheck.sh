@@ -68,6 +68,28 @@ xcrun --sdk macosx swiftc \
   "$ROOT/scripts/native_auth_selfcheck.swift" -o "$WORK/native-auth-selfcheck"
 "$WORK/native-auth-selfcheck"
 
+# Host-side Theme Studio wire/asset validation with the same production sources.
+xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatThemeSelfCheck \
+  "$ROOT/AmoreChat/Core/BackendPublicConfig.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
+  "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
+  "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
+  "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
+  "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
+  "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
+  "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
+  "$ROOT/scripts/native_theme_selfcheck.swift" -o "$WORK/native-theme-selfcheck"
+"$WORK/native-theme-selfcheck" "$ROOT"
+
 # Pure Foundation window budgets: no UIKit layout or simulator is involved.
 xcrun --sdk macosx swiftc -O -D VISIBLE_MESSAGE_SYNTHETIC \
   -parse-as-library -swift-version 5 -sdk "$SDK" \

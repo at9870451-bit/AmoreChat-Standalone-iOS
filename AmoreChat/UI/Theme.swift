@@ -89,7 +89,7 @@ enum ChatTheme {
     static var surface: Color { themed(.card, Default.surface) }
     static var raised: Color { Default.raised }
     static var text: Color { themed(.cardText, Color(uiColor: .label)) }
-    static var muted: Color { Color(uiColor: .secondaryLabel) }
+    static var muted: Color { themed(.muted, Color(uiColor: .secondaryLabel)) }
     static var line: Color { themed(.divider, Default.line) }
     static var accent: Color { themed(.accent, Default.accent) }
     static var thinkingBlue: Color { Default.thinkingBlue }

@@ -77,3 +77,36 @@ struct ThemeAmbientOverlay: View {
 private extension Int {
     func clamped(to range: ClosedRange<Int>) -> Int { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
 }
+/// Native launch screen stays static; this first-frame decoration is driven by the current theme.
+@MainActor struct ThemeFestivalSplash: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayed = false
+    var body: some View {
+        let config = ThemeManager.shared.config
+        let splash = config.animations?.splash
+        let festival = splash?.festival ?? config.themeCategory
+        let active = splash?.enabled == true && (festival == "christmas" || festival == "spring")
+        let id = active ? "\(config.themeId ?? 0):\(config.themeVersion ?? 0):\(festival ?? "")" : "none"
+        ZStack(alignment: .top) {
+            if active, displayed, scenePhase == .active {
+                VStack(spacing: 0) {
+                    Text(festival == "christmas" ? "🎄 圣诞快乐 ❄" : "🧧 新春大吉 🏮")
+                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 7)
+                        .foregroundStyle(ThemeComposerAppearance.color(config.cards?.fg, ChatTheme.text))
+                        .background(ChatTheme.surface.opacity(0.94), in: Capsule())
+                    if let image = splash?.imageUrl ?? config.assets?.splash {
+                        ThemeImageLayer(raw: image,bundledName: nil,fit: true,alpha: 1,blur: 0).frame(maxHeight: 140)
+                    }
+                }.padding(.top, 62)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityHidden(true).allowsHitTesting(false)
+            .task(id: id) {
+                guard active, !reduceMotion else { displayed = false; return }
+                displayed = true
+                try? await Task.sleep(for: .seconds(1.9))
+                if !Task.isCancelled { displayed = false }
+            }
+    }
+}
