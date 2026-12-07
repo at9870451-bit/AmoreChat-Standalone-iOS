@@ -37,6 +37,30 @@ private struct MeasuredBubbleLayout: Layout {
     }
 }
 
+/// A cap on the *padded* assistant bubble, not a requested width. The child
+/// sees an AT-MOST proposal and reports its own width; no unbounded text pass.
+struct AssistantBubbleLayout: Layout {
+    let ratio: CGFloat
+
+    private func contentProposal(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        let cap = proposal.width.flatMap { $0.isFinite ? max(0, $0 * ratio) : nil }
+        return ProposedViewSize(width: cap, height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let offered = contentProposal(proposal)
+        let size = child.sizeThatFits(offered)
+        return CGSize(width: min(size.width, offered.width ?? size.width), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // Use the very same offer: applying the ratio to bounds.width again would
+        // compress a short reply and could rewrap it at a different height.
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: contentProposal(proposal))
+    }
+}
+
 private extension CGFloat {
     func clamped(minimum: CGFloat) -> CGFloat { Swift.max(minimum, self) }
 }

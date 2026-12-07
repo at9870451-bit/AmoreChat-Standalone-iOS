@@ -30,9 +30,11 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/ChatModels.swift"
   "$ROOT/AmoreChat/Core/WebSource.swift"
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift"
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift"
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift"
+  "$ROOT/AmoreChat/Core/MarkdownHistoryImport.swift"
   "$ROOT/scripts/native_selfcheck.swift"
 )
 xcrun --sdk macosx swiftc \
@@ -107,6 +109,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \
@@ -168,6 +171,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \

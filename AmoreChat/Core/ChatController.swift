@@ -949,9 +949,14 @@ import CryptoKit
         // Token scans/digests/JSON for a large import must not block Stop or UI.
         let planning = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
-            try Task.checkCancellation()
-            return result
+            do {
+                let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
+                try Task.checkCancellation()
+                return result
+            } catch CompactionError.sourceTooLarge {
+                try Task.checkCancellation()
+                return nil as ContextCompactor.Plan?
+            }
         }
         let planned = try await withTaskCancellationHandler {
             try await planning.value

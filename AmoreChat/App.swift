@@ -13,6 +13,7 @@ struct AmoreChatStandaloneApp: App {
     var body: some Scene {
         WindowGroup {
             BackendGateView(auth: auth, controller: controller, speech: speech, reader: reader)
+                .environment(controller)
                 .environment(localProfile)
                 .environment(theme)
                 .task {

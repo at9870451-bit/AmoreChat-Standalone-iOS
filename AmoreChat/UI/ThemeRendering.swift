@@ -150,7 +150,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
         let defaults: Color = isUser ? ChatTheme.raised : ChatTheme.text
         let color = ThemeColor.parse(ThemeProtocol.validColor(bubble?.fg) ? bubble?.fg : nil,
                                      fallback: defaults)
-        content
+        let painted = content
             .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),
                           weight: Self.weight(bubble?.fontWeight)))
             .foregroundStyle(color)
@@ -180,7 +180,12 @@ struct ThemedMessageBubbleStyle: ViewModifier {
             .shadow(color: ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
                                             fallback: .clear),
                     radius: CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0)))
-            .modifier(IntrinsicMessageBubbleLayout(maximumWidth: CGFloat(590 * ThemeProtocol.clamped(bubble?.maxWidthRatio, 0.35...1, fallback: isUser ? 0.78 : 0.91)), natural: true))
+        let ratio = CGFloat(ThemeProtocol.clamped(bubble?.maxWidthRatio, 0.35...1, fallback: isUser ? 0.78 : 0.91))
+        if isUser {
+            painted.modifier(IntrinsicMessageBubbleLayout(maximumWidth: 590 * ratio, natural: true))
+        } else {
+            AssistantBubbleLayout(ratio: ratio) { painted }
+        }
     }
 
     private static func weight(_ raw: String?) -> Font.Weight {

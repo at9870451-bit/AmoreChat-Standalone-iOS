@@ -8,18 +8,14 @@ struct RichTextView: View, Equatable {
         lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
-            && lhs.bubbleWidthRatio == rhs.bubbleWidthRatio && lhs.bubbleTextColor == rhs.bubbleTextColor
-            && lhs.maximumBubbleWidth == rhs.maximumBubbleWidth && lhs.proposedBubbleWidth == rhs.proposedBubbleWidth
+            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor
     }
     let source: String
     var isReasoning = false
     var isStreaming = false
     var isPlainText = false
-    /// Optional outer bubble width, expressed relative to the message row's proposal.
-    var bubbleWidthRatio: Double? = nil
+    var assistantBubble: ThemeConfig.Bubble? = nil
     var bubbleTextColor: Color? = nil
-    var maximumBubbleWidth: CGFloat? = nil
-    var proposedBubbleWidth: CGFloat? = nil
     // At most one page is laid out, even after repeatedly browsing a huge message.
     @State private var pageOffset = 0
     @State private var followsStream = true
@@ -38,25 +34,13 @@ struct RichTextView: View, Equatable {
                     pageOffset = max(0, page.range.lowerBound - VisibleTextWindow.byteLimit)
                 }.font(.footnote).accessibilityIdentifier("message.text.previous")
             }
-            if isPlainText {
-                Text(verbatim: page.text)
-                    .font(.system(size: bodySize, weight: .regular))
-            } else if let snapshot = rendering.snapshot {
-                ForEach(snapshot.blocks) { block in
-                    switch block.content {
-                    case .text(let text): prose(Text(text) + Text(verbatim: inlineTail(for: block)))
-                    case .blank: Spacer(minLength: 4).frame(height: 4)
-                    case .code(let language, let code, let highlighted):
-                        codeBlock(language, code, highlighted: highlighted)
-                    case .table(let rows, let columns): table(rows, columns: columns)
-                    case .formula(let input, let display, let html): formulaView(input, display: display, html: html)
-                    }
-                }
+            if isReasoning || isPlainText {
+                messageBody(page.text)
+            } else {
+                messageBody(page.text)
+                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
+                    .accessibilityIdentifier("message.assistant.content")
             }
-            // A first render and every append stay readable while the actor prepares Markdown.
-            // Never clear a valid snapshot to show a placeholder or spinner.
-            let pending = rendering.snapshot == nil ? page.text : (canAppendTailInline ? "" : rendering.tail)
-            if !isPlainText && !pending.isEmpty { prose(Text(verbatim: pending)) }
             if page.hasLater {
                 Button("展开下一段") {
                     followsStream = false
@@ -72,8 +56,6 @@ struct RichTextView: View, Equatable {
                 }
             }
         }
-        .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumBubbleWidth ?? proposedBubbleWidth.map { $0 * CGFloat(bubbleWidthRatio ?? 0.91) },
-            natural: !isReasoning && !isPlainText))
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: page.text, initial: true) { _, value in
             if !isPlainText { rendering.update(source: value, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
@@ -88,6 +70,30 @@ struct RichTextView: View, Equatable {
             if !isPlainText { rendering.update(source: page.text, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }
         .onDisappear { rendering.stop() }
+    }
+
+    private func messageBody(_ visibleText: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if isPlainText {
+                Text(verbatim: visibleText).font(.system(size: bodySize, weight: .regular))
+            } else {
+                if let snapshot = rendering.snapshot {
+                    ForEach(snapshot.blocks) { block in
+                        switch block.content {
+                        case .text(let text): prose(Text(text) + Text(verbatim: inlineTail(for: block)))
+                        case .blank: Color.clear.frame(width: 0, height: 4).accessibilityHidden(true)
+                        case .code(let language, let code, let highlighted):
+                            codeBlock(language, code, highlighted: highlighted)
+                        case .table(let rows, let columns): table(rows, columns: columns)
+                        case .formula(let input, let display, let html): formulaView(input, display: display, html: html)
+                        }
+                    }
+                }
+                // The same layout measures the pending text, snapshot, and appended tail.
+                let pending = rendering.snapshot == nil ? visibleText : (canAppendTailInline ? "" : rendering.tail)
+                if !pending.isEmpty { prose(Text(verbatim: pending)) }
+            }
+        }
     }
 
     private var canAppendTailInline: Bool {
@@ -108,13 +114,12 @@ struct RichTextView: View, Equatable {
     }
     private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
                 Text(language.isEmpty ? "代码" : language).font(.caption).foregroundStyle(.secondary)
-                Spacer()
                 Button { UIPasteboard.general.string = code } label: { Label("复制代码", systemImage: "doc.on.doc").labelStyle(.iconOnly) }
                     .accessibilityLabel("复制代码")
             }.padding(.horizontal, 12).padding(.vertical, 8)
-            ScrollView(.horizontal) {
+            FittingHorizontalBlock {
                 Text(highlighted)
                     .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false).padding(12)
@@ -122,7 +127,7 @@ struct RichTextView: View, Equatable {
         }.background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
     private func table(_ rows: [[AttributedString]], columns: Int) -> some View {
-        ScrollView(.horizontal) {
+        FittingHorizontalBlock {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(rows.indices, id: \.self) { row in
                     GridRow {
@@ -147,6 +152,21 @@ struct RichTextView: View, Equatable {
                 Text("公式源码（此语法暂不支持）").font(.caption).foregroundStyle(.secondary)
                 Text(input).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
             }.padding(10).background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
+/// Offer the block at its natural width first. Only an oversized grid or code line
+/// needs a horizontal scroll viewport, whose own ideal width is unrelated to its content.
+private struct FittingHorizontalBlock<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            content.fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal) { content.fixedSize(horizontal: true, vertical: false) }
         }
     }
 }

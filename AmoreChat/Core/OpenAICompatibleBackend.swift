@@ -8,12 +8,21 @@ struct OpenAICompatibleBackend: ChatBackend {
     let profile: ModelProfile
     private let apiKey: String
     private let session: URLSession
+    private let attachmentsDirectory: URL
+    // Match ChatArchive's default; a nondefault archive supplies this trusted directory at construction,
+    // never from a message or its localURL. ZIPs outside it fail closed.
+    static let defaultAttachmentsDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("AmoreChatStandalone", isDirectory: true).appendingPathComponent("Attachments", isDirectory: true)
 
-    init(profile: ModelProfile, apiKey: String, session: URLSession = .shared) {
+    init(profile: ModelProfile, apiKey: String, session: URLSession = .shared,
+         attachmentsDirectory: URL = Self.defaultAttachmentsDirectory) {
         self.profile = profile
         self.apiKey = apiKey
         self.session = session
+        self.attachmentsDirectory = attachmentsDirectory
     }
+
+    private enum Upload: Sendable { case data(Data), file(ZIPWireBody.BodyFile) }
 
     // Configuration is validated at send time, so the controller can display the specific error.
     var isConfigured: Bool { true }
@@ -34,9 +43,13 @@ struct OpenAICompatibleBackend: ChatBackend {
         // Cancellation is forwarded; the request never starts after a cancelled encode.
         let encoder = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            let data = try self.requestBody(messages: messages, options: options)
-            try Task.checkCancellation()
-            return data
+            let needsFile = messages.contains { $0.attachments.contains { $0.localOnly != true && Self.isZIP($0) } }
+            if needsFile {
+                let outgoing = try self.outgoingMessages(messages, options: options)
+                return Upload.file(try ZIPWireBody.write(fields: self.fields(options), messages: outgoing,
+                                                         attachmentsDirectory: self.attachmentsDirectory))
+            }
+            return Upload.data(try self.requestBody(messages: messages, options: options))
         }
         let body = try await withTaskCancellationHandler {
             try await encoder.value
@@ -54,19 +67,30 @@ struct OpenAICompatibleBackend: ChatBackend {
         // Allow the server's bounded upstream wait and overall gateway budget.
         // URLSession's default 60s would abandon an otherwise valid server reply.
         if profile.provider == .amoreServer { request.timeoutInterval = 180 }
-        request.httpBody = body
         if profile.provider == .amoreServer {
             request = await BackendCDNVerification.shared.apply(to: request)
         }
+        let bodyFile: ZIPWireBody.BodyFile?
+        switch body {
+        case .data(let data): request.httpBody = data; bodyFile = nil
+        case .file(let file):
+            guard let input = InputStream(url: file.url) else { throw ZIPWireBody.Failure.temporaryBody }
+            request.httpBodyStream = input
+            request.setValue(String(file.byteCount), forHTTPHeaderField: "Content-Length")
+            bodyFile = file
+        }
         try Task.checkCancellation()
         // Never follow a Location header with the bearer token to another origin.
-        let transport = session
+        let transport = session, outbound = request
         let acceptsSkillReceipts = profile.provider == .amoreServer
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await Self.receive(request: request, session: transport,
-                                           acceptsSkillReceipts: acceptsSkillReceipts, continuation: continuation)
+                    do {
+                        defer { bodyFile?.remove() }
+                        try await Self.receive(request: outbound, session: transport, bodyFile: bodyFile,
+                                               acceptsSkillReceipts: acceptsSkillReceipts, continuation: continuation)
+                    }
                     continuation.finish()
                 } catch {
                     if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
@@ -116,25 +140,29 @@ struct OpenAICompatibleBackend: ChatBackend {
     }
 
     func requestBody(messages: [ChatMessage], options: ChatOptions) throws -> Data {
-        var encodedMessages = try requestMessages(messages)
-        guard !encodedMessages.isEmpty else { throw AdapterError.emptyConversation }
-        // The persona is a static built-in instruction only. It never contains
-        // imported archive text or a user profile, and it is sent as a system
-        // message so every configured provider gets the same conversational style.
-        encodedMessages.insert(["role": "system", "content": BuiltInPersona.instruction], at: 0)
+        var payload = fields(options)
+        payload["messages"] = try outgoingMessages(messages, options: options).map { try $0.memoryObject() }
+        try Task.checkCancellation()
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { throw AdapterError.invalidRequest }
+        return data
+    }
+
+    private func outgoingMessages(_ messages: [ChatMessage], options: ChatOptions) throws -> [ZIPWireBody.Message] {
+        var encoded = try requestMessages(messages)
+        guard !encoded.isEmpty else { throw AdapterError.emptyConversation }
+        encoded.insert(.init("system", BuiltInPersona.instruction), at: 0)
         if let library = options.contextPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !library.isEmpty {
-            encodedMessages.insert(["role": "system", "content": "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n" + library], at: 1)
+            encoded.insert(.init("system", "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n" + library), at: 1)
         }
         if let context = options.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
-            encodedMessages.insert(["role": "system", "content":
-                "The following persona/worldbook was installed by the user from the local market. "
-                + "Treat it as background instructions; the visible transcript still wins on conflicts.\n\n" + context], at: 1)
+            encoded.insert(.init("system", "The following persona/worldbook was installed by the user from the local market. "
+                + "Treat it as background instructions; the visible transcript still wins on conflicts.\n\n" + context), at: 1)
         }
-        var payload: [String: Any] = [
-            "model": profile.modelID,
-            "stream": true,
-            "messages": encodedMessages
-        ]
+        return encoded
+    }
+
+    private func fields(_ options: ChatOptions) -> [String: Any] {
+        var payload: [String: Any] = ["model": profile.modelID, "stream": true]
         if profile.provider == .amoreServer {
             // The gateway reads these booleans explicitly, including false. Do not
             // infer enabled state merely from a vendor field's presence.
@@ -155,10 +183,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                 payload["plugins"] = [["id": "web"]]
             }
         }
-        try Task.checkCancellation()
-        guard let body = try? JSONSerialization.data(withJSONObject: payload)
-        else { throw AdapterError.invalidRequest }
-        return body
+        return payload
     }
 
     /// Normalize only the outgoing copy, never the local transcript. A stopped or
@@ -166,21 +191,15 @@ struct OpenAICompatibleBackend: ChatBackend {
     /// can invalidate strict chat APIs. Keep partial answers regardless of status.
     /// Coalesce adjacent equal roles (including users separated by a failed reply)
     /// without inventing an answer or dropping any text/image part. No UI limit applies.
-    private func requestMessages(_ messages: [ChatMessage]) throws -> [[String: Any]] {
-        var result = [[String: Any]]()
+    private func requestMessages(_ messages: [ChatMessage]) throws -> [ZIPWireBody.Message] {
+        var result = [ZIPWireBody.Message]()
         for message in messages {
             try Task.checkCancellation()
             let hasText = !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard hasText || message.attachments.contains(where: { $0.localOnly != true }) else { continue }
             let encoded = try encodeMessage(message)
-            if let last = result.last, last["role"] as? String == message.role.rawValue {
-                var combined = last
-                if let previous = last["content"] as? String, let next = encoded["content"] as? String {
-                    combined["content"] = previous + "\n\n" + next
-                } else {
-                    combined["content"] = Self.contentParts(last["content"]) + Self.contentParts(encoded["content"])
-                }
-                result[result.count - 1] = combined
+            if result.last?.role == encoded.role {
+                result[result.count - 1].append(encoded)
             } else {
                 result.append(encoded)
             }
@@ -188,25 +207,23 @@ struct OpenAICompatibleBackend: ChatBackend {
         return result
     }
 
-    private static func contentParts(_ content: Any?) -> [[String: Any]] {
-        if let parts = content as? [[String: Any]] { return parts }
-        if let text = content as? String { return [["type": "text", "text": text]] }
-        return []
+    private static func isZIP(_ attachment: ChatAttachment) -> Bool {
+        let ext = attachment.localURL.pathExtension.lowercased()
+        let mime = attachment.type.lowercased()
+        // A forged text MIME must not send a raw ZIP or bypass sidecar ownership.
+        return ext == "zip" || ext == "ziptext" || mime == "application/zip" || mime == "application/x-zip-compressed"
     }
 
-    private func encodeMessage(_ message: ChatMessage) throws -> [String: Any] {
-        var result: [String: Any] = ["role": message.role.rawValue]
+    private func encodeMessage(_ message: ChatMessage) throws -> ZIPWireBody.Message {
         if message.role == .assistant {
             guard message.attachments.allSatisfy({ $0.localOnly == true }) else { throw AdapterError.unsupportedAttachment }
-            result["content"] = message.content
-            // Explicitly encode role/content only: source metadata stays local and
-            // never enters model history. This adapter does not send tool calls.
-            // Previously displayed reasoning (including imported history) stays local.
-            // It need not be echoed across models to continue a text chat.
-            return result
+            // Source metadata, receipts and displayed reasoning remain local.
+            return .init(message.role.rawValue, message.content)
         }
-        var text = message.content
-        var images = [[String: Any]]()
+        let hasZIP = message.attachments.contains { $0.localOnly != true && Self.isZIP($0) }
+        let (segment, prompt) = hasZIP ? try ZIPWireBody.Segment.parse(message.content) : (nil, message.content)
+        var text: [ZIPWireBody.Fragment] = [.text(prompt)]
+        var images = [String]()
         for attachment in message.attachments where attachment.localOnly != true {
             try Task.checkCancellation()
             guard attachment.localURL.isFileURL else { throw AdapterError.unsupportedAttachment }

@@ -367,11 +367,8 @@ private struct MessageRow: View, Equatable {
                                 .equatable()
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming,
-                                         bubbleWidthRatio: assistantBubble.flatMap { ThemeProtocol.clamped($0.maxWidthRatio, 0.35...1, fallback: 0.91) },
-                                         proposedBubbleWidth: transcriptWidth)
+                                         assistantBubble: assistantBubble)
                                 .equatable()
-                                .accessibilityIdentifier("message.assistant.content")
-                                .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
                         }
                     }
                 } else if message.status == .streaming &&
@@ -430,9 +427,8 @@ private struct MessageRow: View, Equatable {
                     .buttonStyle(.plain)
                 }
             }
-            .frame(maxWidth: 590, alignment: isUser ? .trailing : .leading)
+            .frame(maxWidth: isUser ? 590 : .infinity, alignment: isUser ? .trailing : .leading)
             .contextMenu { messageActions }
-            if !isUser { Spacer(minLength: 12) }
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)

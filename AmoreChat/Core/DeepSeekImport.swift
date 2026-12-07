@@ -52,48 +52,38 @@ enum DeepSeekImport {
         guard let version = integer(manifest["export_format_version"]), version == 3 else {
             throw DeepSeekImportError.unsupportedFormat("仅支持 export_format_version = 3")
         }
-        guard let index = try? JSONSerialization.jsonObject(with: zip.read(indexEntry)) as? [[String: Any]] else {
-            throw DeepSeekImportError.invalidData("会话索引格式错误")
-        }
+        let index = try sessionIndex(zip.read(indexEntry))
         let resources = try DeepSeekImportResourceParser(zip: zip)
-        var rawSessions = [String: [String: Any]]()
-        var expected = Set<String>()
+        // Keep member references, not every inflated session JSON, while validating the index.
+        var sources = [String: DeepSeekImportZIP.Entry]()
         let namespace = "" // Never read account fields into the session store.
         for entry in zip.entries where entry.path != manifestEntry.path && entry.path != indexEntry.path {
             try Task.checkCancellation()
-            if DeepSeekImportResourceParser.isResource(entry.path) {
-                continue // parsed/CRC-checked into private temporary storage below
-            }
-            let data = try zip.read(entry)
+            if DeepSeekImportResourceParser.isResource(entry.path) { continue } // already staged/CRC-checked
             if entry.path == "user.json" {
-                _ = try dictionary(data, entry.path) // validate but never retain profile data
+                _ = try dictionary(zip.read(entry), entry.path) // validate but never retain profile data
             } else if entry.path.hasPrefix("chat_sessions/"), entry.path.hasSuffix(".json"),
                       !entry.path.dropFirst("chat_sessions/".count).contains("/") {
                 let path = String(entry.path.dropFirst("chat_sessions/".count).dropLast(5))
-                guard !path.isEmpty, !path.contains("/"), !path.contains("\\"), path != ".", path != ".." else {
-                    throw DeepSeekImportError.unsafeArchive("非法会话路径")
+                guard !path.isEmpty, path != ".", path != "..", sources.updateValue(entry, forKey: path) == nil else {
+                    throw DeepSeekImportError.unsafeArchive("会话路径非法或重复")
                 }
-                let value = try dictionary(data, entry.path)
-                guard let id = value["id"] as? String, id == path, rawSessions[id] == nil else {
-                    throw DeepSeekImportError.invalidData("会话 ID 与文件名不一致或重复")
-                }
-                rawSessions[id] = value
-                expected.insert(id)
             } else {
                 throw DeepSeekImportError.unsupportedFormat("含未知格式条目")
             }
         }
-        let sessionCount = rawSessions.count
+        let sessionCount = sources.count
         guard index.count == sessionCount else {
             throw DeepSeekImportError.invalidData("索引和会话文件数量不一致")
         }
-        var sessions = [ChatSession](), ids = Set<String>(), messages = 0
-        var textBytes = 0
+        var sessions = [ChatSession](), messages = 0
         for item in index {
             try Task.checkCancellation()
-            guard let id = item["id"] as? String, ids.insert(id).inserted,
-                  let source = rawSessions[id],
-                  let rawMessages = source["messages"] as? [Any],
+            guard let id = item["id"] as? String, let entry = sources.removeValue(forKey: id) else {
+                throw DeepSeekImportError.invalidData("索引中的会话重复或缺少对应文件")
+            }
+            let source = try dictionary(zip.read(entry), entry.path)
+            guard source["id"] as? String == id, let rawMessages = source["messages"] as? [Any],
                   item["message_count"].map({ integer($0) == rawMessages.count }) ?? true,
                   let inserted = date(item["inserted_at"]),
                   let updated = date(item["updated_at"]),
@@ -104,21 +94,13 @@ enum DeepSeekImport {
             let branches = try parseSession(source, namespace: namespace, updated: updated,
                                             pinned: item["pinned"] as? Bool ?? source["pinned"] as? Bool ?? false,
                                             resources: resources)
-            guard sessions.count + branches.count <= 65_535 else {
-                throw DeepSeekImportError.unsafeArchive("分支过多（上限 65535）")
-            }
             for branch in branches {
-                messages += branch.messages.count
-                for message in branch.messages {
-                    textBytes += message.content.utf8.count + (message.reasoning?.utf8.count ?? 0)
-                }
-                guard messages <= 1_000_000, textBytes <= 2 * 1_024 * 1_024 * 1_024 else {
-                    throw DeepSeekImportError.unsafeArchive("分支展开后消息过多或文字超过 2 GiB")
-                }
+                let next = messages.addingReportingOverflow(branch.messages.count)
+                guard !next.overflow else { throw DeepSeekImportError.invalidData("消息计数超出系统表示范围") }
+                messages = next.partialValue
             }
             sessions.append(contentsOf: branches)
         }
-        guard ids == expected else { throw DeepSeekImportError.invalidData("索引遗漏会话") }
         let unreferenced = resources.unreferencedAttachments()
         if !unreferenced.isEmpty {
             guard let sessionIndex = sessions.firstIndex(where: { !$0.messages.isEmpty }) else {
@@ -143,13 +125,16 @@ enum DeepSeekImport {
                                      pinned: Bool, resources: DeepSeekImportResourceParser) throws -> [ChatSession] {
         guard let id = source["id"] as? String, !id.isEmpty,
               let rawTitle = source["title"], (rawTitle is NSNull || rawTitle is String),
-              let raw = source["messages"] as? [[String: Any]], raw.count <= 200_000,
+              let raw = source["messages"] as? [[String: Any]],
               let created = date(source["inserted_at"]) else {
             throw DeepSeekImportError.invalidData("会话元数据无效")
         }
         let title = (rawTitle as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "新对话"
-        var nodes = [Int: Node](), children = [Int: [Int]]()
-        for message in raw {
+        var nodes = [Int: Node](), parents = Set<Int>()
+        var sessionMetadata = source
+        sessionMetadata.removeValue(forKey: "messages")
+        for (index, message) in raw.enumerated() {
+            try Task.checkCancellation()
             guard let nodeID = integer(message["id"]), nodeID >= 0, nodes[nodeID] == nil,
                   let roleString = message["role"] as? String,
                   let role = ChatRole(rawValue: roleString.lowercased()),
@@ -166,7 +151,7 @@ enum DeepSeekImport {
                 guard let old = nodes[parent], old.message.role != role else {
                     throw DeepSeekImportError.invalidData("会话 \(id) 消息父节点缺失或角色不交替")
                 }
-                children[parent, default: []].append(nodeID)
+                parents.insert(parent)
             } else if role != .user { throw DeepSeekImportError.invalidData("根消息不是用户提问") }
             var content = "", reasoning = ""
             var elapsed: TimeInterval?
@@ -206,11 +191,9 @@ enum DeepSeekImport {
             }
             parsed.thinkingRequested = message["thinking_enabled"] as? Bool
             parsed.reasoningDuration = elapsed
-            var sessionMetadata = source
-            sessionMetadata.removeValue(forKey: "messages")
             parsed.attachments = try resources.attachments(for: message, session: id,
                 stableID: stableUUID("metadata|\(namespace)|\(id)|\(nodeID)"),
-                sessionMetadata: nodeID == raw.first.flatMap({ integer($0["id"]) }) ? sessionMetadata : nil)
+                sessionMetadata: index == 0 ? sessionMetadata : nil)
             nodes[nodeID] = Node(id: nodeID, parent: parent, message: parsed)
         }
         if raw.isEmpty {
@@ -224,14 +207,16 @@ enum DeepSeekImport {
         // Preserve ALL alternative branches as separately labeled linear chats, plus the current
         // path when it ends before a leaf. ChatSession cannot represent a native message tree.
         let endpoints = [current] + nodes.keys.filter {
-            $0 != current && children[$0, default: []].isEmpty
+            $0 != current && !parents.contains($0)
         }.sorted()
-        guard endpoints.count <= 256 else { throw DeepSeekImportError.unsafeArchive("单会话分支过多") }
         var result = [ChatSession]()
         for endpoint in endpoints {
-            var path = [ChatMessage](), seen = Set<Int>(), at: Int? = endpoint
+            try Task.checkCancellation()
+            var path = [ChatMessage](), at: Int? = endpoint
             while let next = at {
-                guard seen.insert(next).inserted, let node = nodes[next] else {
+                try Task.checkCancellation()
+                // Parents were checked to exist and be strictly smaller IDs; cycles are impossible.
+                guard let node = nodes[next] else {
                     throw DeepSeekImportError.invalidData("循环或丢失消息")
                 }
                 path.append(node.message); at = node.parent
@@ -243,6 +228,13 @@ enum DeepSeekImport {
                                       updatedAt: updated, isPinned: pinned && endpoint == current, messages: path))
         }
         return result
+    }
+
+    private static func sessionIndex(_ data: Data) throws -> [[String: Any]] {
+        guard let index = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw DeepSeekImportError.invalidData("会话索引格式错误")
+        }
+        return index
     }
 
     private static func dictionary(_ data: Data, _ name: String) throws -> [String: Any] {
@@ -267,18 +259,23 @@ enum DeepSeekImport {
         return string.isEmpty ? "新对话" : string
     }
 
-    private static func date(_ value: Any?) -> Date? {
-        guard let text = value as? String else { return nil }
-        let pattern = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$"#
-        guard text.range(of: pattern, options: .regularExpression) != nil else { return nil }
-        let parts = text.dropLast().split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+    private static let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
         formatter.isLenient = false
-        guard let base = formatter.date(from: String(parts[0]) + "Z"),
-              formatter.string(from: base) == String(parts[0]) + "Z" else { return nil }
+        return formatter
+    }()
+
+    private static func date(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return nil }
+        let pattern = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$"#
+        guard text.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        let parts = text.dropLast().split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let wholeSeconds = String(parts[0]) + "Z"
+        guard let base = timestampFormatter.date(from: wholeSeconds),
+              timestampFormatter.string(from: base) == wholeSeconds else { return nil }
         if parts.count == 1 { return base }
         guard let fraction = Double("0." + String(parts[1])), fraction.isFinite else { return nil }
         return base.addingTimeInterval(fraction)
