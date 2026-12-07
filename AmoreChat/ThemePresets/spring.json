@@ -291,8 +291,8 @@
         "borderColor": "#F2BE6A"
       }
     },
-    "innerBg": "#390E17",
-    "innerAlpha": 0.4,
+    "innerBg": "#591822",
+    "innerAlpha": 0,
     "shadow": 6,
     "shadowColor": "#00000077",
     "bottomInset": 10,
@@ -323,7 +323,6 @@
     "bg": "#390E17",
     "fg": "#FFF3D6",
     "blur": 14,
-    "divider": "#9F4F39",
     "titleSize": 17,
     "drawer": {
       "bg": "#591822",

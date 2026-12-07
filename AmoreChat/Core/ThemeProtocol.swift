@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// Lossless Codable JSON tree used at the theme API boundary. Unknown properties
 /// survive a device round-trip, while ThemeConfig renders only validated fields.
@@ -197,6 +198,60 @@ enum ThemeProtocol {
         return value
     }
 
+    /// A local image URL is accepted only in the exact UUID JPEG form emitted by
+    /// ThemeLocalStore. It is a reference, never a filesystem path or credential.
+    static func localImageFilename(_ raw: String) -> String? {
+        let prefix = "amoretheme://local/"
+        guard raw.hasPrefix(prefix) else { return nil }
+        let filename = String(raw.dropFirst(prefix.count))
+        guard filename.count == 40, filename.hasSuffix(".jpg") else { return nil }
+        let text = String(filename.dropLast(4))
+        guard let uuid = UUID(uuidString: text), uuid.uuidString.lowercased() == text else { return nil }
+        return filename
+    }
+
+    /// Extract every local reference so persisted documents can be validated on restore.
+    static func localImageReferences(in document: ThemeJSONValue) -> [String]? {
+        var references: [String] = []
+        func visit(_ value: ThemeJSONValue) -> Bool {
+            switch value {
+            case .object(let fields):
+                for child in fields.values where !visit(child) { return false }
+            case .array(let items):
+                for child in items where !visit(child) { return false }
+            case .string(let raw) where raw.hasPrefix("amoretheme://local/"):
+                guard localImageFilename(raw) != nil else { return false }
+                references.append(raw)
+            default: break
+            }
+            return true
+        }
+        return visit(document) ? references : nil
+    }
+
+    /// Public image fields that must be materialized before a theme is assigned.
+    static func remoteImageFields(in document: ThemeJSONValue) -> [([String], URL)] {
+        var result: [([String], URL)] = []
+        func visit(_ value: ThemeJSONValue, path: [String], parent: String?) {
+            guard let fields = value.dictionary else {
+                if case let .array(items) = value {
+                    for (index, child) in items.enumerated() { visit(child, path: path + [String(index)], parent: parent) }
+                }
+                return
+            }
+            for (key, child) in fields {
+                let isImage = key == "imageUrl" || (parent == "assets" && ["background", "preview", "splash"].contains(key))
+                if isImage, case let .string(raw) = child, let url = imageURL(raw), url.scheme?.lowercased() == "https" {
+                    result.append((path + [key], url))
+                } else {
+                    visit(child, path: path + [key], parent: key)
+                }
+            }
+        }
+        visit(document, path: [], parent: nil)
+        return result
+    }
+
     /// Only app-bundled preset paths or credential-free HTTPS image URLs are loadable.
     static func imageURL(_ raw: String?) -> URL? {
         guard let raw, !raw.isEmpty, raw.count <= 2048, !raw.contains("\\"),
@@ -206,6 +261,10 @@ enum ThemeProtocol {
         if raw.hasPrefix("/api/v1/public/theme-image/"), let url = BackendConfig.absoluteURL(raw),
            url.scheme?.lowercased() == "https", let host = url.host,
            host.lowercased() == BackendConfig.baseURL.host?.lowercased() { return url }
+        if raw.hasPrefix("amoretheme://local/"),
+           let url = URL(string: raw), url.host == "local", url.user == nil, url.password == nil,
+           url.query == nil, url.fragment == nil, url.pathComponents.count == 2,
+           localImageFilename(raw) != nil { return url }
         if raw.hasPrefix("assets/background/") {
             let name = String(raw.dropFirst("assets/background/".count))
             guard !name.isEmpty, name.range(of: #"^[A-Za-z0-9_-]+(?:\\.(?:png|jpg|jpeg|webp))?$"#, options: .regularExpression) != nil else { return nil }

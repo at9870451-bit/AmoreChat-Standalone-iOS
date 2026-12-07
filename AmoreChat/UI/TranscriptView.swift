@@ -361,11 +361,10 @@ private struct MessageRow: View, Equatable {
                         if isUser {
                             UserMessageBubble(source: message.content)
                                 .equatable()
-                                .modifier(ThemedMessageBubbleStyle(bubble: userBubble, isUser: true))
                         } else {
-                            RichTextView(source: message.content, isStreaming: message.status == .streaming)
+                            RichTextView(source: message.content, isStreaming: message.status == .streaming,
+                                         bubbleWidthRatio: assistantBubble.flatMap { ThemeProtocol.clamped($0.maxWidthRatio, 0.35...1, fallback: 1) })
                                 .equatable()
-                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("message.assistant.content")
                                 .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
                         }

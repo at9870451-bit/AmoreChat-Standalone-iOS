@@ -64,14 +64,20 @@ struct ThemeComposerAppearance {
         let stroke = number(original?.borderWidth, \.borderWidth, 0...8, 0.7)
         let depth = number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return ZStack {
-            if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
-            shape.fill(fill.opacity(alpha * glass))
-            if let reference = original?.imageUrl ?? navigation?.imageUrl {
-                ThemeImageLayer(raw: reference, bundledName: nil, fit: false, alpha: alpha * glass, blur: CGFloat(blur))
-            }
-        }
-        .clipShape(shape)
+        return ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
+                    shape.fill(fill.opacity(alpha * glass))
+                    if let reference = original?.imageUrl ?? navigation?.imageUrl {
+                        ThemeImageLayer(raw: reference, bundledName: nil, fit: false, alpha: alpha * glass, blur: CGFloat(blur))
+                    }
+                }.clipShape(shape)
+                if let widget = original?.decoration, ["christmas","spring"].contains(widget) {
+                    Text(widget == "christmas" ? "🎄" : "🧧")
+                        .font(.system(size: 14)).padding(.trailing, 4).padding(.bottom, 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }.clipShape(shape)
         .overlay { shape.strokeBorder(border, lineWidth: CGFloat(stroke)) }
         .shadow(color: shadow, radius: CGFloat(depth))
         .allowsHitTesting(false)
@@ -92,7 +98,35 @@ struct ThemeComposerButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeBody(configuration: Configuration) -> some View {
+    func widget(side: String) -> some View {
+        let mark = original?.decoration
+        let glyph = side == "leading" ? (mark?.split(separator: ",").first.map(String.init) ?? "") : (mark?.split(separator: ",").dropFirst().first.map(String.init) ?? "")
+        Group {
+            switch glyph {
+            case "sparkles": Image(systemName: "sparkles")
+            case "star": Image(systemName: "star.fill")
+            case "heart": Image(systemName: "heart.fill")
+            case "music.note": Image(systemName: "music.note")
+            case "leaf": Image(systemName: "leaf.fill")
+            case "circle": Circle().fill(ThemeComposerAppearance.color(original?.caret, ChatTheme.accent)).frame(width: 8, height: 8)
+            case "snowflake": Image(systemName: "snowflake")
+            case "bell": Image(systemName: "bell.fill")
+            case "lantern": Text("🏮").font(.system(size: 14))
+            case "gift": Image(systemName: "gift.fill")
+            case "candy": Text("🍬").font(.system(size: 14))
+            default: EmptyView()
+            }
+        }.font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(ThemeComposerAppearance.color(original?.caret, ChatTheme.accent))
+            .accessibilityHidden(true)
+    }
+
+    func widgetInset(for side: String) -> CGFloat {
+        let mark = original?.decoration?.split(separator: ",").map(String.init) ?? []
+        return mark.contains(side == "leading" ? "left" : "right") ? 16 : 0
+    }
+
+    func layer(defaultBackground: Color, defaultBorder: Color) -> some View {
         let variant = !enabled ? token?.disabled : (configuration.isPressed ? token?.pressed : nil)
         let color = ThemeComposerAppearance.color(variant?.icon ?? token?.icon, baseTint)
         let background = ThemeComposerAppearance.color(variant?.bg ?? token?.bg, baseBackground)

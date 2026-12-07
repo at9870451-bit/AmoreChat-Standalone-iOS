@@ -88,6 +88,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
         var shadowColor: String? = nil
         var lineSpacing: Double? = nil
         var alignment: String? = nil
+        var decoration: String? = nil
         var buttons: [String: Control]? = nil
         var labels: [String: Label]? = nil
         var states: [String: State]? = nil

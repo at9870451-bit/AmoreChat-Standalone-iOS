@@ -82,10 +82,5 @@ struct ChatHeaderView: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
         .background(bg)
-        .overlay(alignment: .bottom) {
-            if ThemeProtocol.validColor(nav?.divider) {
-                ThemeComposerAppearance.color(nav?.divider, ChatTheme.line).frame(height: 0.5).allowsHitTesting(false)
-            }
-        }
     }
 }

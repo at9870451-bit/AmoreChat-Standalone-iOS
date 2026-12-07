@@ -114,6 +114,7 @@ struct ComposerView: View {
                     if voiceMode || speechInputActive {
                         voicePad
                     } else {
+                        ZStack(alignment: .topTrailing) {
                         TextField("发消息或按住说话", text: $controller.draft,
                                   prompt: Text("发消息或按住说话").foregroundColor(
                                     ThemeComposerAppearance.color(appearance.original?.placeholder, Color(uiColor: .placeholderText))),
@@ -133,16 +134,32 @@ struct ComposerView: View {
                             .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
                             .foregroundStyle(inputText)
                             .frame(minHeight: appearance.textHeight, alignment: .topLeading)
-                            .background(ThemeComposerAppearance.color(appearance.original?.innerBg, .clear)
-                                .opacity(ThemeProtocol.clamped(appearance.original?.innerAlpha, 0...1, fallback: 1)),
-                                in: RoundedRectangle(cornerRadius: 9))
+                            // Text entry stays transparent unless the user explicitly chooses
+                            // a separate inner surface in the local theme editor.
+                            .background {
+                                if let inner = appearance.original?.innerBg,
+                                   ThemeProtocol.clamped(appearance.original?.innerAlpha, 0...1, fallback: 0) > 0 {
+                                    ThemeComposerAppearance.color(inner, .clear)
+                                        .opacity(ThemeProtocol.clamped(appearance.original?.innerAlpha, 0...1, fallback: 0))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
                             .accessibilityLabel("消息")
                             .accessibilityIdentifier("composer.message")
                             .accessibilityHint(controller.backendReady
                                 ? "输入消息，或添加附件后发送"
                                 : "草稿会保存；接入后端前无法发送")
+                        HStack {
+                            appearance.widget(side: "leading")
+                            Spacer(minLength: 0)
+                            appearance.widget(side: "trailing")
+                        }
+                        .padding(.leading, appearance.widgetInset(for: "leading"))
+                        .padding(.trailing, appearance.widgetInset(for: "trailing"))
+                        .frame(minHeight: appearance.textHeight, alignment: .top)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                     }
-
+                    .padding(.horizontal, appearance.original?.decoration == nil ? 0 : 10)
                 }
 
                 if voiceMode || speechInputActive {
