@@ -158,16 +158,12 @@ struct ComposerView: View {
                         .padding(.trailing, appearance.widgetInset(for: "trailing"))
                         .frame(minHeight: appearance.textHeight, alignment: .top)
                         .allowsHitTesting(false).accessibilityHidden(true)
+                        }
                     }
                     .padding(.horizontal, appearance.original?.decoration == nil ? 0 : 10)
                 }
+            }
 
-                if voiceMode || speechInputActive {
-                    ChatTheme.line.opacity(0.8)
-                        .frame(height: 0.5)
-                        .padding(.horizontal, -12)
-                        .accessibilityHidden(true)
-                }
 
                 HStack(spacing: 0) {
                     ScrollView(.horizontal) {

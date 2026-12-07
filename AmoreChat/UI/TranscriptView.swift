@@ -53,7 +53,8 @@ struct TranscriptView: View {
                         ForEach(storedMessages[window]) { message in
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
-                                        onReadAloud: onReadAloud)
+                                        onReadAloud: onReadAloud,
+                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)))
                                 .id(message.id)
                         }
                         if window.upperBound < storedMessages.count {
@@ -231,6 +232,7 @@ private struct MessageHost: View {
     let stored: ChatMessage
     let isLast: Bool
     let onReadAloud: (String) -> Void
+    let transcriptWidth: CGFloat
 
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
@@ -250,7 +252,7 @@ private struct MessageHost: View {
                    canEdit: message.role == .user && controller.messageActionsAvailable,
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
-                           || !message.attachments.isEmpty))
+                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth)
             .equatable()
     }
 }
@@ -277,6 +279,7 @@ private struct MessageRow: View, Equatable {
     let canContinue: Bool
     let canEdit: Bool
     let canReexecute: Bool
+    let transcriptWidth: CGFloat
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -359,11 +362,13 @@ private struct MessageRow: View, Equatable {
                 if !message.content.isEmpty {
                     Group {
                         if isUser {
-                            UserMessageBubble(source: message.content)
+                            UserMessageBubble(source: message.content,
+                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)))
                                 .equatable()
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming,
-                                         bubbleWidthRatio: assistantBubble.flatMap { ThemeProtocol.clamped($0.maxWidthRatio, 0.35...1, fallback: 1) })
+                                         bubbleWidthRatio: assistantBubble.flatMap { ThemeProtocol.clamped($0.maxWidthRatio, 0.35...1, fallback: 0.91) },
+                                         proposedBubbleWidth: transcriptWidth)
                                 .equatable()
                                 .accessibilityIdentifier("message.assistant.content")
                                 .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
