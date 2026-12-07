@@ -105,7 +105,7 @@ enum ZIPWireBody {
         do {
             #if os(iOS)
             // May finish a user-initiated stream after the phone locks, but never before first unlock.
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], atPath: url.path)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
             #endif
             let writer = Writer(output: output, directory: attachmentsDirectory)
             try writer.write(fields, messages)

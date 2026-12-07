@@ -88,7 +88,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                 do {
                     do {
                         defer { bodyFile?.remove() }
-                        try await Self.receive(request: outbound, session: transport, bodyFile: bodyFile,
+                        try await Self.receive(request: outbound, session: transport,
                                                acceptsSkillReceipts: acceptsSkillReceipts, continuation: continuation)
                     }
                     continuation.finish()
@@ -227,6 +227,15 @@ struct OpenAICompatibleBackend: ChatBackend {
         for attachment in message.attachments where attachment.localOnly != true {
             try Task.checkCancellation()
             guard attachment.localURL.isFileURL else { throw AdapterError.unsupportedAttachment }
+            if Self.isZIP(attachment) {
+                let name = attachment.name.prefix(100).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+                let label = segment.map { "，第 \($0.index)/\($0.count) 段" } ?? ""
+                text.append(.text("\n\n[ZIP 附件：\(name)\(label)]\n"))
+                text.append(.source(.init(id: attachment.id, archive: attachment.localURL,
+                                         sidecar: ZIPAttachmentText.sidecar(for: attachment.localURL), segment: segment)))
+                text.append(.text("\n[/ZIP 附件]"))
+                continue
+            }
             let mime = attachment.type.lowercased()
             let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]
             let textTypes: Set<String> = ["text/plain", "text/markdown", "text/csv", "text/xml", "application/json", "application/xml", "text/x-python", "text/x-yaml", "application/pdf",
@@ -259,7 +268,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                     guard Self.matchesImageSignature(bytes, mime: mime) else { throw AdapterError.unsupportedAttachment }
                     uploadBytes = bytes; uploadType = mime
                 }
-                images.append(["type": "image_url", "image_url": ["url": "data:\(uploadType);base64,\(uploadBytes.base64EncodedString())"]])
+                images.append("data:\(uploadType);base64,\(uploadBytes.base64EncodedString())")
             } else {
                 let content: String
                 if mime == "application/pdf" {
@@ -281,15 +290,10 @@ struct OpenAICompatibleBackend: ChatBackend {
                 }
                 let name = String(attachment.name.prefix(100)).replacingOccurrences(of: "\n", with: " ")
                     .replacingOccurrences(of: "\r", with: " ")
-                text += "\n\n[Attached text file: \(name)]\n\(content)\n[/Attached text file]"
+                text.append(.text("\n\n[Attached text file: \(name)]\n\(content)\n[/Attached text file]"))
             }
         }
-        if images.isEmpty {
-            result["content"] = text
-        } else {
-            result["content"] = [["type": "text", "text": text]] + images
-        }
-        return result
+        return .init(message.role.rawValue, text: text, images: images)
     }
 
     private static func matchesImageSignature(_ data: Data, mime: String) -> Bool {
