@@ -213,8 +213,60 @@ enum ThemeProtocol {
         }
         if raw.hasPrefix("/theme-presets/"), let url = BackendConfig.absoluteURL(raw),
            url.scheme?.lowercased() == "https", url.host?.lowercased() == BackendConfig.baseURL.host?.lowercased() { return url }
+        if raw.hasPrefix("amoretheme://local/"),
+           let url = URL(string: raw), url.host == "local", url.user == nil, url.password == nil,
+           url.query == nil, url.fragment == nil, url.pathComponents.count == 2,
+           localImageFilename(raw) != nil { return url }
         return nil
     }
+
+    static func localImageFilename(_ raw: String) -> String? {
+        let prefix = "amoretheme://local/"
+        guard raw.hasPrefix(prefix) else { return nil }
+        let filename = String(raw.dropFirst(prefix.count))
+        guard filename.count == 40, filename.hasSuffix(".jpg") else { return nil }
+        let value = String(filename.dropLast(4))
+        guard let uuid = UUID(uuidString: value), uuid.uuidString.lowercased() == value else { return nil }
+        return filename
+    }
+
+    static func localImageReferences(in document: ThemeJSONValue) -> [String]? {
+        var refs: [String] = []
+        func walk(_ value: ThemeJSONValue) -> Bool {
+            switch value {
+            case .object(let values):
+                for item in values.values where !walk(item) { return false }
+            case .array(let values):
+                for item in values where !walk(item) { return false }
+            case .string(let raw) where raw.hasPrefix("amoretheme://local/"):
+                guard localImageFilename(raw) != nil else { return false }
+                refs.append(raw)
+            default: break
+            }
+            return true
+        }
+        return walk(document) ? refs : nil
+    }
+
+    static func remoteImageFields(in document: ThemeJSONValue) -> [([String], URL)] {
+        var found: [([String], URL)] = []
+        func walk(_ value: ThemeJSONValue, path: [String], parent: String?) {
+            if let object = value.dictionary {
+                for (key, child) in object {
+                    let imageKey = key == "imageUrl" || (parent == "assets" && ["background", "preview", "splash"].contains(key))
+                    if imageKey, case .string(let raw) = child,
+                       let url = imageURL(raw), url.scheme?.lowercased() == "https" {
+                        found.append((path + [key], url))
+                    } else { walk(child, path: path + [key], parent: key) }
+                }
+            } else if case .array(let values) = value {
+                for (i, child) in values.enumerated() { walk(child, path: path + [String(i)], parent: parent) }
+            }
+        }
+        walk(document, path: [], parent: nil)
+        return found
+    }
+
 }
 
 
