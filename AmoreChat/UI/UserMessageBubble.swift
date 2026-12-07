@@ -40,7 +40,6 @@ struct UserMessageBubble: View, Equatable {
                         }
                     }.clipShape(shape)
                 }
-                .frame(maxWidth: maximumWidth, alignment: .trailing)
                 .overlay {
                     if ThemeProtocol.validColor(theme?.borderColor) {
                         shape.strokeBorder(ThemeComposerAppearance.color(theme?.borderColor, .clear),
