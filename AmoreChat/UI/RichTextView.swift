@@ -74,6 +74,7 @@ struct RichTextView: View, Equatable {
         }
         .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumBubbleWidth ?? proposedBubbleWidth.map { $0 * CGFloat(bubbleWidthRatio ?? 0.91) },
             natural: !isReasoning && !isPlainText))
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: page.text, initial: true) { _, value in
             if !isPlainText { rendering.update(source: value, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }

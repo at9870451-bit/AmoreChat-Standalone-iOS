@@ -28,10 +28,10 @@ struct UserMessageBubble: View, Equatable {
                 .foregroundStyle(ThemeComposerAppearance.color(theme?.fg, ChatTheme.raised))
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(theme?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: true, vertical: true)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
                 .padding(.vertical, CGFloat(ThemeProtocol.clamped(theme?.paddingY, 0...64, fallback: 11)))
-                .frame(maxWidth: maximumWidth, alignment: .trailing)
+                .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))
                 .background {
                     ZStack {
                         ThemeComposerAppearance.color(theme?.bg, ChatTheme.raised).opacity(alpha)
@@ -40,6 +40,7 @@ struct UserMessageBubble: View, Equatable {
                         }
                     }.clipShape(shape)
                 }
+                .frame(maxWidth: maximumWidth, alignment: .trailing)
                 .overlay {
                     if ThemeProtocol.validColor(theme?.borderColor) {
                         shape.strokeBorder(ThemeComposerAppearance.color(theme?.borderColor, .clear),
