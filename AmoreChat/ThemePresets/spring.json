@@ -301,7 +301,8 @@
     "glassAlpha": 0.98,
     "height": 72,
     "fontWeight": "regular",
-    "lineSpacing": 3
+    "lineSpacing": 3,
+    "decoration": "spring"
   },
   "buttons": {
     "primaryBg": "#BC2336",

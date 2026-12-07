@@ -8,11 +8,17 @@ struct RichTextView: View, Equatable {
         lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
+            && lhs.bubbleWidthRatio == rhs.bubbleWidthRatio && lhs.bubbleTextColor == rhs.bubbleTextColor
+            && lhs.maximumBubbleWidth == rhs.maximumBubbleWidth
     }
     let source: String
     var isReasoning = false
     var isStreaming = false
     var isPlainText = false
+    /// Optional outer bubble width, expressed relative to the message row's proposal.
+    var bubbleWidthRatio: Double? = nil
+    var bubbleTextColor: Color? = nil
+    var maximumBubbleWidth: CGFloat? = nil
     // At most one page is laid out, even after repeatedly browsing a huge message.
     @State private var pageOffset = 0
     @State private var followsStream = true
@@ -65,8 +71,8 @@ struct RichTextView: View, Equatable {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+        .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumBubbleWidth,
+            natural: !isReasoning && !isPlainText))
         .onChange(of: page.text, initial: true) { _, value in
             if !isPlainText { rendering.update(source: value, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }
@@ -93,9 +99,11 @@ struct RichTextView: View, Equatable {
     }
 
     private func prose(_ text: Text) -> some View {
-        text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
+        let styled = text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
+            .foregroundColor(bubbleTextColor)
             .lineSpacing(isReasoning ? 6 : 8)
-            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+        if isReasoning || isPlainText { styled } else { styled }
     }
     private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {
         VStack(alignment: .leading, spacing: 0) {
