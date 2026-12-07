@@ -49,14 +49,15 @@ struct ComposerView: View {
     private var hasText: Bool { !controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var hasContent: Bool { hasText || !controller.attachments.isEmpty }
     private var appearance: ThemeComposerAppearance {
-        let t = ThemeManager.shared.config
-        let state = [
-            ("recording", holdingToSpeak || speechInputActive || speechFinishing || speechPermissionPending),
-            ("sending", controller.isGenerating),
-            ("expanded", attachmentsOpen || !controller.attachments.isEmpty || controller.draft.contains("\n") || controller.draft.count > 52),
-            ("typing", hasText), ("focus", messageFocused), ("keyboard", keyboardVisible)
-        ].compactMap { $0.1 ? $0.0 : nil }
-        return ThemeComposerAppearance(original: t.inputBar, navigation: t.navigation?.bottom, active: state)
+        let config = ThemeManager.shared.config
+        var active: [String] = []
+        if holdingToSpeak || speechInputActive || speechFinishing || speechPermissionPending { active.append("recording") }
+        if controller.isGenerating { active.append("sending") }
+        if attachmentsOpen || !controller.attachments.isEmpty || controller.draft.contains("\n") || controller.draft.count > 52 { active.append("expanded") }
+        if hasText { active.append("typing") }
+        if messageFocused { active.append("focus") }
+        if keyboardVisible { active.append("keyboard") }
+        return ThemeComposerAppearance(original: config.inputBar, navigation: config.navigation?.bottom, active: active)
     }
     private func control(_ kind: String) -> ThemeConfig.InputBar.Control? { appearance.original?.buttons?[kind] }
     private var inputText: Color { ThemeComposerAppearance.color(appearance.original?.fg, Color(uiColor: .label)) }
