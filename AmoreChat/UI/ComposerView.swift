@@ -162,8 +162,6 @@ struct ComposerView: View {
                     }
                     .padding(.horizontal, appearance.original?.decoration == nil ? 0 : 10)
                 }
-            }
-
 
                 HStack(spacing: 0) {
                     ScrollView(.horizontal) {
