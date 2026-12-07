@@ -203,7 +203,9 @@ final class ThemeManager {
                       let payload = detail.dictionary,
                       let raw = payload["config"] ?? payload["theme"]?.dictionary?["config"],
                       let (_, normalized) = ThemeProtocol.decode(raw) else { continue }
-                let record = ThemeDownloadRecord(id: item.id, version: item.version, detail: detail, document: normalized)
+                let localDocument = try await ThemeProtocol.materializeImages(normalized, store: store)
+                guard requestRevision == revision else { return }
+                let record = ThemeDownloadRecord(id: item.id, version: item.version, detail: detail, document: localDocument)
                 if (try? store.saveDownload(record)) != nil { complete.append(item) }
             }
             guard requestRevision == revision else { return }
@@ -309,7 +311,8 @@ final class ThemeManager {
                 let doc = Self.withMetadata(normalized, id: themeId, name: name ?? Self.string(payload["name"]) ?? "主题")
                 guard Self.localImagesExist(in: doc, store: store) else { throw ThemeLocalError.unsafeFile }
                 let titled = ThemeProtocol.decode(doc)?.1 ?? normalized
-                record = ThemeDownloadRecord(id: themeId, version: Self.version(payload, decoded: decoded), detail: detail, document: titled)
+                let localDocument = try await ThemeProtocol.materializeImages(titled, store: store)
+                record = ThemeDownloadRecord(id: themeId, version: Self.version(payload, decoded: decoded), detail: detail, document: localDocument)
                 try store.saveDownload(record)
             }
             guard owner == accountID, requestRevision == revision,
