@@ -30,7 +30,6 @@ struct UserMessageBubble: View, Equatable {
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
                 .padding(.vertical, CGFloat(ThemeProtocol.clamped(theme?.paddingY, 0...64, fallback: 11)))
-                .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))
                 .background {
                     ZStack {
                         ThemeComposerAppearance.color(theme?.bg, ChatTheme.raised).opacity(alpha)
@@ -47,8 +46,7 @@ struct UserMessageBubble: View, Equatable {
                 }
                 .shadow(color: ThemeComposerAppearance.color(theme?.shadowColor, .clear),
                         radius: CGFloat(ThemeProtocol.clamped(theme?.shadow, 0...64, fallback: 0)))
-                // Let the text's laid-out width determine the shape; a capped flexible
-                // frame here expands every short message to the cap on wide devices.
+                .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))
                 .accessibilityIdentifier("message.user.bubble")
 
             // Controls/help must not stretch the background around short last pages.

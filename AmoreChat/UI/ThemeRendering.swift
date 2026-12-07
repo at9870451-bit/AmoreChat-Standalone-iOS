@@ -180,6 +180,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
             .shadow(color: ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
                                             fallback: .clear),
                     radius: CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0)))
+            .modifier(IntrinsicMessageBubbleLayout(maximumWidth: CGFloat(590 * ThemeProtocol.clamped(bubble?.maxWidthRatio, 0.35...1, fallback: isUser ? 0.78 : 0.91)), natural: true))
     }
 
     private static func weight(_ raw: String?) -> Font.Weight {

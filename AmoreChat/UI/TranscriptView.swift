@@ -372,7 +372,6 @@ private struct MessageRow: View, Equatable {
                                 .equatable()
                                 .accessibilityIdentifier("message.assistant.content")
                                 .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
-                                .frame(maxWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(assistantBubble?.maxWidthRatio, 0.35...1, fallback: 0.91)), alignment: .leading)
                         }
                     }
                 } else if message.status == .streaming &&
