@@ -28,7 +28,6 @@ struct UserMessageBubble: View, Equatable {
                 .foregroundStyle(ThemeComposerAppearance.color(theme?.fg, ChatTheme.raised))
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(theme?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
                 .padding(.vertical, CGFloat(ThemeProtocol.clamped(theme?.paddingY, 0...64, fallback: 11)))
                 .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))
