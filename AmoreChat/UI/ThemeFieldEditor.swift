@@ -63,11 +63,11 @@ struct ThemeFieldEditor: View {
                               data.count <= 20 * 1024 * 1024,
                               let jpeg = await Task.detached(priority: .utility, operation: { Self.jpeg(data) }).value
                         else { uploadMessage = "无法读取图片或图片过大。"; return }
-                        let url = try await manager.uploadImage(jpeg)
+                        let url = try manager.saveImageLocally(jpeg)
                         set(.string(url), at: selected + ["imageUrl"])
                         if changesBackground { set(.string("image"), at: selected + ["type"]) }
-                        uploadMessage = "图片已上传并预览。"
-                    } catch { uploadMessage = "图片上传失败，请检查连接和登录状态。" }
+                        uploadMessage = "图片已保存在本机。"
+                    } catch { uploadMessage = "图片未能保存在本机，请检查图片格式与大小。" }
                 }
             }
     }
@@ -156,9 +156,10 @@ struct ThemeFieldEditor: View {
                 ThemeImageLayer(raw: url, bundledName: nil, fit: false, alpha: 1, blur: 0).frame(height: 76)
                 Button("移除图片") { set(nil, at: path+["imageUrl"]) }
             }
-            PhotosPicker(uploading ? "图片上传中…" : "选择并上传图片", selection: $image, matching: .images)
-                .disabled(uploading || !manager.canUpload)
-            if !manager.canUpload { Text("登录后可以上传图片。") .font(.caption) }
+            PhotosPicker(uploading ? "图片保存中…" : "选择图片并保存在本机", selection: $image, matching: .images)
+                .disabled(uploading)
+            Text("图片仅保存在本机，不会上传到云端。")
+                .font(.caption).foregroundStyle(ChatTheme.muted)
             if !uploadMessage.isEmpty { Text(uploadMessage).font(.caption) }
         }
     }

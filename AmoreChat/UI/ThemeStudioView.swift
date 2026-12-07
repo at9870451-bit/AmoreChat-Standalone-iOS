@@ -91,11 +91,11 @@ struct ThemeStudioView: View {
                     Text("v\(item.version)\(item.id < 0 ? " · 本机预设" : "")").font(.caption).foregroundStyle(ChatTheme.muted)
                 }
                 Spacer()
-                if item.id > 0, auth.isSignedIn {
+                if item.id > 0 || item.id < 0 {
                     Button {
                         Task { await manager.toggleFavorite(item) }
                     } label: { Image(systemName: manager.favorites.contains { $0.id == item.id } ? "heart.fill" : "heart") }
-                    .accessibilityLabel("切换收藏")
+                    .accessibilityLabel("切换本机收藏")
                 }
                 Button(manager.appliedThemeId == item.id ? "使用中" : "使用") {
                     Task {
@@ -116,7 +116,7 @@ struct ThemeStudioView: View {
                 message = "草稿已保存在本机"
             }.buttonStyle(.bordered)
             Spacer()
-            Button(auth.isSignedIn ? "应用并同步" : "本机应用") {
+            Button("本机应用") {
                 Task {
                     if await manager.applyDocument(document) {
                         changed = false; message = "已应用主题"
