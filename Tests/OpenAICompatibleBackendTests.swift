@@ -228,7 +228,7 @@ final class OpenAICompatibleBackendTests: XCTestCase {
             for try await _ in stream {}
             XCTFail("Expected HTTP error")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("401"))
+            XCTAssertEqual(error as? ChatHTTPFailure, .accessDenied)
             XCTAssertFalse(error.localizedDescription.contains("fixture-fake-secret"))
             XCTAssertFalse(error.localizedDescription.contains("server detail"))
         }
