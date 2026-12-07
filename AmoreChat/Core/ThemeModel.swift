@@ -54,6 +54,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
         var imageUrl: String? = nil
         var fontSize: Double? = nil
         var fontWeight: String? = nil
+        var lineSpacing: Double? = nil
         var shadowColor: String? = nil
     }
 

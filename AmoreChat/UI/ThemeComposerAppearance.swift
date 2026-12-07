@@ -49,7 +49,7 @@ struct ThemeComposerAppearance {
     var textHeight: CGFloat { number(original?.height, \.height, 32...220, 44) }
     func widget(side: String) -> some View {
         let decoration = original?.decoration ?? ""
-        Group {
+        return Group {
             switch (decoration, side) {
             case ("christmas", "leading"): Text("❄︎")
             case ("christmas", "trailing"): Image(systemName: "sparkles")

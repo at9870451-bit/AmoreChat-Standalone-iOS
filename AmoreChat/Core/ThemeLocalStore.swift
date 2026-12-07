@@ -173,7 +173,6 @@ struct ThemeLocalStore: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
-        request.httpShouldSetCookies = false
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
