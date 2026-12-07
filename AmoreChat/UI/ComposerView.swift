@@ -123,7 +123,6 @@ struct ComposerView: View {
             .padding(.trailing, appearance.widgetInset(for: "trailing"))
             .frame(minHeight: appearance.textHeight, alignment: .top)
             .allowsHitTesting(false).accessibilityHidden(true)
-            }
         }
     }
 
