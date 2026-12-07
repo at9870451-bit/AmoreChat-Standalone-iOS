@@ -90,7 +90,13 @@ struct ThemeImageLayer: View {
 
     private var url: URL? { ThemeProtocol.imageURL(raw) }
     private var localImage: UIImage? {
-        if let url, url.scheme == "amoretheme" { return UIImage(named: url.lastPathComponent) }
+        if let url, url.scheme == "amoretheme", url.host == "local",
+           let data = ThemeManager.shared.localImageData(raw ?? "") {
+            return UIImage(data: data)
+        }
+        if let url, url.scheme == "amoretheme", url.host == "bundle" {
+            return UIImage(named: url.lastPathComponent)
+        }
         if let last = url?.lastPathComponent, last.hasSuffix(".png") {
             return UIImage(named: String(last.dropLast(4)))
         }
