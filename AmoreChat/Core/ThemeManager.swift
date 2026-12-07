@@ -203,7 +203,7 @@ final class ThemeManager {
                       let payload = detail.dictionary,
                       let raw = payload["config"] ?? payload["theme"]?.dictionary?["config"],
                       let (_, normalized) = ThemeProtocol.decode(raw) else { continue }
-                let localDocument = try await ThemeProtocol.materializeImages(normalized, store: store)
+                let localDocument = try await materializeImages(normalized)
                 guard requestRevision == revision else { return }
                 let record = ThemeDownloadRecord(id: item.id, version: item.version, detail: detail, document: localDocument)
                 if (try? store.saveDownload(record)) != nil { complete.append(item) }
@@ -311,7 +311,7 @@ final class ThemeManager {
                 let doc = Self.withMetadata(normalized, id: themeId, name: name ?? Self.string(payload["name"]) ?? "主题")
                 guard Self.localImagesExist(in: doc, store: store) else { throw ThemeLocalError.unsafeFile }
                 let titled = ThemeProtocol.decode(doc)?.1 ?? normalized
-                let localDocument = try await ThemeProtocol.materializeImages(titled, store: store)
+                let localDocument = try await materializeImages(titled)
                 record = ThemeDownloadRecord(id: themeId, version: Self.version(payload, decoded: decoded), detail: detail, document: localDocument)
                 try store.saveDownload(record)
             }
@@ -370,6 +370,16 @@ final class ThemeManager {
         guard let refs = ThemeProtocol.localImageReferences(in: document) else { return false }
         return refs.allSatisfy(store.containsImage)
     }
+
+    private func materializeImages(_ document: ThemeJSONValue) async throws -> ThemeJSONValue {
+        var result = document
+        for (path, url) in ThemeProtocol.remoteImageFields(in: document) {
+            let reference = try await store.downloadImage(url)
+            result = ThemeProtocol.replacingImageReference(in: result, path: path, reference: reference)
+        }
+        return result
+    }
+
     private static func encode(_ config: ThemeConfig) -> ThemeJSONValue? {
         guard let data = try? JSONEncoder().encode(config) else { return nil }
         return ThemeJSONValue.parse(data).flatMap { ThemeProtocol.decode($0)?.1 }

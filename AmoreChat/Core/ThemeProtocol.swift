@@ -274,18 +274,6 @@ enum ThemeProtocol {
 
 
 extension ThemeProtocol {
-    /// Convert validated public theme images into private files before saving
-    /// the full theme record. Custom/untrusted schemes are never downloaded.
-    static func materializeImages(_ document: ThemeJSONValue,
-                                  store: ThemeLocalStore) async throws -> ThemeJSONValue {
-        var output = document
-        for (path, url) in remoteImageFields(in: document) {
-            let reference = try await store.downloadImage(url)
-            output = replacing(output, at: path[...], with: .string(reference))
-        }
-        return output
-    }
-
     private static func replacing(_ value: ThemeJSONValue, at path: ArraySlice<String>,
                                   with replacement: ThemeJSONValue) -> ThemeJSONValue {
         guard let key = path.first else { return replacement }
@@ -300,5 +288,9 @@ extension ThemeProtocol {
             return .array(updated)
         }
         return value
+    }
+
+    static func replacingImageReference(in document: ThemeJSONValue, path: [String], reference: String) -> ThemeJSONValue {
+        replacing(document, at: path[...], with: .string(reference))
     }
 }
