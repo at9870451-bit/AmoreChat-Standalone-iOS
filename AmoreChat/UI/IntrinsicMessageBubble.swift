@@ -38,5 +38,5 @@ private struct MeasuredBubbleLayout: Layout {
 }
 
 private extension CGFloat {
-    func clamped(minimum: CGFloat) -> CGFloat { max(minimum, self) }
+    func clamped(minimum: CGFloat) -> CGFloat { Swift.max(minimum, self) }
 }
