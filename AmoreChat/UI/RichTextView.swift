@@ -27,6 +27,7 @@ struct RichTextView: View, Equatable {
         let page = isStreaming && followsStream
             ? VisibleTextWindow.latest(source)
             : VisibleTextWindow.page(source, startingAt: pageOffset)
+        let visibleText = isReasoning || isPlainText ? page.text : MessageBubblePresentation.visibleText(page.text)
         VStack(alignment: .leading, spacing: 9) {
             if page.hasEarlier {
                 Button("查看前一段") {
@@ -35,9 +36,9 @@ struct RichTextView: View, Equatable {
                 }.font(.footnote).accessibilityIdentifier("message.text.previous")
             }
             if isReasoning || isPlainText {
-                messageBody(page.text)
+                messageBody(visibleText)
             } else {
-                messageBody(page.text)
+                messageBody(visibleText)
                     .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
                     .accessibilityIdentifier("message.assistant.content")
             }
@@ -57,17 +58,17 @@ struct RichTextView: View, Equatable {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: page.text, initial: true) { _, value in
+        .onChange(of: visibleText, initial: true) { _, value in
             if !isPlainText { rendering.update(source: value, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }
         .onChange(of: isStreaming) { wasStreaming, value in
             if wasStreaming && !value && followsStream {
                 pageOffset = max(0, page.totalBytes - VisibleTextWindow.byteLimit)
             }
-            if !isPlainText { rendering.update(source: page.text, isStreaming: value, windowStart: page.range.lowerBound) }
+            if !isPlainText { rendering.update(source: visibleText, isStreaming: value, windowStart: page.range.lowerBound) }
         }
         .onAppear {
-            if !isPlainText { rendering.update(source: page.text, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
+            if !isPlainText { rendering.update(source: visibleText, isStreaming: isStreaming, windowStart: page.range.lowerBound) }
         }
         .onDisappear { rendering.stop() }
     }
@@ -108,7 +109,8 @@ struct RichTextView: View, Equatable {
 
     private func prose(_ text: Text) -> some View {
         return text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
-            .foregroundColor(bubbleTextColor)
+            .foregroundColor(bubbleTextColor ?? (!isReasoning && !isPlainText
+                ? ThemeComposerAppearance.color(assistantBubble?.fg, ChatTheme.text) : nil))
             .lineSpacing(isReasoning ? 6 : 8)
             .textSelection(.enabled)
     }

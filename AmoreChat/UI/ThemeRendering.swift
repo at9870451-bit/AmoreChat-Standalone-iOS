@@ -147,7 +147,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
     func body(content: Content) -> some View {
         let radius = CGFloat(ThemeProtocol.clamped(bubble?.radius, 0...64,
                                                     fallback: isUser ? 23 : 0))
-        let defaults: Color = isUser ? ChatTheme.raised : ChatTheme.text
+        let defaults: Color = isUser ? Color(uiColor: .label) : ChatTheme.text
         let color = ThemeColor.parse(ThemeProtocol.validColor(bubble?.fg) ? bubble?.fg : nil,
                                      fallback: defaults)
         let painted = content

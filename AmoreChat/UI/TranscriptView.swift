@@ -264,6 +264,7 @@ private struct MessageRow: View, Equatable {
             && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
+            && lhs.transcriptWidth == rhs.transcriptWidth
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
@@ -363,7 +364,8 @@ private struct MessageRow: View, Equatable {
                     Group {
                         if isUser {
                             UserMessageBubble(source: message.content,
-                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)))
+                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
+                                bubble: userBubble)
                                 .equatable()
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming,

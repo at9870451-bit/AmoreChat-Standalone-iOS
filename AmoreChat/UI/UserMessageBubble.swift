@@ -3,13 +3,16 @@ import SwiftUI
 /// Plain user text stays native and intrinsic. The row proposes the available
 /// width (with its leading gutter); Text wraps within it instead of claiming it.
 struct UserMessageBubble: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.source == rhs.source }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.source == rhs.source && lhs.maximumWidth == rhs.maximumWidth && lhs.bubble == rhs.bubble
+    }
 
     let source: String
     let maximumWidth: CGFloat
+    var bubble: ThemeConfig.Bubble? = nil
     @State private var paging = UserMessageBubblePaging()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16.5
-    private var theme: ThemeConfig.Bubble? { ThemeManager.shared.config.userBubble }
+    private var theme: ThemeConfig.Bubble? { bubble }
 
     var body: some View {
         let page = VisibleTextWindow.page(source, startingAt: paging.offset)
@@ -25,7 +28,7 @@ struct UserMessageBubble: View, Equatable {
             Text(verbatim: page.text)
                 .font(.system(size: CGFloat(ThemeProtocol.clamped(theme?.fontSize, 10...36, fallback: Double(bodySize))),
                               weight: ThemeComposerAppearance.weight(theme?.fontWeight)))
-                .foregroundStyle(ThemeComposerAppearance.color(theme?.fg, ChatTheme.raised))
+                .foregroundStyle(ThemeComposerAppearance.color(theme?.fg, Color(uiColor: .label)))
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(theme?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))

@@ -1,86 +1,54 @@
-name: Standalone iOS UI Screens
-# Manual-only. Interaction suites are opted into explicitly and use offline fixtures.
+name: Native import candidate targeted checks
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  visual:
-    name: Simulator ${{ matrix.suite }}
+  native:
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [unit, unit18, auth, chat, interaction, interaction18, dark, light, files18]
-    timeout-minutes: 40
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
+      - name: Select original Xcode toolchain
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer || true
           xcodebuild -version
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate --spec project.yml
-      - name: Boot iPhone simulator
-        env:
-          SUITE: ${{ matrix.suite }}
+      - name: Install XcodeGen and generate original project
         run: |
-          if [[ "$SUITE" == *18 ]]; then
-            DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for key in sorted(devices, reverse=True) if ".iOS-18-" in key for d in devices[key] if d["name"] == "iPhone 16"))')
-          else
-            DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for key in sorted(devices, reverse=True) for d in devices[key] if d["name"] == "iPhone 17"))')
-          fi
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Boot available iPhone simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$DEVICE" -b
-          printf 'SIMULATOR_ID=%s\n' "$DEVICE" >> "$GITHUB_ENV"
-      - name: Build tests once
-        run: xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ChatTests" CODE_SIGNING_ALLOWED=NO build-for-testing
-      - name: Prepare local Files provider fixtures
-        if: matrix.suite == 'files18'
-        shell: bash
-        run: |
-          bash scripts/seed_picker_fixture.sh "$SIMULATOR_ID" "$RUNNER_TEMP/ChatTests/Build/Products/Debug-iphonesimulator/AmoreChatStandalone.app"
-      - name: Run isolated simulator tests
-        shell: bash
-        env:
-          SUITE: ${{ matrix.suite }}
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+      - name: Test production geometry, ZIP wire transport, Markdown and ZIP64 history
         run: |
           set -euo pipefail
-          case "$SUITE" in
-            unit|unit18) style=light; filters=(-only-testing:AmoreChatStandaloneTests) ;;
-            interaction|interaction18) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/InteractionUITests) ;;
-            auth) style=dark; filters=(-only-testing:AmoreChatStandaloneUITests/AuthUITests) ;;
-            chat) style=light; filters=(-skip-testing:AmoreChatStandaloneTests -skip-testing:AmoreChatStandaloneUITests/InteractionUITests -skip-testing:AmoreChatStandaloneUITests/AuthUITests -skip-testing:AmoreChatStandaloneUITests/AppearanceUITests -skip-testing:AmoreChatStandaloneUITests/DocumentPickerUITests/testPickChatFileAndHistoryZIP) ;;
-            files18) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/DocumentPickerUITests/testPickChatFileAndHistoryZIP) ;;
-            dark) style=dark; filters=(-only-testing:AmoreChatStandaloneUITests/AppearanceUITests/testAgainstDarkSystem) ;;
-            light) style=light; filters=(-only-testing:AmoreChatStandaloneUITests/AppearanceUITests/testAgainstLightSystem) ;;
-          esac
-          xcrun simctl ui "$SIMULATOR_ID" appearance "$style"
-          xcrun simctl ui "$SIMULATOR_ID" appearance
           xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/ChatTests" CODE_SIGNING_ALLOWED=NO "${filters[@]}" \
-            -resultBundlePath "$RUNNER_TEMP/AmoreChatScreens.xcresult" test-without-building
-      - name: Export UI screenshots
+            -derivedDataPath "$RUNNER_TEMP/ImportChecks" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:AmoreChatStandaloneTests/AssistantBubbleLayoutTests \
+            -only-testing:AmoreChatStandaloneTests/BubblePresentationTests \
+            -only-testing:AmoreChatStandaloneTests/BubbleThemeResetTests \
+            -only-testing:AmoreChatStandaloneTests/MessageRenderPipelineTests \
+            -only-testing:AmoreChatStandaloneTests/ZIPAttachmentTransportTests \
+            -only-testing:AmoreChatStandaloneTests/OpenAICompatibleBackendTests \
+            -only-testing:AmoreChatStandaloneTests/DeepSeekImportTests \
+            -resultBundlePath "$RUNNER_TEMP/ImportChecks.xcresult" test 2>&1 | tee import-checks.log
+      - name: Export measured results
         if: always()
         run: |
-          mkdir -p screenshots
-          if [ -d "$RUNNER_TEMP/AmoreChatScreens.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --output-path screenshots || true
-            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --format json > screenshots/test-summary.json || true
-            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --format json > screenshots/test-results.json || true
-            xcrun xcresulttool export metrics --path "$RUNNER_TEMP/AmoreChatScreens.xcresult" --output-path screenshots/metrics || true
+          if [ -d "$RUNNER_TEMP/ImportChecks.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ImportChecks.xcresult" --format json > import-checks-summary.json || true
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ImportChecks.xcresult" --format json > import-checks-tests.json || true
           fi
-      - name: Export synthetic Files diagnostics on failure
-        if: failure() && matrix.suite == 'files18' && env.SIMULATOR_ID != ''
-        run: |
-          mkdir -p screenshots
-          xcrun simctl spawn "$SIMULATOR_ID" log show --last 10m --predicate 'subsystem BEGINSWITH "com.apple.FileProvider" OR subsystem BEGINSWITH "com.apple.DocumentManager" OR subsystem == "app.amorechat.standalone.documents"' > screenshots/file-provider.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: standalone-ui-screenshots-${{ matrix.suite }}
-          path: screenshots/
-          if-no-files-found: warn
-          retention-days: 30
+          name: native-import-targeted-checks
+          path: |
+            import-checks.log
+            import-checks-summary.json
+            import-checks-tests.json
+          retention-days: 14
