@@ -15,7 +15,9 @@ enum OfficeDocumentText {
 
     static func docx(_ url: URL) throws -> String {
         let zip = try DeepSeekImportZIP(url: url)
-        guard let entry = zip.entries.first(where: { $0.path == "word/document.xml" }) else {
+        guard let entry = zip.entries.first(where: {
+            $0.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() == "word/document.xml"
+        }) else {
             throw Failure.invalid
         }
         let parser = XMLParser(data: try zip.read(entry))

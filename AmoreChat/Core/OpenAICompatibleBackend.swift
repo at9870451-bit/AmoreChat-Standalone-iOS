@@ -225,6 +225,7 @@ struct OpenAICompatibleBackend: ChatBackend {
         var text: [ZIPWireBody.Fragment] = [.text(prompt)]
         var images = [String]()
         for attachment in message.attachments where attachment.localOnly != true {
+            do {
             try Task.checkCancellation()
             guard attachment.localURL.isFileURL else { throw AdapterError.unsupportedAttachment }
             if Self.isZIP(attachment) {
@@ -291,6 +292,14 @@ struct OpenAICompatibleBackend: ChatBackend {
                 let name = String(attachment.name.prefix(100)).replacingOccurrences(of: "\n", with: " ")
                     .replacingOccurrences(of: "\r", with: " ")
                 text.append(.text("\n\n[Attached text file: \(name)]\n\(content)\n[/Attached text file]"))
+            }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let name = String(attachment.name.prefix(100))
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "\r", with: " ")
+                text.append(.text("\n\n[Attachment: \(name)]\n（本机附件无法读取或提取，未上传原件。）\n[/Attachment]"))
             }
         }
         return .init(message.role.rawValue, text: text, images: images)
