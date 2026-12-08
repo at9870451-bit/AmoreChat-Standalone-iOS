@@ -196,10 +196,43 @@ private struct MathWebView: UIViewRepresentable {
 /// Only a documented subset is converted. No remote assets, scripts, or raw HTML enter the view.
 enum MathMarkup {
     private static let inlineMath = try? NSRegularExpression(pattern: #"(?<!\\)\$([^$\n]+)\$|\\\((.+?)\\\)"#)
+    private static let styledLatex = try? NSRegularExpression(pattern: #"\\\((.+?)\\\)"#)
 
     static func containsInlineMath(_ input: String) -> Bool {
         guard input.contains("$") || input.contains("\\(") else { return false }
         return inlineMath?.firstMatch(in: input, range: NSRange(input.startIndex..<input.endIndex, in: input)) != nil
+    }
+
+    /// Convert the documented text-styling subset to native text. This keeps CJK glyphs,
+    /// colour and relative size exact instead of relying on a MathML viewer for prose.
+    static func styledInline(_ input: String) -> AttributedString? {
+        guard input.contains("\\("), let regex = styledLatex else { return nil }
+        let whole = NSRange(input.startIndex..<input.endIndex, in: input)
+        guard let matches = regex.matches(in: input, range: whole), !matches.isEmpty else { return nil }
+        var output = AttributedString()
+        var cursor = input.startIndex
+        for match in matches {
+            guard let full = Range(match.range, in: input),
+                  let inner = Range(match.range(at: 1), in: input),
+                  let parsed = StyledLatexParser(String(input[inner])).parse() else { return nil }
+            appendMarkdown(&output, String(input[cursor..<full.lowerBound]))
+            var run = AttributedString(parsed.text)
+            if let color = parsed.color {
+                run.foregroundColor = ThemeColor.parse(color, fallback: .secondary)
+            }
+            if parsed.scale != 1 {
+                run.font = .system(size: 16.5 * parsed.scale)
+            }
+            output.append(run)
+            cursor = full.upperBound
+        }
+        appendMarkdown(&output, String(input[cursor...]))
+        return output
+    }
+
+    private static func appendMarkdown(_ output: inout AttributedString, _ raw: String) {
+        guard !raw.isEmpty else { return }
+        output.append((try? AttributedString(markdown: raw)) ?? AttributedString(raw))
     }
 
     static func escape(_ value: String) -> String {
@@ -293,5 +326,106 @@ enum MathMarkup {
             let tag = char.isNumber ? "mn" : char.isLetter ? "mi" : "mo"
             return "<\(tag)>\(MathMarkup.escape(String(char)))</\(tag)>"
         }
+    }
+}
+private struct StyledLatexParser {
+    let chars: [Character]
+    var index = 0
+
+    init(_ input: String) { chars = Array(input) }
+
+    mutating func parse() -> (text: String, color: String?, scale: Double)? {
+        var output = ""
+        var color: String?
+        var scale = 1.0
+        var sawCommand = false
+        while index < chars.count {
+            let char = chars[index]
+            if char == "\\" {
+                index += 1
+                let start = index
+                while index < chars.count && chars[index].isLetter { index += 1 }
+                guard start < index else { return nil }
+                let command = String(chars[start..<index])
+                switch command {
+                case "textcolor":
+                    guard let value = group(), let body = group() else { return nil }
+                    var nestedParser = StyledLatexParser(body)
+                    guard let nested = nestedParser.parse() else { return nil }
+                    color = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    scale = nested.scale
+                    output += nested.text
+                    sawCommand = true
+                case "scriptsize": scale = 0.75; sawCommand = true
+                case "tiny": scale = 0.55; sawCommand = true
+                case "footnotesize": scale = 0.85; sawCommand = true
+                case "small": scale = 0.9; sawCommand = true
+                case "normalsize": scale = 1; sawCommand = true
+                case "large": scale = 1.2; sawCommand = true
+                case "Large": scale = 1.44; sawCommand = true
+                case "text":
+                    guard let body = group() else { return nil }
+                    output += unescape(body)
+                    sawCommand = true
+                default:
+                    return nil
+                }
+            } else if char == "{" {
+                guard let body = group() else { return nil }
+                var nestedParser = StyledLatexParser(body)
+                guard let nested = nestedParser.parse() else { return nil }
+                output += nested.text
+                if let nestedColor = nested.color { color = nestedColor }
+                scale = nested.scale
+            } else if char == "}" {
+                return nil
+            } else {
+                output.append(char)
+                index += 1
+            }
+        }
+        let visible = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sawCommand, !visible.isEmpty else { return nil }
+        return (visible, color, scale)
+    }
+
+    private mutating func group() -> String? {
+        while index < chars.count && chars[index].isWhitespace { index += 1 }
+        guard index < chars.count && chars[index] == "{" else { return nil }
+        index += 1
+        let start = index
+        var depth = 1
+        while index < chars.count {
+            if chars[index] == "{" { depth += 1 }
+            else if chars[index] == "}" {
+                depth -= 1
+                if depth == 0 {
+                    let value = String(chars[start..<index])
+                    index += 1
+                    return value
+                }
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    private func unescape(_ value: String) -> String {
+        var output = ""
+        var cursor = value.startIndex
+        while cursor < value.endIndex {
+            let char = value[cursor]
+            if char == "\\" {
+                let next = value.index(after: cursor)
+                if next < value.endIndex, "\\{}%_&#$".contains(value[next]) {
+                    output.append(value[next])
+                    cursor = value.index(after: next)
+                    continue
+                }
+            }
+            output.append(char)
+            cursor = value.index(after: cursor)
+        }
+        return output
     }
 }
