@@ -208,20 +208,22 @@ enum MathMarkup {
     static func styledInline(_ input: String) -> AttributedString? {
         guard input.contains("\\("), let regex = styledLatex else { return nil }
         let whole = NSRange(input.startIndex..<input.endIndex, in: input)
-        guard let matches = regex.matches(in: input, range: whole), !matches.isEmpty else { return nil }
+        let matches = regex.matches(in: input, range: whole)
+        guard !matches.isEmpty else { return nil }
         var output = AttributedString()
         var cursor = input.startIndex
         for match in matches {
             guard let full = Range(match.range, in: input),
-                  let inner = Range(match.range(at: 1), in: input),
-                  let parsed = StyledLatexParser(String(input[inner])).parse() else { return nil }
+                  let inner = Range(match.range(at: 1), in: input) else { return nil }
+            var parser = StyledLatexParser(String(input[inner]))
+            guard let parsed = parser.parse() else { return nil }
             appendMarkdown(&output, String(input[cursor..<full.lowerBound]))
             var run = AttributedString(parsed.text)
             if let color = parsed.color {
                 run.foregroundColor = ThemeColor.parse(color, fallback: .secondary)
             }
             if parsed.scale != 1 {
-                run.font = .system(size: 16.5 * parsed.scale)
+                run.font = Font.system(size: 16.5 * parsed.scale)
             }
             output.append(run)
             cursor = full.upperBound
