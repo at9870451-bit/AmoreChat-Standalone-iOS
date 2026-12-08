@@ -32,6 +32,7 @@ jobs:
             -only-testing:AmoreChatStandaloneTests/BubblePresentationTests \
             -only-testing:AmoreChatStandaloneTests/BubbleThemeResetTests \
             -only-testing:AmoreChatStandaloneTests/MessageRenderPipelineTests \
+            -only-testing:AmoreChatStandaloneTests/MathMarkupStyleTests \
             -only-testing:AmoreChatStandaloneTests/ZIPAttachmentTransportTests \
             -only-testing:AmoreChatStandaloneTests/OpenAICompatibleBackendTests \
             -only-testing:AmoreChatStandaloneTests/DeepSeekImportTests \
