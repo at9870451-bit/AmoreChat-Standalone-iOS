@@ -225,6 +225,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
 struct ChatOptions: Sendable {
     let deepThinking: Bool
     let webSearch: Bool
+    var skillsInjection: Bool = false
     var marketPrompt: String? = nil
     var contextPrompt: String? = nil
 }

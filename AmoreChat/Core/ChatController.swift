@@ -37,6 +37,7 @@ import CryptoKit
     }
     private(set) var thinkingEnabled = false
     private(set) var webSearchEnabled = false
+    private(set) var skillsInjectionEnabled = UserDefaults.standard.bool(forKey: "amore.skillsInjection")
     var isGenerating = false
     var isLoading = true
     var canRetry: Bool {
@@ -199,6 +200,14 @@ import CryptoKit
     func setThinking(_ enabled: Bool) -> Bool {
         guard !isLoading, !isImporting, !enabled || supportsThinking else { return false }
         thinkingEnabled = enabled
+        return true
+    }
+
+    @discardableResult
+    func setSkillsInjection(_ enabled: Bool) -> Bool {
+        guard !isLoading, !isImporting else { return false }
+        skillsInjectionEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "amore.skillsInjection")
         return true
     }
 
@@ -569,6 +578,7 @@ import CryptoKit
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
+                                  skillsInjection: skillsInjectionEnabled,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
         if currentID == nil {
             let session = ChatSession()
@@ -606,6 +616,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
+                                  skillsInjection: skillsInjectionEnabled,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         var reply = sessions[index].messages[sessions[index].messages.count - 1]
         var history = Array(sessions[index].messages.dropLast())
@@ -654,6 +665,7 @@ import CryptoKit
         }
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
+                                  skillsInjection: skillsInjectionEnabled,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         let reply = ChatMessage(role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking, status: .streaming)
@@ -726,6 +738,7 @@ import CryptoKit
 
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
+                                  skillsInjection: skillsInjectionEnabled,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
         var oldReply: ChatMessage?
         if offset + 1 < sessions[sessionIndex].messages.count,
@@ -767,6 +780,7 @@ import CryptoKit
     private func restartResponse(in id: UUID, at index: Int) {
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
+                                  skillsInjection: skillsInjectionEnabled,
                                   marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
         var old = sessions[index].messages[sessions[index].messages.count - 1]
         old.syncCurrentVersion()

@@ -168,6 +168,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             // infer enabled state merely from a vendor field's presence.
             payload["amore_thinking"] = options.deepThinking
             payload["amore_web_search"] = options.webSearch
+            payload["amore_skills_enabled"] = options.skillsInjection
         } else {
             // Preserve the existing provider-specific BYOK wire protocol.
             switch profile.thinkingProtocol {

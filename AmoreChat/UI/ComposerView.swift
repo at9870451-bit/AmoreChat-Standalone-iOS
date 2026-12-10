@@ -180,6 +180,14 @@ struct ComposerView: View {
                                         : "请先在设置中添加可用的 AI 模型。"
                                 }
                             }
+                            modeChip("极乐模式", id: "bliss", symbol: "bolt.fill",
+                                     isOn: controller.skillsInjectionEnabled,
+                                     supported: controller.backendReady) {
+                                modeNotice = nil
+                                if !controller.setSkillsInjection(!controller.skillsInjectionEnabled) {
+                                    modeNotice = controller.backendReady ? "当前状态无法切换极乐模式。" : "请先在设置中添加可用的 AI 模型。"
+                                }
+                            }
                             modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled,
                                      supported: controller.supportsWebSearch) {
                                 modeNotice = nil
