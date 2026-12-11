@@ -84,7 +84,10 @@ enum ThemeProtocol {
         switch value {
         case let .object(input):
             var output: [String: ThemeJSONValue] = [:]
-            for (key, child) in input { output[aliases[key] ?? key] = normalize(child) }
+            for (key, child) in input {
+                if key == "operit" { output[key] = child }
+                else if aliases[key] == nil || input[aliases[key]!] == nil { output[aliases[key] ?? key] = normalize(child) }
+            }
             return .object(output)
         case let .array(items): return .array(items.map(normalize))
         default: return value

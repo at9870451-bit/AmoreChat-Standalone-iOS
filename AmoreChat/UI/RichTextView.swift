@@ -8,7 +8,7 @@ struct RichTextView: View, Equatable {
         lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
-            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor
+            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor && lhs.operit == rhs.operit
     }
     let source: String
     var isReasoning = false
@@ -16,6 +16,7 @@ struct RichTextView: View, Equatable {
     var isPlainText = false
     var assistantBubble: ThemeConfig.Bubble? = nil
     var bubbleTextColor: Color? = nil
+    var operit: OperitThemeValues? = nil
     // At most one page is laid out, even after repeatedly browsing a huge message.
     @State private var pageOffset = 0
     @State private var followsStream = true
@@ -39,7 +40,7 @@ struct RichTextView: View, Equatable {
                 messageBody(visibleText)
             } else {
                 messageBody(visibleText)
-                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
+                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false, operit: operit))
                     .accessibilityIdentifier("message.assistant.content")
             }
             if page.hasLater {
@@ -108,10 +109,11 @@ struct RichTextView: View, Equatable {
     }
 
     private func prose(_ text: Text) -> some View {
-        return text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
+        let size = isReasoning ? reasoningSize : CGFloat(ThemeProtocol.clamped(assistantBubble?.fontSize, 10...36, fallback: Double(bodySize)))
+        return text.font(operit == nil ? .system(size: size, weight: ThemeComposerAppearance.weight(assistantBubble?.fontWeight)) : OperitRuntime.font(size, user: false, values: operit))
             .foregroundColor(bubbleTextColor ?? (!isReasoning && !isPlainText
                 ? ThemeComposerAppearance.color(assistantBubble?.fg, ChatTheme.text) : nil))
-            .lineSpacing(isReasoning ? 6 : 8)
+            .lineSpacing(CGFloat(ThemeProtocol.clamped(assistantBubble?.lineSpacing, 0...64, fallback: isReasoning ? 6 : 8)) * (operit?.bounded("font_scale", 0.8...1.5) ?? 1))
             .textSelection(.enabled)
     }
     private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {

@@ -92,8 +92,7 @@ struct ComposerView: View {
                     if focused { onInputFocus() }
                 }
                 .onSubmit { sendMessage() }
-                .font(.system(size: CGFloat(ThemeProtocol.clamped(appearance.original?.fontSize, 10...36, fallback: Double(inputSize))),
-                              weight: ThemeComposerAppearance.weight(appearance.original?.fontWeight)))
+                .font(ThemeManager.shared.config.operit == nil ? .system(size: CGFloat(ThemeProtocol.clamped(appearance.original?.fontSize, 10...36, fallback: Double(inputSize))), weight: ThemeComposerAppearance.weight(appearance.original?.fontWeight)) : OperitRuntime.font(inputSize))
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(appearance.original?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
@@ -128,7 +127,7 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if controller.isCompactingContext {
+            if controller.isCompactingContext && ThemeManager.shared.config.operit?.bool("show_input_processing_status") != false {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在压缩上下文…")
@@ -169,59 +168,17 @@ struct ComposerView: View {
                 }
 
                 HStack(spacing: 0) {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 7) {
-                            modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled,
-                                     supported: controller.supportsThinking) {
-                                modeNotice = nil
-                                if !controller.setThinking(!controller.thinkingEnabled) {
-                                    modeNotice = controller.backendReady
-                                        ? "当前模型没有可用的思考协议，请在模型设置中检查。"
-                                        : "请先在设置中添加可用的 AI 模型。"
-                                }
-                            }
-                            modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled,
-                                     supported: controller.supportsWebSearch) {
-                                modeNotice = nil
-                                if controller.webSearchEnabled { controller.setWebSearch(false) }
-                                else if !controller.backendReady {
-                                    modeNotice = "请先在设置中添加可用的 AI 模型。"
-                                } else if controller.supportsWebSearch {
-                                    if acceptedSearchContext == searchContext {
-                                        controller.setWebSearch(true)
-                                    } else {
-                                        pendingSearchContext = searchContext
-                                        confirmPaidSearch = true
-                                    }
-                                } else {
-                                    modeNotice = "此模型不支持网页搜索。请选择 OpenRouter 或已声明网页搜索协议的兼容接口。"
-                                }
-                            }
-                        }
+                    if ThemeManager.shared.config.operit?.string("input_style") == "agent" {
+                        attachmentAction
+                        modeButtons
+                    } else {
+                        modeButtons
+                        attachmentAction
                     }
-                    .scrollIndicators(.hidden)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("composer.modes")
-
-                    Button {
-                        messageFocused = false
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            attachmentsOpen.toggle()
-                        }
-                    } label: {
-                        Image(systemName: ThemeComposerButtonStyle.symbol(control("attach")?.glyph,
-                                                                          fallback: attachmentsOpen ? "xmark.circle" : "plus.circle"))
-                    }
-                    .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 27))
-                    .disabled(controller.isGenerating || controller.isImporting || speechInputActive || controller.isAttachingFile)
-                    .accessibilityLabel(attachmentsOpen ? "收起附件选项" : "添加附件")
-                    .accessibilityIdentifier("composer.attach.toggle")
-
-                    if showVoice { voiceAction }
-                    if controller.isGenerating { stopAction }
-                    else if showSend { sendAction }
-                }
-                .frame(minHeight: 44)
+            if showVoice { voiceAction }
+            if controller.isGenerating { stopAction }
+            else if showSend { sendAction }
+                }.frame(minHeight: 44)
             }
             .padding(.horizontal, min(32, appearance.horizontal))
             .padding(.top, min(24, CGFloat(appearance.paddingY ?? 13)))
@@ -245,9 +202,14 @@ struct ComposerView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .background { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
-        .padding(.horizontal, 12)
-        .padding(.bottom, max(appearance.bottom, bottomSafeAreaInset))
+        .background {
+            if let o = ThemeManager.shared.config.operit, o.bool("chat_input_transparent"),
+               o.bool("chat_input_water_glass") || o.bool("chat_input_liquid_glass") {
+                OperitGlass(water: o.bool("chat_input_water_glass"), radius: appearance.radius)
+            } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
+        }
+        .padding(.horizontal, ThemeManager.shared.config.operit.map { $0.bool("chat_input_floating") ? 14 : 0 } ?? 12)
+        .padding(.bottom, max(appearance.bottom, bottomSafeAreaInset) + (ThemeManager.shared.config.operit?.bool("chat_input_floating") == true ? 8 : 0))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
         .alert("联网搜索可能产生额外费用", isPresented: $confirmPaidSearch) {
@@ -320,6 +282,60 @@ struct ComposerView: View {
         .sheet(isPresented: $showingImportFolder) {
             ImportFolderView(zipOnly: false) { url in importDocument(PickedDocument(url)) }
         }
+    }
+
+    private var modeButtons: some View {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 7) {
+                            modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled,
+                                     supported: controller.supportsThinking) {
+                                modeNotice = nil
+                                if !controller.setThinking(!controller.thinkingEnabled) {
+                                    modeNotice = controller.backendReady
+                                        ? "当前模型没有可用的思考协议，请在模型设置中检查。"
+                                        : "请先在设置中添加可用的 AI 模型。"
+                                }
+                            }
+                            modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled,
+                                     supported: controller.supportsWebSearch) {
+                                modeNotice = nil
+                                if controller.webSearchEnabled { controller.setWebSearch(false) }
+                                else if !controller.backendReady {
+                                    modeNotice = "请先在设置中添加可用的 AI 模型。"
+                                } else if controller.supportsWebSearch {
+                                    if acceptedSearchContext == searchContext {
+                                        controller.setWebSearch(true)
+                                    } else {
+                                        pendingSearchContext = searchContext
+                                        confirmPaidSearch = true
+                                    }
+                                } else {
+                                    modeNotice = "此模型不支持网页搜索。请选择 OpenRouter 或已声明网页搜索协议的兼容接口。"
+                                }
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("composer.modes")
+
+    }
+    private var attachmentAction: some View {
+
+                    Button {
+                        messageFocused = false
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            attachmentsOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: ThemeComposerButtonStyle.symbol(control("attach")?.glyph,
+                                                                          fallback: attachmentsOpen ? "xmark.circle" : "plus.circle"))
+                    }
+                    .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 27))
+                    .disabled(controller.isGenerating || controller.isImporting || speechInputActive || controller.isAttachingFile)
+                    .accessibilityLabel(attachmentsOpen ? "收起附件选项" : "添加附件")
+                    .accessibilityIdentifier("composer.attach.toggle")
+
     }
 
     private func importDocument(_ document: PickedDocument) {

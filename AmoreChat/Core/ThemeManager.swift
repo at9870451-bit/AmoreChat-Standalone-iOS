@@ -7,6 +7,17 @@ import os
 final class ThemeManager {
     static let shared = ThemeManager()
     private var accountID: Int64?
+    private var accountSelected = false
+    var resourceScope: String { accountID.map(String.init) ?? "anonymous" }
+    var operit: OperitThemeValues? { config.operit }
+    func ownedURL(_ reference: String) -> URL? { store.ownedURL(reference) }
+    func saveOwned(_ data: Data, extension ext: String) throws -> String { try store.saveOwned(data, extension: ext) }
+    func discardStaged(_ references: Set<String>) {
+        var protected = ThemeLocalStore.ownedReferences(sourceDocument).union(ThemeLocalStore.ownedReferences(localState.draft))
+        for doc in (localState.personaApplied ?? [:]).values { protected.formUnion(ThemeLocalStore.ownedReferences(doc)) }
+        for doc in (localState.personaDrafts ?? [:]).values { protected.formUnion(ThemeLocalStore.ownedReferences(doc)) }
+        for ref in references.subtracting(protected) { store.removeOwned(ref) }
+    }
     private var accountProvider: @MainActor () -> Int64? = { nil }
     private let client = BackendClient()
     private var store = ThemeLocalStore()
@@ -21,7 +32,43 @@ final class ThemeManager {
     private var revision: UInt64 = 0
     private var localState = ThemeLocalState()
 
-    private(set) var config: ThemeConfig = .default
+    private var baseConfig: ThemeConfig = .default
+    var config: ThemeConfig {
+        get {
+            guard let id = ContextLibraryStore.shared.library.selectedPersonaID?.uuidString,
+                  let doc = localState.personaApplied?[id], let decoded = ThemeProtocol.decode(doc)?.0,
+                  Self.localImagesExist(in: doc, store: store) else { return baseConfig }
+            return decoded.resolvingOperit()
+        }
+        set { baseConfig = newValue }
+    }
+    func targetDocument(_ target: String?) -> ThemeJSONValue {
+        if let target { return localState.personaApplied?[target] ?? sourceDocument ?? .object([:]) }
+        return sourceDocument ?? .object([:])
+    }
+    func targetDraft(_ target: String?) -> ThemeJSONValue? {
+        if let target { return localState.personaDrafts?[target] }
+        return localState.draft
+    }
+    func saveTargetDraft(_ document: ThemeJSONValue, target: String?, scope: String) -> Bool {
+        guard scope == resourceScope else { return false }
+        var next = localState
+        if let target { var drafts = next.personaDrafts ?? [:]; drafts[target] = document; next.personaDrafts = drafts }
+        else { next.draft = document }
+        do { try store.save(next, account: accountID); localState = next; return true }
+        catch { report(error); return false }
+    }
+    func applyTarget(_ document: ThemeJSONValue, target: String?, scope: String) async -> Bool {
+        guard scope == resourceScope else { return false }
+        guard let target else { return await applyDocument(document) }
+        guard ThemeProtocol.decode(document) != nil, Self.localImagesExist(in: document, store: store),
+              ContextLibraryStore.shared.library.personas.contains(where: { $0.id.uuidString == target }) else { return false }
+        var next = localState
+        var docs = next.personaApplied ?? [:]; docs[target] = document; next.personaApplied = docs
+        var drafts = next.personaDrafts ?? [:]; drafts.removeValue(forKey: target); next.personaDrafts = drafts
+        do { try store.save(next, account: accountID); localState = next; lastError = nil; return true }
+        catch { report(error); return false }
+    }
     private(set) var appliedThemeId: Int64?
     private(set) var appliedThemeName: String?
     private(set) var syncing = false
@@ -40,7 +87,8 @@ final class ThemeManager {
 
     private func selectAccount() {
         let next = accountProvider()
-        guard accountID != next else { return }
+        guard !accountSelected || accountID != next else { return }
+        accountSelected = true
         accountID = next
         revision &+= 1
         store = ThemeLocalStore(account: next)
@@ -79,7 +127,7 @@ final class ThemeManager {
             previewing = false
             return
         }
-        config = decoded
+        config = decoded.resolvingOperit()
         sourceDocument = safe
         appliedThemeId = decoded.themeId
         appliedThemeName = decoded.themeName
@@ -230,7 +278,7 @@ final class ThemeManager {
     }
 
     private func assign(_ value: ThemeConfig, _ document: ThemeJSONValue, id: Int64? = nil, name: String? = nil) {
-        config = value; sourceDocument = document; previewing = false
+        config = value.resolvingOperit(); sourceDocument = document; previewing = false
         appliedThemeId = id ?? value.themeId; appliedThemeName = name ?? value.themeName
         lastError = nil; persist()
     }
@@ -332,10 +380,17 @@ final class ThemeManager {
         guard var raw = document.dictionary else { return false }
         for key in ["theme_id", "themeId", "theme_start_time", "themeStartTime", "theme_end_time", "themeEndTime", "themeStatus", "theme_status"] { raw.removeValue(forKey: key) }
         raw["themeCategory"] = .string("diy")
+        if Self.string(raw["themeName"])?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            raw["themeName"] = .string("Operit 本机主题")
+        }
         guard let (value, safe) = ThemeProtocol.decode(.object(raw)), Self.localImagesExist(in: safe, store: store) else { return false }
+        var next = localState; next.applied = safe; next.draft = nil
+        do { try store.save(next, account: accountID) }
+        catch { report(error); return false }
+        localState = next
         revision &+= 1; automatic = false; localOnly = true
-        assign(value, safe)
-        saveDraft(nil)
+        config = value.resolvingOperit(); sourceDocument = safe; previewing = false
+        appliedThemeId = value.themeId; appliedThemeName = value.themeName; lastError = nil
         return true
     }
 
@@ -369,6 +424,7 @@ final class ThemeManager {
     private static func localImagesExist(in document: ThemeJSONValue, store: ThemeLocalStore) -> Bool {
         guard let refs = ThemeProtocol.localImageReferences(in: document) else { return false }
         return refs.allSatisfy(store.containsImage)
+            && ThemeLocalStore.ownedReferences(document).allSatisfy { store.ownedURL($0) != nil }
     }
 
     private func materializeImages(_ document: ThemeJSONValue) async throws -> ThemeJSONValue {

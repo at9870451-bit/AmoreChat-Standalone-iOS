@@ -26,7 +26,8 @@ import UIKit
     @Environment(\.scenePhase) private var scenePhase
 
     private var selectedBackground: Color {
-        colorScheme == .dark
+        if let raw = ThemeManager.shared.config.operit?.hex("custom_navigation_drawer_accent_color"), ThemeManager.shared.config.operit?.bool("use_custom_navigation_drawer_accent_color") == true { return ThemeColor.parse(raw, fallback: ChatTheme.accent).opacity(0.18) }
+        return colorScheme == .dark
             ? Color(red: 39.0 / 255, green: 46.0 / 255, blue: 63.0 / 255)
             : ChatTheme.accentWash
     }
@@ -41,7 +42,7 @@ import UIKit
                 .padding(.bottom, max(0, bottomSafeAreaInset))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .foregroundStyle(ThemeComposerAppearance.color(ThemeManager.shared.config.navigation?.drawer?.fg, ChatTheme.text))
+        .foregroundStyle(ThemeComposerAppearance.color(ThemeManager.shared.config.operit?.bool("use_custom_navigation_drawer_accent_color") == true ? ThemeManager.shared.config.operit?.hex("custom_navigation_drawer_accent_color") : ThemeManager.shared.config.navigation?.drawer?.fg, ChatTheme.text))
         .background { ThemeCanvas(page: "sidebar").ignoresSafeArea(.container, edges: .bottom) }
         .sheet(isPresented: $showsAvatarEditor) {
             AvatarSetupView()
