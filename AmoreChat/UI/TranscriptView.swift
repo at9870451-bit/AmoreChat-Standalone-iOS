@@ -300,6 +300,11 @@ private struct MessageRow: View, Equatable {
     private var isUser: Bool { message.role == .user }
     private var userBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.userBubble }
     private var assistantBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.assistantBubble }
+    private var avatarLayout: MessageAvatarLayout {
+        MessageAvatarLayout(user: isUser, showAvatar: operit?.messageShowsAvatar(user: isUser) == true,
+                            wide: operit?.bool("bubble_wide_layout_enabled") == true)
+    }
+    private var bodyColumnWidth: CGFloat { avatarLayout.bodyMaximumWidth(in: transcriptWidth) }
     private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
     private var vote: Int { feedback.value(for: message.id) }
 
@@ -312,13 +317,13 @@ private struct MessageRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: operit == nil ? 0 : 8) {
-            if isUser { Spacer(minLength: operit?.bool("bubble_wide_layout_enabled") == true ? 0 : 48) }
-            if !isUser, let operit, operit.string("chat_style") == "bubble", operit.bool("bubble_show_avatar") {
-                OperitAvatar(values: operit, user: false)
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+            if let operit {
+                OperitMessageHeading(values: operit, user: isUser)
+                    .padding(isUser ? .trailing : .leading, avatarLayout.avatarGutter)
             }
+            MessageAvatarRow(layout: avatarLayout, columnWidth: transcriptWidth) {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
-                if let operit { OperitMessageHeading(values: operit, user: isUser) }
                 if !isUser, operit?.bool("show_thinking_process") != false, message.thinkingRequested != false,
                    let reasoning = message.reasoning, !reasoning.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -370,7 +375,7 @@ private struct MessageRow: View, Equatable {
                     Group {
                         if isUser {
                             UserMessageBubble(source: message.content,
-                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
+                                maximumWidth: min(bodyColumnWidth, transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78))),
                                 bubble: userBubble, operit: operit)
                                 .equatable()
                         } else {
@@ -436,10 +441,10 @@ private struct MessageRow: View, Equatable {
                     .buttonStyle(.plain)
                 }
             }
-            .frame(maxWidth: isUser ? 590 : .infinity, alignment: isUser ? .trailing : .leading)
+            .frame(maxWidth: min(bodyColumnWidth, isUser ? 590 : bodyColumnWidth), alignment: isUser ? .trailing : .leading)
             .contextMenu { messageActions }
-            if isUser, let operit, operit.string("chat_style") == "bubble", operit.bool("bubble_show_avatar") {
-                OperitAvatar(values: operit, user: true)
+            } avatar: {
+                if let operit { OperitAvatar(values: operit, user: isUser) }
             }
         }
         .frame(maxWidth: .infinity)

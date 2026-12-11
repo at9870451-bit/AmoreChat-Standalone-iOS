@@ -31,6 +31,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/OperitChecks" CODE_SIGNING_ALLOWED=NO \
             -only-testing:AmoreChatStandaloneTests \
             -only-testing:AmoreChatStandaloneUITests/OperitThemeUITests \
+            -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests \
             -resultBundlePath "$RUNNER_TEMP/OperitChecks.xcresult" test 2>&1 | tee operit-checks.log
       - name: Export results
         if: always()

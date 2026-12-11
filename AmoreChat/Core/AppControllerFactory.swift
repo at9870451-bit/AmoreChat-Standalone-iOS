@@ -1,4 +1,7 @@
 import Foundation
+#if DEBUG
+import UIKit
+#endif
 
 @MainActor enum AppControllerFactory {
     static func make() -> ChatController {
@@ -9,6 +12,16 @@ import Foundation
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ChatUITest-\(UUID().uuidString)", isDirectory: true)
             let archive = ChatArchive(root: root)
+            if arguments.contains("--message-layout-ui-test") {
+                do {
+                    try MessageLayoutUITestFixture.seed(root: root)
+                } catch {
+                    fatalError("Unable to create message layout fixture: \(error)")
+                }
+                let controller = ChatController(archive: archive, backend: UITestReplyBackend(), injectedModelName: "本机布局验收")
+                Task { await MessageLayoutUITestFixture.applyTheme() }
+                return controller
+            }
             // These modes intentionally require the existing isolated flag: it also
             // bypasses auth/discovery, so no stored token or real API is involved.
             if arguments.contains("--interaction-ui-test") || arguments.contains("--long-history-ui-test") {
@@ -35,6 +48,42 @@ import Foundation
 #if DEBUG
 /// Synthetic data only. IDs/dates stay stable across launches, but every archive
 /// lives under a fresh temporary directory; never modify a real user's history.
+@MainActor private enum MessageLayoutUITestFixture {
+    static func seed(root: URL) throws {
+        let messages: [ChatMessage] = [
+            ChatMessage(role: .assistant, content: "这是 AI 的短消息。", thinkingRequested: false),
+            ChatMessage(role: .assistant, content: "同一侧连续消息也保留头像。", thinkingRequested: false),
+            ChatMessage(role: .user, content: "这是用户消息。"),
+            ChatMessage(role: .assistant, content: "这是 AI 的多行回复。\n第二行仍与内容列对齐。", thinkingRequested: false),
+            ChatMessage(role: .user, content: "多行用户消息。\n头像在内容右边，与气泡顶部对齐。")
+        ]
+        let session = ChatSession(title: "消息布局验收", messages: messages)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode([session]).write(to: root.appendingPathComponent("sessions.json"), options: .atomic)
+    }
+    static func applyTheme() async {
+        func avatar(_ tint: UIColor, _ symbol: String) -> Data {
+            UIGraphicsImageRenderer(size: CGSize(width: 72, height: 72)).pngData { context in
+                tint.setFill(); context.fill(CGRect(x: 0, y: 0, width: 72, height: 72))
+                UIImage(systemName: symbol)?.withTintColor(.white, renderingMode: .alwaysOriginal)
+                    .draw(in: CGRect(x: 16, y: 16, width: 40, height: 40))
+            }
+        }
+        let manager = ThemeManager.shared
+        guard let user = try? manager.saveOwned(avatar(.systemIndigo, "person.fill"), extension: "png"),
+              let ai = try? manager.saveOwned(avatar(.systemTeal, "sparkles"), extension: "png") else { return }
+        var values = OperitThemeValues()
+        values.strings["chat_style"] = "bubble"
+        values.strings["avatar_shape"] = "square"
+        values.strings["custom_user_avatar_uri"] = user
+        values.strings["custom_ai_avatar_uri"] = ai
+        values.booleans["bubble_show_avatar"] = true
+        values.booleans["show_user_name"] = false
+        values.booleans["show_role_name"] = false
+        _ = await manager.applyTarget(values.document(over: .object([:])), target: nil, scope: manager.resourceScope)
+    }
+}
+
 private enum InteractionUITestFixture {
     static let sessionID = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
 
