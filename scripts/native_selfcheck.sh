@@ -65,6 +65,8 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
   "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/OperitThemeValues.swift" \
+  "$ROOT/AmoreChat/Core/OperitThemeDefaults.swift" \
   "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
   "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
@@ -87,6 +89,8 @@ xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
   "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/OperitThemeValues.swift" \
+  "$ROOT/AmoreChat/Core/OperitThemeDefaults.swift" \
   "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
   "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
@@ -114,6 +118,9 @@ xcrun --sdk macosx swiftc -O \
   -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
   -module-name AmoreChatNativeContextSelfCheck \
   "$ROOT/AmoreChat/Core/ContextCompactor.swift" \
+  "$ROOT/AmoreChat/Core/OperitSummaryConfig.swift" \
+  "$ROOT/AmoreChat/Core/OperitSummaryPrompt.swift" \
+  "$ROOT/AmoreChat/Core/OperitSummarySource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
