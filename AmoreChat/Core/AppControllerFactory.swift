@@ -18,9 +18,7 @@ import UIKit
                 } catch {
                     fatalError("Unable to create message layout fixture: \(error)")
                 }
-                let controller = ChatController(archive: archive, backend: UITestReplyBackend(), injectedModelName: "本机布局验收")
-                Task { await MessageLayoutUITestFixture.applyTheme() }
-                return controller
+                return ChatController(archive: archive, backend: UITestReplyBackend(), injectedModelName: "本机布局验收")
             }
             // These modes intentionally require the existing isolated flag: it also
             // bypasses auth/discovery, so no stored token or real API is involved.
@@ -48,7 +46,7 @@ import UIKit
 #if DEBUG
 /// Synthetic data only. IDs/dates stay stable across launches, but every archive
 /// lives under a fresh temporary directory; never modify a real user's history.
-@MainActor private enum MessageLayoutUITestFixture {
+@MainActor enum MessageLayoutUITestFixture {
     static func seed(root: URL) throws {
         let messages: [ChatMessage] = [
             ChatMessage(role: .assistant, content: "这是 AI 的短消息。", thinkingRequested: false),
@@ -69,6 +67,9 @@ import UIKit
                     .draw(in: CGRect(x: 16, y: 16, width: 40, height: 40))
             }
         }
+        var library = ContextLibraryStore.shared.library
+        library.selectedPersonaID = nil
+        ContextLibraryStore.shared.replace(library)
         let manager = ThemeManager.shared
         guard let user = try? manager.saveOwned(avatar(.systemIndigo, "person.fill"), extension: "png"),
               let ai = try? manager.saveOwned(avatar(.systemTeal, "sparkles"), extension: "png") else { return }
