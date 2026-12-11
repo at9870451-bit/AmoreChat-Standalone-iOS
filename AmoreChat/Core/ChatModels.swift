@@ -45,11 +45,13 @@ struct ChatAttachment: Codable, Identifiable, Sendable, Equatable {
     let byteCount: Int?
     /// Optional for old archives. Import metadata is shareable locally, never model context.
     var localOnly: Bool? = nil
+    /// Optional extracted text, including imported attachments.text. Raw media stays owned locally.
+    var text: String? = nil
 
     init(id: UUID = UUID(), name: String, localURL: URL, type: String, byteCount: Int? = nil,
-         localOnly: Bool? = nil) {
+         localOnly: Bool? = nil, text: String? = nil) {
         self.id = id; self.name = name; self.localURL = localURL; self.type = type
-        self.byteCount = byteCount; self.localOnly = localOnly
+        self.byteCount = byteCount; self.localOnly = localOnly; self.text = text
     }
 }
 
@@ -188,6 +190,8 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     var messages: [ChatMessage]
     /// Optional, derived local cache; never substitutes for the original transcript.
     var contextCompaction: ContextCompactionState? = nil
+    /// Includes failed/cancelled attempts, preventing retry/continuation from buying another summary.
+    var summaryAttemptedUserID: UUID? = nil
     /// User-installed persona/worldbook text. Sent as a separate system context;
     /// never mixed into transcript messages or the public market upload.
     var marketPrompt: String? = nil
@@ -203,7 +207,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt
+        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt, summaryAttemptedUserID
     }
 
     init(from decoder: Decoder) throws {
@@ -218,6 +222,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
         messages = try values.decode([ChatMessage].self, forKey: .messages)
         // Corrupt/future derived data must never make the original archive unreadable.
         contextCompaction = try? values.decodeIfPresent(ContextCompactionState.self, forKey: .contextCompaction)
+        summaryAttemptedUserID = try? values.decodeIfPresent(UUID.self, forKey: .summaryAttemptedUserID)
         marketPrompt = try? values.decodeIfPresent(String.self, forKey: .marketPrompt)
     }
 }
@@ -227,6 +232,8 @@ struct ChatOptions: Sendable {
     let webSearch: Bool
     var marketPrompt: String? = nil
     var contextPrompt: String? = nil
+    /// Summary generation only. Prior summaries remain untrusted user DATA.
+    var summaryInstruction: String? = nil
 }
 
 enum BackendChunk: Sendable {

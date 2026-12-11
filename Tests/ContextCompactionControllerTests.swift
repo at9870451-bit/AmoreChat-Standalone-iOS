@@ -3,8 +3,7 @@ import XCTest
 import UIKit
 @testable import AmoreChatStandalone
 
-/// No transport. An optionally held stream() deliberately ignores cancellation to
-/// prove that late paid-summary completion cannot mutate another generation/chat.
+/// Held starts deliberately ignore cancellation, exercising generation/epoch guards.
 private actor ControlledCompactionBackend: ChatBackend {
     nonisolated let isConfigured = true
     nonisolated let supportsThinking = true
@@ -13,21 +12,23 @@ private actor ControlledCompactionBackend: ChatBackend {
     private(set) var options: [ChatOptions] = []
     private var continuations: [Int: AsyncThrowingStream<BackendChunk, Error>.Continuation] = [:]
     private let holdFirstStart: Bool
-    private var releaseFirstStart: CheckedContinuation<Void, Never>?
+    private var held: CheckedContinuation<Void, Never>?
     init(holdFirstStart: Bool = false) { self.holdFirstStart = holdFirstStart }
     func stream(messages: [ChatMessage], options: ChatOptions) async throws -> AsyncThrowingStream<BackendChunk, Error> {
         let index = histories.count
         histories.append(messages); self.options.append(options)
-        if holdFirstStart && index == 0 {
-            await withCheckedContinuation { releaseFirstStart = $0 }
-        }
+        if holdFirstStart && index == 0 { await withCheckedContinuation { held = $0 } }
         return AsyncThrowingStream { continuations[index] = $0 }
     }
-    func releaseHeldStart() { releaseFirstStart?.resume(); releaseFirstStart = nil }
-    func emit(_ chunk: BackendChunk, at index: Int) { continuations[index]?.yield(chunk) }
-    func finish(_ index: Int, fail: Bool = false) {
-        if fail { continuations[index]?.finish(throwing: CompactionError.backendFailed(.busy)) }
+    func releaseHeldStart() { held?.resume(); held = nil }
+    func emit(_ text: String, at index: Int = 0) { continuations[index]?.yield(.text(text)) }
+    func finish(_ index: Int = 0, failure: MessageFailureReason? = nil) {
+        if let failure { continuations[index]?.finish(throwing: CompactionError.backendFailed(failure)) }
         else { continuations[index]?.finish() }
+    }
+    func closeAll() {
+        releaseHeldStart()
+        for value in continuations.values { value.finish() }
     }
 }
 
@@ -44,7 +45,8 @@ private actor ControlledCompactionBackend: ChatBackend {
 
 @MainActor private struct CompactionHarness {
     let controller: ChatController
-    let backend: ControlledCompactionBackend
+    let main: ControlledCompactionBackend
+    let summary: ControlledCompactionBackend
     let archive: ChatArchive
     let lease: CompactionLease
     let original: ChatSession
@@ -52,8 +54,8 @@ private actor ControlledCompactionBackend: ChatBackend {
     let suite: String
     let defaults: UserDefaults
     func cleanup() async {
-        controller.stop()
-        await backend.releaseHeldStart()
+        controller.stop(); controller.cancelContextSummary()
+        await main.closeAll(); await summary.closeAll()
         await controller.flushLocalState()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -61,258 +63,320 @@ private actor ControlledCompactionBackend: ChatBackend {
 }
 
 final class ContextCompactionControllerTests: XCTestCase {
-    @MainActor private func harness(enabled: Bool? = nil, holdFirstStart: Bool = false) async throws -> CompactionHarness {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("compaction-\(UUID().uuidString)")
-        let archive = ChatArchive(root: root)
-        let original = ChatSession(messages: CompactionHistoryFixture.history())
+    private struct Timeout: Error {}
+    @MainActor private func harness(enabled: Bool = true, holdSummary: Bool = false) async throws -> CompactionHarness {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("summary-\(UUID())")
+        let archive = ChatArchive(root: root), original = ChatSession(messages: CompactionHistoryFixture.history())
         try await archive.save([original])
-        let suite = "compaction-controller.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        if let enabled { defaults.set(enabled, forKey: ContextCompactor.autoCompactKey) }
-        let backend = ControlledCompactionBackend(holdFirstStart: holdFirstStart), lease = CompactionLease()
-        let controller = ChatController(archive: archive, backend: backend, backgroundActivity: lease.activity(), contextDefaults: defaults)
+        let suite = "summary-controller.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var config = CompactionHistoryFixture.noReview; config.enableSummary = enabled
+        config.save(modelID: OperitSummaryConfig.injectedModelID, defaults: defaults)
+        let main = ControlledCompactionBackend(), summary = ControlledCompactionBackend(holdFirstStart: holdSummary)
+        let lease = CompactionLease(), catalog = ModelCatalog(defaults: defaults)
+        let controller = ChatController(archive: archive, backend: main, catalog: catalog,
+            backgroundActivity: lease.activity(), contextDefaults: defaults, summaryBackend: summary)
         await controller.load()
-        return CompactionHarness(controller: controller, backend: backend, archive: archive, lease: lease,
-                                 original: original, root: root, suite: suite, defaults: defaults)
+        return CompactionHarness(controller: controller, main: main, summary: summary, archive: archive, lease: lease,
+            original: original, root: root, suite: suite, defaults: defaults)
     }
     @MainActor private func wait(_ predicate: () -> Bool) async throws {
-        for _ in 0..<300 {
+        for _ in 0..<500 {
             if predicate() { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTFail("Synthetic compaction state did not settle")
+        XCTFail("Synthetic state failed to settle"); throw Timeout()
     }
-    @MainActor private func started(_ backend: ControlledCompactionBackend, _ count: Int) async throws {
-        for _ in 0..<300 {
-            let starts = await backend.histories.count
-            if starts >= count { return }
+    @MainActor private func started(_ backend: ControlledCompactionBackend, _ count: Int = 1) async throws {
+        for _ in 0..<500 {
+            let calls = await backend.histories.count
+            if calls >= count { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTFail("Synthetic request did not start")
+        XCTFail("Synthetic request failed to start"); throw Timeout()
+    }
+    @MainActor private func send(_ f: CompactionHarness) async throws {
+        f.controller.draft = "latest exact unanswered user 😀"
+        f.controller.send()
+        try await started(f.main)
+        try await started(f.summary)
+    }
+    @MainActor private func finishMain(_ f: CompactionHarness, at index: Int = 0, text: String = "main answer") async throws {
+        await f.main.emit(text, at: index); await f.main.finish(index)
+        try await wait { !f.controller.isGenerating }
     }
 
-    @MainActor func testSendUsesOneSummaryThenAnswerCachesLocallyAndRegenerateReusesCache() async throws {
-        let fixture = try await harness(), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "new original question"
-        XCTAssertTrue(controller.setThinking(true)); XCTAssertTrue(controller.setWebSearch(true))
-        controller.send()
-        try await started(backend, 1)
-        XCTAssertTrue(controller.isGenerating); XCTAssertTrue(controller.isCompactingContext)
-        var options = await backend.options
-        XCTAssertFalse(options[0].deepThinking); XCTAssertFalse(options[0].webSearch)
-        await backend.emit(.text("历史模型摘要"), at: 0); await backend.finish(0)
-        try await started(backend, 2)
-        XCTAssertFalse(controller.isCompactingContext)
-        let histories = await backend.histories
-        XCTAssertTrue(try XCTUnwrap(histories[1].first?.content).contains(ContextCompactor.untrustedHistoryHeader))
-        XCTAssertEqual(histories[1].first?.role, .assistant)
-        XCTAssertEqual(histories[1].last?.content, "new original question")
-        options = await backend.options
-        XCTAssertTrue(options[1].deepThinking); XCTAssertTrue(options[1].webSearch)
-        XCTAssertEqual(Array(controller.messages.prefix(fixture.original.messages.count)), fixture.original.messages)
-        await backend.emit(.text("new answer"), at: 1); await backend.finish(1)
-        try await wait { !controller.isGenerating }
-        await controller.flushLocalState()
-        let stored = try await fixture.archive.load()
-        XCTAssertEqual(stored.first?.contextCompaction?.summary, "历史模型摘要")
-        XCTAssertEqual(Array(try XCTUnwrap(stored.first?.messages).prefix(fixture.original.messages.count)), fixture.original.messages)
-        let export = try controller.exportSessions()
+    @MainActor func testSendStartsMainWithoutWaitingThenCachesForNextRequestAndRegenerateOnlyReuses() async throws {
+        let f = try await harness(), c = f.controller
+        XCTAssertTrue(c.setThinking(true)); XCTAssertTrue(c.setWebSearch(true))
+        try await send(f)
+        let mainRequests = await f.main.histories, mainOptions = await f.main.options, summaryOptions = await f.summary.options
+        XCTAssertEqual(Array(mainRequests[0].dropLast()), f.original.messages)
+        XCTAssertEqual(mainRequests[0].last?.content, "latest exact unanswered user 😀")
+        XCTAssertTrue(mainOptions[0].deepThinking); XCTAssertTrue(mainOptions[0].webSearch)
+        XCTAssertFalse(summaryOptions[0].deepThinking); XCTAssertFalse(summaryOptions[0].webSearch)
+        try await finishMain(f)
+        XCTAssertTrue(c.isCompactingContext, "Main completion cannot clear independent summary state")
+        await f.summary.emit("historical summary"); await f.summary.finish()
+        try await wait { !c.isCompactingContext }
+        XCTAssertEqual(c.currentContextSummary?.summary, "historical summary")
+        XCTAssertEqual(Array(c.messages.prefix(f.original.messages.count)), f.original.messages)
+        await c.flushLocalState()
+        let stored = try await f.archive.load()
+        XCTAssertEqual(stored.first?.contextCompaction, c.currentContextSummary)
+        let export = try c.exportSessions()
         defer { try? FileManager.default.removeItem(at: export) }
-        let exported = try JSONDecoder().decode([ChatSession].self, from: Data(contentsOf: export))
-        XCTAssertEqual(exported.first?.messages, controller.messages)
-        XCTAssertEqual(exported.first?.contextCompaction, stored.first?.contextCompaction)
-        controller.regenerate()
-        try await started(backend, 3)
-        let afterRegenerate = await backend.histories
-        XCTAssertTrue(try XCTUnwrap(afterRegenerate[2].first?.content).contains(ContextCompactor.untrustedHistoryHeader))
-        XCTAssertFalse(controller.isCompactingContext, "No second paid summary on regeneration")
-        await backend.emit(.text("regenerated answer"), at: 2); await backend.finish(2)
-        try await wait { !controller.isGenerating }
-        let finalCount = await backend.histories.count
-        XCTAssertEqual(finalCount, 3)
-        XCTAssertEqual(fixture.lease.begins, 2)
-        await fixture.cleanup()
+        XCTAssertEqual(try JSONDecoder().decode([ChatSession].self, from: Data(contentsOf: export)).first?.messages, c.messages)
+        c.regenerate(); try await started(f.main, 2)
+        let requests = await f.main.histories
+        XCTAssertTrue(requests[1][0].content.contains(ContextCompactor.untrustedHistoryHeader))
+        XCTAssertEqual(requests[1].last, mainRequests[0].last)
+        let calls = await f.summary.histories.count
+        XCTAssertEqual(calls, 1)
+        try await finishMain(f, at: 1)
+        await f.cleanup()
     }
 
-    @MainActor func testDisabledSettingSendsEveryOriginalRowWithNoPaidSummary() async throws {
-        let fixture = try await harness(enabled: false), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "full history question"; controller.send()
-        try await started(backend, 1)
-        let histories = await backend.histories
-        XCTAssertEqual(Array(histories[0].dropLast()), fixture.original.messages)
-        XCTAssertEqual(histories[0].last?.content, "full history question")
-        XCTAssertFalse(controller.isCompactingContext)
-        await backend.emit(.text("answer"), at: 0); await backend.finish(0)
-        try await wait { !controller.isGenerating }
-        XCTAssertNil(controller.sessions.first?.contextCompaction)
-        let starts = await backend.histories.count
-        XCTAssertEqual(starts, 1)
-        await fixture.cleanup()
+    @MainActor func testDisabledSendsEveryOriginalAndManualActionCanStillSummarize() async throws {
+        let f = try await harness(enabled: false), c = f.controller
+        c.draft = "full question"; c.send(); try await started(f.main)
+        let histories = await f.main.histories
+        XCTAssertEqual(Array(histories[0].dropLast()), f.original.messages)
+        try await finishMain(f)
+        let automatic = await f.summary.histories.count
+        XCTAssertEqual(automatic, 0)
+        c.compactContextNow(); try await started(f.summary)
+        await f.summary.emit("manual summary"); await f.summary.finish()
+        try await wait { !c.isCompactingContext }
+        XCTAssertEqual(c.currentContextSummary?.summary, "manual summary")
+        await f.cleanup()
     }
 
-    @MainActor func testSummaryFailureDoesNotStartAnswerOrCachePartialOrEraseOriginals() async throws {
-        let fixture = try await harness(), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "question after history"; controller.send()
-        try await started(backend, 1)
-        await backend.emit(.text("partial summary must not be reused"), at: 0)
-        await backend.finish(0, fail: true)
-        try await wait { !controller.isGenerating }
-        XCTAssertFalse(controller.isCompactingContext)
-        XCTAssertNil(controller.sessions.first?.contextCompaction)
-        XCTAssertEqual(controller.messages.last?.status, .failed)
-        XCTAssertTrue(try XCTUnwrap(controller.errorText).contains("上下文自动压缩失败"))
-        XCTAssertTrue(try XCTUnwrap(controller.errorText).contains("计费"))
-        let starts = await backend.histories.count
-        XCTAssertEqual(starts, 1, "Failure never silently sends a reduced answer request or retries")
-        await controller.flushLocalState()
-        let stored = try await fixture.archive.load()
-        XCTAssertEqual(Array(try XCTUnwrap(stored.first?.messages).prefix(fixture.original.messages.count)), fixture.original.messages)
-        XCTAssertNil(stored.first?.contextCompaction)
-        await fixture.cleanup()
+    @MainActor func testSummaryFailureLeavesOldCacheAndMainReplyContinuesWithoutRetryButNewSendMayTry() async throws {
+        let f = try await harness(), c = f.controller
+        let old = CompactionHistoryFixture.state(try XCTUnwrap(CompactionHistoryFixture.plan(f.original.messages)))
+        c.sessions[0].contextCompaction = old
+        // Enough new users after the existing boundary to refresh it.
+        c.sessions[0].messages += CompactionHistoryFixture.history(turns: 15)
+        try await send(f)
+        await f.summary.emit("partial must not replace old summary"); await f.summary.finish(failure: .busy)
+        try await wait { !c.isCompactingContext }
+        XCTAssertTrue(c.isGenerating)
+        XCTAssertEqual(c.currentContextSummary, old)
+        XCTAssertTrue(c.contextSummaryStatus.contains("不自动重试"))
+        try await finishMain(f)
+        XCTAssertEqual(c.messages.last?.status, .complete)
+        c.regenerate(); try await started(f.main, 2)
+        try await finishMain(f, at: 1)
+        let afterRetry = await f.summary.histories.count
+        XCTAssertEqual(afterRetry, 1)
+        c.draft = "a new normal send"; c.send()
+        try await started(f.main, 3); try await started(f.summary, 2)
+        await f.summary.emit("updated merged summary", at: 1); await f.summary.finish(1)
+        try await wait { !c.isCompactingContext }
+        XCTAssertEqual(c.currentContextSummary?.summary, "updated merged summary")
+        try await finishMain(f, at: 2)
+        await f.cleanup()
     }
 
-    @MainActor func testStopImmediatelyInvalidatesHeldSummaryThenOpenCannotReceiveLateState() async throws {
-        let fixture = try await harness(holdFirstStart: true), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "question"; controller.send()
-        try await started(backend, 1)
-        XCTAssertTrue(controller.isCompactingContext)
-        controller.stop()
-        XCTAssertFalse(controller.isGenerating); XCTAssertFalse(controller.isCompactingContext)
-        XCTAssertEqual(controller.messages.last?.failureReason, .cancelled)
-        XCTAssertTrue(try XCTUnwrap(controller.errorText).contains("摘要"))
-        controller.newChat()
-        let newID = try XCTUnwrap(controller.currentID)
-        controller.draft = "new session draft"
-        await backend.releaseHeldStart()
-        // Allow the deliberately noncooperative old stream() to return and unwind.
+    @MainActor func testCancelSummaryDoesNotStopMainAndLateHeldStartCannotCommit() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f)
+        c.cancelContextSummary()
+        XCTAssertTrue(c.isGenerating); XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart()
+        await f.summary.emit("late cancelled summary"); await f.summary.finish()
+        try await finishMain(f)
         for _ in 0..<20 { await Task.yield() }
-        await controller.flushLocalState()
-        XCTAssertEqual(controller.currentID, newID)
-        XCTAssertEqual(controller.draft, "new session draft")
-        XCTAssertTrue(controller.messages.isEmpty)
-        XCTAssertNil(controller.errorText)
-        XCTAssertTrue(controller.sessions.allSatisfy { $0.contextCompaction == nil })
-        let starts = await backend.histories.count
-        XCTAssertEqual(starts, 1)
-        let stored = try await fixture.archive.load()
-        XCTAssertTrue(stored.allSatisfy { $0.contextCompaction == nil })
-        XCTAssertEqual(Array(try XCTUnwrap(stored.first(where: { $0.id == fixture.original.id })?.messages)
-            .prefix(fixture.original.messages.count)), fixture.original.messages)
-        await fixture.cleanup()
+        XCTAssertNil(c.currentContextSummary)
+        XCTAssertEqual(c.messages.last?.content, "main answer")
+        XCTAssertEqual(c.messages.last?.status, .complete)
+        await f.cleanup()
     }
 
-    @MainActor func testExpiredHeldSummaryCannotOverwriteRetryWithSameReplyIDOrEndItsLease() async throws {
-        let fixture = try await harness(holdFirstStart: true), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "question"; controller.send()
-        try await started(backend, 1)
-        let replyID = try XCTUnwrap(controller.messages.last?.id), oldExpiration = try XCTUnwrap(fixture.lease.expiration)
+    @MainActor func testClearWhileSummaryRunsDiscardsLateResultAndPreservesMainSnapshot() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        let old = CompactionHistoryFixture.state(try XCTUnwrap(CompactionHistoryFixture.plan(f.original.messages)))
+        c.sessions[0].contextCompaction = old
+        c.sessions[0].messages += CompactionHistoryFixture.history(turns: 15)
+        try await send(f)
+        let before = await f.main.histories
+        c.clearContextSummary()
+        XCTAssertNil(c.currentContextSummary); XCTAssertTrue(c.isGenerating)
+        await f.summary.releaseHeldStart(); await f.summary.emit("late after clear"); await f.summary.finish()
+        try await finishMain(f)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNil(c.currentContextSummary)
+        let after = await f.main.histories
+        XCTAssertEqual(before, after)
+        XCTAssertTrue(before[0][0].content.contains(old.summary))
+        await f.cleanup()
+    }
+
+    @MainActor func testNewGenerationCancelsOlderSummaryAndRetryCannotBuyAnother() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f)
+        await f.main.emit("partial reply"); await f.main.finish(failure: .interrupted)
+        try await wait { !c.isGenerating }
+        c.retry(); try await started(f.main, 2)
+        XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart(); await f.summary.emit("obsolete summary"); await f.summary.finish()
+        try await finishMain(f, at: 1, text: "retry answer")
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNil(c.currentContextSummary)
+        let calls = await f.summary.histories.count
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(c.messages.last?.content, "retry answer")
+        await f.cleanup()
+    }
+
+    @MainActor func testStopAfterMainCompletesCancelsIndependentSummaryAndRejectsLateResult() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f); try await finishMain(f)
+        XCTAssertTrue(c.isCompactingContext)
+        let originalMessages = c.messages
+        c.stop()
+        XCTAssertFalse(c.isGenerating); XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart(); await f.summary.emit("late stopped summary"); await f.summary.finish()
+        for _ in 0..<30 { await Task.yield() }
+        XCTAssertNil(c.currentContextSummary)
+        XCTAssertEqual(c.messages, originalMessages)
+        await f.cleanup()
+    }
+
+    @MainActor func testStopAndOldBackgroundExpirationCannotCancelNewRetryLease() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f)
+        let oldExpiration = try XCTUnwrap(f.lease.expiration), replyID = try XCTUnwrap(c.messages.last?.id)
         oldExpiration()
-        XCTAssertFalse(controller.isGenerating); XCTAssertFalse(controller.isCompactingContext)
-        XCTAssertEqual(controller.messages.last?.failureReason, .backgroundExpired)
-        XCTAssertEqual(fixture.lease.ends, 1)
-        controller.retry()
-        try await started(backend, 2)
-        XCTAssertEqual(controller.messages.last?.id, replyID)
+        XCTAssertFalse(c.isGenerating); XCTAssertFalse(c.isCompactingContext)
+        XCTAssertEqual(c.messages.last?.failureReason, .backgroundExpired)
+        c.retry(); try await started(f.main, 2)
         oldExpiration()
-        XCTAssertTrue(controller.isGenerating)
-        await backend.releaseHeldStart()
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertTrue(controller.isCompactingContext)
-        XCTAssertNil(controller.sessions.first?.contextCompaction)
-        XCTAssertEqual(fixture.lease.ends, 1)
-        await backend.emit(.text("new summary only"), at: 1); await backend.finish(1)
-        try await started(backend, 3)
-        await backend.emit(.text("new answer only"), at: 2); await backend.finish(2)
-        try await wait { !controller.isGenerating }
-        await controller.flushLocalState()
-        XCTAssertEqual(controller.messages.last?.id, replyID)
-        XCTAssertEqual(controller.messages.last?.content, "new answer only")
-        XCTAssertEqual(controller.sessions.first?.contextCompaction?.summary, "new summary only")
-        let stored = try await fixture.archive.load()
-        XCTAssertEqual(stored.first?.contextCompaction?.summary, "new summary only")
-        XCTAssertEqual(stored.first?.messages.last?.status, .complete)
-        await fixture.cleanup()
+        XCTAssertTrue(c.isGenerating)
+        await f.summary.releaseHeldStart(); await f.summary.finish()
+        try await finishMain(f, at: 1)
+        XCTAssertEqual(c.messages.last?.id, replyID)
+        XCTAssertEqual(f.lease.begins, 2); XCTAssertEqual(f.lease.ends, 2)
+        let calls = await f.summary.histories.count
+        XCTAssertEqual(calls, 1)
+        await f.cleanup()
     }
 
-    @MainActor func testAccountTokenTransitionInvalidatesSummaryBeforeLateCompletion() async throws {
-        let fixture = try await harness(holdFirstStart: true), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "question"; controller.send()
-        try await started(backend, 1)
-        controller.setServerAccessToken(nil) // Same nil is a no-op, not an account transition.
-        XCTAssertTrue(controller.isGenerating)
-        controller.setServerAccessToken("nonsecret-test-transition")
-        XCTAssertFalse(controller.isGenerating); XCTAssertFalse(controller.isCompactingContext)
-        XCTAssertEqual(controller.messages.last?.failureReason, .cancelled)
-        let before = controller.messages, error = controller.errorText
-        await backend.releaseHeldStart()
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(controller.messages, before)
-        XCTAssertEqual(controller.errorText, error)
-        XCTAssertNil(controller.sessions.first?.contextCompaction)
-        let starts = await backend.histories.count
-        XCTAssertEqual(starts, 1)
-        await fixture.cleanup()
+    @MainActor func testNewChatOpenAndDeleteAllRejectLateSummaryAfterMainCompleted() async throws {
+        for action in 0..<3 {
+            let f = try await harness(holdSummary: true), c = f.controller
+            try await send(f); try await finishMain(f)
+            switch action {
+            case 0: c.newChat()
+            case 1:
+                c.newChat(); c.open(f.original.id)
+            default: c.deleteAllSessions()
+            }
+            await f.summary.releaseHeldStart(); await f.summary.emit("late other session"); await f.summary.finish()
+            for _ in 0..<30 { await Task.yield() }
+            XCTAssertTrue(c.sessions.allSatisfy { $0.contextCompaction == nil })
+            if action == 2 { XCTAssertTrue(c.sessions.isEmpty) }
+            else { XCTAssertEqual(Array(try XCTUnwrap(c.sessions.first(where: { $0.id == f.original.id })).messages.prefix(f.original.messages.count)), f.original.messages) }
+            await f.cleanup()
+        }
     }
 
-    @MainActor func testContinuePreservesRealQuestionPartialAndRequestOnlyInstructionAfterSummary() async throws {
-        let fixture = try await harness(), controller = fixture.controller, backend = fixture.backend
-        let last = try XCTUnwrap(controller.sessions.first?.messages.last)
-        let index = try XCTUnwrap(controller.sessions.firstIndex(where: { $0.id == fixture.original.id }))
-        controller.sessions[index].messages[fixture.original.messages.count - 1].status = .failed
-        let user = try XCTUnwrap(controller.messages.dropLast().last)
-        controller.draft = "composer untouched"
-        controller.continueResponse(last.id)
-        try await started(backend, 1)
-        await backend.emit(.text("older summary"), at: 0); await backend.finish(0)
-        try await started(backend, 2)
-        let histories = await backend.histories, history = histories[1]
-        XCTAssertEqual(history.dropLast().last?.id, last.id)
+    @MainActor func testEditingSourceInvalidatesInflightAndCachedSummary() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f); try await finishMain(f)
+        c.editUserMessage(f.original.messages[0].id, content: "edited source")
+        XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart(); await f.summary.emit("summary of old source"); await f.summary.finish()
+        for _ in 0..<30 { await Task.yield() }
+        XCTAssertNil(c.currentContextSummary)
+        XCTAssertEqual(c.messages.first?.content, "edited source")
+        XCTAssertEqual(c.messages.count, 1)
+        await f.cleanup()
+    }
+
+    @MainActor func testAccountEpochTransitionCancelsSummaryEvenAfterMainCompleted() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        let first = authorization(userID: 1, generation: 1), next = authorization(userID: 1, generation: 2)
+        c.setServerChatAuthorization(first)
+        try await send(f); try await finishMain(f)
+        c.setServerChatAuthorization(next)
+        XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart(); await f.summary.emit("old epoch summary"); await f.summary.finish()
+        for _ in 0..<30 { await Task.yield() }
+        XCTAssertNil(c.currentContextSummary)
+        XCTAssertEqual(c.messages.last?.content, "main answer")
+        await f.cleanup()
+    }
+
+    @MainActor func testSameAccountTokenRenewalWithStableEpochDoesNotCancelSummaryOrMain() async throws {
+        let f = try await harness(), c = f.controller
+        c.setServerChatAuthorization(authorization(userID: 1, generation: 7, token: "synthetic-before"))
+        try await send(f)
+        c.setServerChatAuthorization(authorization(userID: 1, generation: 7, token: "synthetic-renewed"))
+        XCTAssertTrue(c.isGenerating); XCTAssertTrue(c.isCompactingContext)
+        await f.summary.emit("stable account summary"); await f.summary.finish()
+        try await wait { !c.isCompactingContext }
+        XCTAssertEqual(c.currentContextSummary?.summary, "stable account summary")
+        try await finishMain(f)
+        await f.cleanup()
+    }
+
+    @MainActor func testLegacyTokenTransitionCancelsBothStreamsButSameTokenIsNoop() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f)
+        c.setServerAccessToken(nil)
+        XCTAssertTrue(c.isGenerating); XCTAssertTrue(c.isCompactingContext)
+        c.setServerAccessToken("synthetic-transition")
+        XCTAssertFalse(c.isGenerating); XCTAssertFalse(c.isCompactingContext)
+        XCTAssertEqual(c.messages.last?.failureReason, .cancelled)
+        let before = c.messages
+        await f.summary.releaseHeldStart(); await f.summary.emit("obsolete"); await f.summary.finish()
+        for _ in 0..<30 { await Task.yield() }
+        XCTAssertEqual(c.messages, before); XCTAssertNil(c.currentContextSummary)
+        await f.cleanup()
+    }
+
+    @MainActor func testContinueAndReexecuteNeverTriggerSummaryAndPreserveOriginals() async throws {
+        let f = try await harness(), c = f.controller
+        let last = try XCTUnwrap(c.messages.last), user = f.original.messages[f.original.messages.count - 2]
+        c.sessions[0].messages[c.messages.count - 1].status = .failed
+        c.draft = "unsent composer"
+        c.continueResponse(last.id); try await started(f.main)
+        let histories = await f.main.histories, history = histories[0]
         XCTAssertEqual(history.dropLast().last?.content, last.content)
         XCTAssertEqual(history[history.count - 3], user)
         XCTAssertEqual(history.last?.content, "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。")
-        XCTAssertEqual(controller.draft, "composer untouched")
-        await backend.emit(.text(" continuation"), at: 1); await backend.finish(1)
-        try await wait { !controller.isGenerating }
-        XCTAssertEqual(controller.messages.last?.content, last.content + " continuation")
-        XCTAssertEqual(controller.messages.count, fixture.original.messages.count)
-        await fixture.cleanup()
+        XCTAssertEqual(c.draft, "unsent composer")
+        try await finishMain(f, text: " continuation")
+        XCTAssertEqual(c.messages.last?.content, last.content + " continuation")
+        c.reexecuteMessage(user.id); try await started(f.main, 2)
+        XCTAssertNotEqual(c.currentID, f.original.id)
+        let branched = await f.main.histories
+        XCTAssertEqual(branched[1].last?.content, user.content)
+        XCTAssertNotEqual(branched[1].last?.id, user.id)
+        try await finishMain(f, at: 1)
+        let calls = await f.summary.histories.count
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(Array(try XCTUnwrap(c.sessions.first(where: { $0.id == f.original.id })).messages.dropLast()), Array(f.original.messages.dropLast()))
+        await f.cleanup()
     }
 
-    @MainActor func testReexecuteBranchCompactsOnlyBranchRequestAndKeepsOriginalSession() async throws {
-        let fixture = try await harness(), controller = fixture.controller, backend = fixture.backend
-        let user = try XCTUnwrap(fixture.original.messages.last(where: { $0.role == .user }))
-        controller.reexecuteMessage(user.id)
-        let branchID = try XCTUnwrap(controller.currentID)
-        XCTAssertNotEqual(branchID, fixture.original.id)
-        try await started(backend, 1)
-        await backend.emit(.text("branch-only historical summary"), at: 0); await backend.finish(0)
-        try await started(backend, 2)
-        let histories = await backend.histories
-        XCTAssertEqual(histories[1].last?.content, user.content)
-        XCTAssertNotEqual(histories[1].last?.id, user.id, "Branch retains its own original IDs, not source cache IDs")
-        await backend.emit(.text("branch answer"), at: 1); await backend.finish(1)
-        try await wait { !controller.isGenerating }
-        await controller.flushLocalState()
-        let stored = try await fixture.archive.load()
-        XCTAssertEqual(stored.first(where: { $0.id == fixture.original.id }), fixture.original)
-        XCTAssertEqual(stored.first(where: { $0.id == branchID })?.contextCompaction?.summary, "branch-only historical summary")
-        XCTAssertEqual(stored.first(where: { $0.id == branchID })?.messages.last?.content, "branch answer")
-        await fixture.cleanup()
+    @MainActor func testDisablingSettingCancelsSummaryWhileMainRunsWithCapturedOriginalHistory() async throws {
+        let f = try await harness(holdSummary: true), c = f.controller
+        try await send(f)
+        var config = c.summaryConfiguration(for: c.summarySettingsModelID); config.enableSummary = false
+        c.updateSummaryConfiguration(config, for: c.summarySettingsModelID)
+        XCTAssertTrue(c.isGenerating); XCTAssertFalse(c.isCompactingContext)
+        await f.summary.releaseHeldStart(); await f.summary.emit("disabled summary"); await f.summary.finish()
+        try await finishMain(f)
+        let requests = await f.main.histories
+        XCTAssertEqual(Array(requests[0].dropLast()), f.original.messages)
+        XCTAssertNil(c.currentContextSummary)
+        await f.cleanup()
     }
 
-    @MainActor func testDisablingDuringSummarySendsFullHistoryInsteadOfPartialAndDoesNotCache() async throws {
-        let fixture = try await harness(), controller = fixture.controller, backend = fixture.backend
-        controller.draft = "last original user"; controller.send()
-        try await started(backend, 1)
-        fixture.defaults.set(false, forKey: ContextCompactor.autoCompactKey)
-        await backend.emit(.text("no longer enabled summary"), at: 0); await backend.finish(0)
-        try await started(backend, 2)
-        let histories = await backend.histories
-        XCTAssertEqual(Array(histories[1].dropLast()), fixture.original.messages)
-        XCTAssertEqual(histories[1].last?.content, "last original user")
-        XCTAssertNil(controller.sessions.first?.contextCompaction)
-        await backend.emit(.text("full answer"), at: 1); await backend.finish(1)
-        try await wait { !controller.isGenerating }
-        await fixture.cleanup()
+    private func authorization(userID: Int64, generation: UInt64, token: String = "synthetic-only") -> ServerChatAuthorization {
+        ServerChatAuthorization(identity: .init(userID: userID, generation: generation),
+            accessToken: { token }, recoverAfterRejection: { _ in token })
     }
 }

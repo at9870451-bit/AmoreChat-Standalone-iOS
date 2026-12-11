@@ -39,6 +39,7 @@ import UniformTypeIdentifiers
     @State private var picked: PhotosPickerItem?
     @State private var photos = false
     @State private var files = false
+    @State private var cropRequest: OperitCropRequest?
     private var manager: ThemeManager { .shared }
     private var values: Binding<OperitThemeValues> { Binding(get: { draft.values }, set: { draft.values = $0 }) }
     private var targetID: String? { target.isEmpty ? nil : target }
@@ -89,6 +90,11 @@ import UniformTypeIdentifiers
             .sheet(isPresented: $gallery, onDismiss: { load(target) }) { LegacyThemeStudioView() }
             .sheet(isPresented: $json) { OperitJSONEditor(document: $draft.document) }
             .sheet(isPresented: $licenses) { OperitLicenseView() }
+            .sheet(item: $cropRequest) { request in
+                OperitImageCropper(request: request) { data in
+                    storeImport(data, filename: "crop.png", ticket: request.ticket)
+                }
+            }
             .photosPicker(isPresented: $photos, selection: $picked, matching: .images)
             .fileImporter(isPresented: $files, allowedContentTypes: [.item]) { result in
                 guard let captured = ticket else { return }
@@ -114,7 +120,11 @@ import UniformTypeIdentifiers
                 }
             }
             .onAppear { alive = true; if scope.isEmpty { load(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "") } }
-            .onDisappear { alive = false; session = UUID(); manager.discardStaged(staged); staged = [] }
+            .onDisappear {
+                if !gallery && !json && !licenses && !photos && !files && cropRequest == nil {
+                    alive = false; session = UUID(); manager.discardStaged(staged); staged = []
+                }
+            }
             .onChange(of: manager.resourceScope) { _, _ in session = UUID(); ticket = nil; dismiss() }
         }
     }
@@ -149,6 +159,7 @@ import UniformTypeIdentifiers
     }
     private func finishNavigation() {
         guard let destination = pending else { return }; pending = nil
+        if case .json = destination { json = true; return }
         manager.discardStaged(staged); staged = []; session = UUID(); ticket = nil
         switch destination {
         case .close: dismiss()
@@ -172,14 +183,27 @@ import UniformTypeIdentifiers
         return ok
     }
     private func beginImport(_ key: String, _ photo: Bool) {
-        ticket = ImportTicket(session: session, scope: scope, target: target, key: key)
-        if photo { photos = true } else { files = true }
+        let actualKey = key.hasPrefix("crop:") ? String(key.dropFirst(5)) : key
+        ticket = ImportTicket(session: session, scope: scope, target: target, key: actualKey)
+        if key.hasPrefix("crop:"), let captured = ticket,
+           let url = manager.ownedURL(draft.values.string(actualKey)), let image = UIImage(contentsOfFile: url.path) {
+            cropRequest = OperitCropRequest(image: image, ticket: captured, square: actualKey.contains("avatar"))
+        } else if photo { photos = true } else { files = true }
     }
     private func matches(_ captured: ImportTicket) -> Bool {
         alive && captured == ticket && captured.session == session && captured.scope == scope
             && captured.scope == manager.resourceScope && captured.target == target
     }
     private func completeImport(_ data: Data, filename: String, ticket captured: ImportTicket) {
+        guard matches(captured) else { return }
+        if (captured.key == "background_image_uri" || captured.key.contains("avatar")),
+           let image = UIImage(data: data) {
+            cropRequest = OperitCropRequest(image: image, ticket: captured, square: captured.key.contains("avatar"))
+            return
+        }
+        storeImport(data, filename: filename, ticket: captured)
+    }
+    private func storeImport(_ data: Data, filename: String, ticket captured: ImportTicket) {
         guard matches(captured) else { return }
         do {
             let result = try OperitResourceImporter.importData(data, filename: filename, key: captured.key)

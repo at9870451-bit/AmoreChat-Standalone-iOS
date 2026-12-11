@@ -1,105 +1,122 @@
 import Foundation
-import CryptoKit
 
 private actor SyntheticSummaryBackend: ChatBackend {
     nonisolated let isConfigured = true
     private(set) var calls = 0
-    private(set) var counts: [Int] = []
+    private(set) var requests: [[ChatMessage]] = []
     private(set) var modes: [ChatOptions] = []
+    let result: String
+    let failure: MessageFailureReason?
+    init(result: String = "Invented merged background; recent originals take precedence.", failure: MessageFailureReason? = nil) {
+        self.result = result; self.failure = failure
+    }
     func stream(messages: [ChatMessage], options: ChatOptions) async throws -> AsyncThrowingStream<BackendChunk, Error> {
-        calls += 1; counts.append(messages.count); modes.append(options)
+        calls += 1; requests.append(messages); modes.append(options)
         return AsyncThrowingStream { stream in
-            stream.yield(.text("Invented earlier background; follow the recent original messages."))
-            stream.finish()
+            stream.yield(.text(result))
+            if let failure { stream.finish(throwing: CompactionError.backendFailed(failure)) }
+            else { stream.finish() }
         }
     }
 }
 
 @main private struct NativeContextSelfCheck {
     private struct Failure: Error { let check: Int }
-    private struct Row: Encodable { let id: UUID; let role: ChatRole; let content: String; let status: MessageStatus }
-    private static func require(_ condition: Bool, _ code: Int) throws { if !condition { throw Failure(check: code) } }
-    private static func plan(_ history: [ChatMessage], cached: ContextCompactionState? = nil) throws -> ContextCompactor.Plan {
+    private static var checks = 0
+    private static func require(_ condition: Bool, _ code: Int) throws {
+        checks += 1
+        if !condition { throw Failure(check: code) }
+    }
+    private static func plan(_ history: [ChatMessage], cached: ContextCompactionState? = nil,
+                             manual: Bool = false) throws -> ContextCompactor.Plan {
+        var config = OperitSummaryConfig(); config.dialogueReviewEnabled = false
         guard let value = try ContextCompactor.plan(history: history,
-            latestUserID: history.last(where: { $0.role == .user })?.id, cached: cached) else { throw Failure(check: 1) }
+            latestUserID: history.last(where: { $0.role == .user })?.id, cached: cached, config: config, manual: manual)
+        else { throw Failure(check: 1) }
         return value
     }
     static func main() async throws {
         let started = ContinuousClock.now
-        let base: [ChatMessage] = (0..<14).flatMap { index in
-            let size = index < 8 ? 2200 : 1500
-            return [ChatMessage(role: .user, content: "invented-u-\(index):" + String(repeating: "u", count: size)),
-                    ChatMessage(role: .assistant, content: "invented-a-\(index):" + String(repeating: "a", count: size))]
+        var config = OperitSummaryConfig()
+        try require(config.capacity == 65_536 && !config.shouldGenerate(tokens: 45_875, users: 15), 1)
+        try require(config.shouldGenerate(tokens: 45_876, users: 15) && config.shouldGenerate(tokens: 0, users: 16), 2)
+        config.enableMaxContextMode = true
+        try require(config.capacity == 204_800 && !config.shouldGenerate(tokens: 143_359, users: 15) && config.shouldGenerate(tokens: 143_360, users: 15), 3)
+        for (text, tokens) in [("abcd", 1), ("你好abcd", 4), ("😀😀", 1), ("e\u{301}", 0)] {
+            try require(ContextCompactor.estimatedTokens(text) == tokens, 4)
         }
-        let first = try plan(base)
-        try require(first.source == Array(base.prefix(16)) && first.retained == Array(base.suffix(12)), 2)
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(first.source.map { Row(id: $0.id, role: $0.role, content: $0.content, status: $0.status) })
-        let oldDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        try require(first.sourceDigest == oldDigest, 3)
-        let backend = SyntheticSummaryBackend()
+        let base: [ChatMessage] = (0..<16).flatMap { index in
+            [ChatMessage(role: .user, content: "invented-u-\(index):" + String(repeating: "u", count: 2200)),
+             ChatMessage(role: .assistant, content: "invented-a-\(index):" + String(repeating: "a", count: 2200))]
+        }
+        let latest = ChatMessage(role: .user, content: "latest unanswered original 😀")
+        let history = base + [latest], first = try plan(history), backend = SyntheticSummaryBackend()
+        try require(first.source == base && first.retained == [latest], 5)
         let state = try await ContextCompactor.summarize(first, backend: backend)
         let calls = await backend.calls, modes = await backend.modes
-        try require(calls == 1 && !modes[0].deepThinking && !modes[0].webSearch, 4)
-        try require(try ContextCompactor.validateSource(state, in: base), 5)
-        try require(first.request(using: state).first?.role == .assistant &&
-            Array(first.request(using: state).dropFirst()) == Array(base.suffix(12)), 6)
-        var object = try JSONSerialization.jsonObject(with: encoder.encode(state)) as! [String: Any]
-        object.removeValue(forKey: "lastCompactedUserID")
-        let legacy = try JSONDecoder().decode(ContextCompactionState.self,
-            from: JSONSerialization.data(withJSONObject: object))
-        try require(legacy.lastCompactedUserID == nil && (try ContextCompactor.validateSource(legacy, in: base)), 7)
-        var edited = base; edited[0].content += "changed original"
-        try require(!(try ContextCompactor.validateSource(state, in: edited)), 8)
-        let cached = try plan(base, cached: state)
-        try require(cached.cached == state, 9)
-
-        let huge: [ChatMessage] = (0..<120).flatMap { index in
-            [ChatMessage(role: .user, content: "u\(index)" + String(repeating: "中", count: 1000)),
-             ChatMessage(role: .assistant, content: "a\(index)" + String(repeating: "文", count: 1000))]
+        try require(calls == 1 && !modes[0].deepThinking && !modes[0].webSearch && modes[0].summaryInstruction != nil, 6)
+        try require(try ContextCompactor.validateSource(state, in: history), 7)
+        try require(first.request(using: state).first?.role == .assistant && first.request(using: state).last == latest, 8)
+        try require(try plan(history, cached: state).cached == state, 9)
+        var edited = history; edited[0].content += "changed original"
+        try require(!(try ContextCompactor.validateSource(state, in: edited)), 10)
+        var inserted = history; inserted.insert(ChatMessage(role: .assistant, content: "inserted original"), at: 1)
+        try require(!(try ContextCompactor.validateSource(state, in: inserted)), 11)
+        let completedLatest = ChatMessage(role: .assistant, content: "completed previous unanswered user" + String(repeating: "a", count: 2200))
+        let newTurns = (0..<14).flatMap { _ in [ChatMessage(role: .user, content: "new exact user" + String(repeating: "u", count: 2200)), ChatMessage(role: .assistant, content: String(repeating: "a", count: 2200))] }
+        let nextUser = ChatMessage(role: .user, content: "new sixteenth user")
+        let extended = history + [completedLatest] + newTurns + [nextUser], next = try plan(extended, cached: state)
+        try require(Array(extended.prefix(history.count)) == history && Array(extended.prefix(state.sourcePrefixIDs!.count).map(\.id)) == state.sourcePrefixIDs!, 23)
+        try require(next.previousSummary == state && next.source == [latest, completedLatest] + newTurns && next.retained == [nextUser], 12)
+        let merged = try await ContextCompactor.summarize(next, backend: backend)
+        let requests = await backend.requests
+        try require(requests[1][0].content.contains(state.summary) && !requests[1][0].content.contains(ContextCompactor.untrustedHistoryHeader), 13)
+        try require(try ContextCompactor.validateSource(merged, in: extended), 14)
+        var failures = base
+        failures[3].status = .failed
+        failures[0].attachments = [ChatAttachment(name: "unextracted.pdf", localURL: URL(fileURLWithPath: "/synthetic/none.pdf"), type: "application/pdf")]
+        let protected = try plan(failures)
+        try require(protected.retained.contains(failures[0]) && protected.retained.contains(failures[3]) && protected.coveredMessageIDs.contains(failures.last!.id), 15)
+        var tooLarge = base; tooLarge[0].content = String(repeating: "中", count: 150_000)
+        do { _ = try plan(tooLarge); throw Failure(check: 16) } catch CompactionError.sourceTooLarge {}
+        checks += 1
+        let cancelled = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try plan(base)
         }
-        let batch = try plan(huge)
-        try require(batch.hasUncompactedOlderTurns && batch.source == Array(huge.prefix(batch.source.count)), 10)
-        try require(ContextCompactor.estimatedTokens(in: batch.source) <= ContextCompactor.maximumSourceTokens &&
-            batch.retained == Array(huge.dropFirst(batch.source.count)), 11)
-        let batchState = try await ContextCompactor.summarize(batch, backend: backend)
-        try require(try ContextCompactor.validateSource(batchState, in: huge), 12)
-        try require(try plan(huge, cached: batchState).cached == batchState, 13)
-        let extended = huge + [ChatMessage(role: .user, content: "a subsequent invented question"),
-                               ChatMessage(role: .assistant, content: "a subsequent invented response")]
-        let next = try plan(extended, cached: batchState)
-        try require(next.cached == nil && next.previousSummary == batchState &&
-            Set(next.source.map(\.id)).isDisjoint(with: Set(batchState.coveredMessageIDs)), 14)
-        let nextState = try await ContextCompactor.summarize(next, backend: backend)
-        try require(try ContextCompactor.validateSource(nextState, in: extended), 15)
-        let covered = Set(nextState.coveredMessageIDs)
-        try require(next.retained == extended.filter { !covered.contains($0.id) } &&
-            Array(next.retained.suffix(12)) == Array(extended.suffix(12)), 16)
-        var tooLarge = base; tooLarge[0].content = String(repeating: "中", count: 100_000)
-        do { _ = try plan(tooLarge); throw Failure(check: 17) }
-        catch CompactionError.sourceTooLarge {}
-        let cancelled = Task.detached { try Task.checkCancellation(); return try plan(huge) }
-        cancelled.cancel()
-        do { _ = try await cancelled.value; throw Failure(check: 18) }
-        catch is CancellationError {}
+        do { _ = try await cancelled.value; throw Failure(check: 17) } catch is CancellationError {}
+        checks += 1
+        for invalid in [SyntheticSummaryBackend(result: ""), SyntheticSummaryBackend(result: "partial", failure: .outputLimit),
+                        SyntheticSummaryBackend(result: String(repeating: "x", count: 100_000))] {
+            do { _ = try await ContextCompactor.summarize(first, backend: invalid); throw Failure(check: 18) }
+            catch is CompactionError {}
+            let attempts = await invalid.calls
+            try require(attempts == 1, 18)
+        }
 
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        var object = try JSONSerialization.jsonObject(with: encoder.encode(state)) as! [String: Any]
+        object["version"] = 1
+        for key in ["lastCompactedUserID", "boundaryMessageID", "sourcePrefixIDs", "modelID"] { object.removeValue(forKey: key) }
+        let legacy = try decoder.decode(ContextCompactionState.self, from: JSONSerialization.data(withJSONObject: object))
+        try require(legacy.version == 1 && !(try ContextCompactor.validateSource(legacy, in: history)), 19)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("context-snapshot-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var streaming = ChatMessage(role: .assistant, content: "partial original", status: .streaming)
-        let session = ChatSession(messages: base + [streaming])
+        var session = ChatSession(messages: history + [streaming]); session.contextCompaction = state
         streaming.content += " complete"; streaming.status = .complete
         let descriptor = ChatArchiveSnapshot(sessions: [session], composer: .init(sessionID: session.id,
             draft: "invented unsent draft", attachments: []), reply: .init(sessionID: session.id, message: streaming))
-        try require(session.messages.last?.status == .streaming && session.draft.isEmpty, 19)
+        try require(session.messages.last?.status == .streaming && session.draft.isEmpty, 20)
         let archive = ChatArchive(root: root)
         try await archive.save(descriptor)
         let restored = try await archive.load()
         try require(restored[0].draft == "invented unsent draft" && restored[0].messages.last == streaming &&
-            Array(restored[0].messages.dropLast()) == base, 20)
+            Array(restored[0].messages.dropLast()) == history && restored[0].contextCompaction == state, 21)
         try await archive.save([session])
         let recovery = try await archive.loadForDisplay()
         try require(recovery.recoveredInterruptedReply && recovery.sessions[0].messages.last?.status == .failed &&
-            recovery.sessions[0].messages.last?.failureReason == .interrupted, 21)
-        print("native_context_selfcheck checks=21 passed=21 oldestBatchRows=\(batch.source.count) originalRows=\(huge.count) retainedRows=\(batch.retained.count) elapsed=\(started.duration(to: .now)) network=synthetic-only simulator=false")
+            recovery.sessions[0].messages.last?.failureReason == .interrupted, 22)
+        print("native_context_selfcheck checks=\(checks) passed=\(checks) policy=operit-70pct-16user sourceRows=\(first.source.count) retainedRows=\(first.retained.count) elapsed=\(started.duration(to: .now)) network=synthetic-only simulator=false")
     }
 }
