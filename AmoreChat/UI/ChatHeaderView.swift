@@ -61,12 +61,6 @@ struct ChatHeaderView: View {
                 .accessibilityIdentifier("root.reader.mute")
                 Menu {
                     Button { controller.newChat() } label: { Label("新建对话", systemImage: "square.and.pencil") }
-                    Button {
-                        _ = controller.setSkillsInjection(!controller.skillsInjectionEnabled)
-                    } label: {
-                        Label(controller.skillsInjectionEnabled ? "极乐模式 · 已开启" : "极乐模式 · 已关闭",
-                              systemImage: controller.skillsInjectionEnabled ? "bolt.fill" : "bolt")
-                    }
                     Button { onPersona() } label: { Label("人设", systemImage: "person.crop.circle") }
                     Button { onWorldBook() } label: { Label("世界书", systemImage: "book.closed") }
                     Button { onMarket() } label: { Label("人设与世界书市场", systemImage: "books.vertical") }

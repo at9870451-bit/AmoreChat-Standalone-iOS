@@ -164,11 +164,8 @@ struct OpenAICompatibleBackend: ChatBackend {
     private func fields(_ options: ChatOptions) -> [String: Any] {
         var payload: [String: Any] = ["model": profile.modelID, "stream": true]
         if profile.provider == .amoreServer {
-            // The gateway reads these booleans explicitly, including false. Do not
-            // infer enabled state merely from a vendor field's presence.
             payload["amore_thinking"] = options.deepThinking
             payload["amore_web_search"] = options.webSearch
-            payload["amore_skills_enabled"] = options.skillsInjection
         } else {
             // Preserve the existing provider-specific BYOK wire protocol.
             switch profile.thinkingProtocol {
