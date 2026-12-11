@@ -78,6 +78,18 @@ final class ThemeManager {
 
     private init() { selectAccount() }
 
+    /// Local-only integration seam: no credentials, migration or shared store.
+    init(store: ThemeLocalStore, account: Int64? = nil) {
+        self.store = store
+        accountID = account
+        accountProvider = { account }
+        accountSelected = true
+        downloaded = store.downloadedIDs()
+        localState = store.state(account: account) ?? ThemeLocalState()
+        favorites = localState.favorites
+        restoreApplied()
+    }
+
     func bind(token: @escaping @MainActor () -> String?, account: @escaping @MainActor () -> Int64?) {
         // Preserve the call-site signature; theme requests never read credentials.
         _ = token
