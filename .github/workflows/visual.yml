@@ -38,6 +38,8 @@ jobs:
           if [ -d "$RUNNER_TEMP/OperitChecks.xcresult" ]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/OperitChecks.xcresult" --format json > operit-checks-summary.json || true
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/OperitChecks.xcresult" --format json > operit-checks-tests.json || true
+            mkdir -p operit-checks-attachments
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/OperitChecks.xcresult" --output-path operit-checks-attachments || true
           fi
       - uses: actions/upload-artifact@v4
         if: always()
@@ -47,4 +49,5 @@ jobs:
             operit-checks.log
             operit-checks-summary.json
             operit-checks-tests.json
+            operit-checks-attachments/
           retention-days: 14
