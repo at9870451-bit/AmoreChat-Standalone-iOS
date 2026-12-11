@@ -16,10 +16,11 @@ struct ChatHeaderView: View {
     var body: some View {
         let config = ThemeManager.shared.config
         let nav = config.navigation
-        let bg = ThemeComposerAppearance.color(nav?.bg, .clear)
+        let o = config.operit
+        let customBar = o?.bool("use_custom_app_bar_color") == true && o?.bool("toolbar_transparent") != true && o?.bool("chat_header_transparent") != true
+        let bg: Color = customBar ? ThemeComposerAppearance.color(nav?.bg, .clear) : .clear
         let fg = ThemeComposerAppearance.color(nav?.fg, ChatTheme.text)
         let tint = ThemeComposerAppearance.color(config.icons?.tint, fg)
-        let o = config.operit
         let title = o?.string("custom_chat_title").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let titleSize = CGFloat(ThemeProtocol.clamped(nav?.titleSize, 10...36, fallback: Double(headerTitleSize)))
         HStack(spacing: 12) {
@@ -29,8 +30,6 @@ struct ChatHeaderView: View {
                     Capsule().frame(width: 9, height: 1.65)
                 }
                 .frame(width: 44, height: 44)
-                .background(ChatTheme.surface, in: Circle())
-                .overlay { Circle().strokeBorder(ChatTheme.line.opacity(0.68), lineWidth: 0.5) }
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -78,8 +77,6 @@ struct ChatHeaderView: View {
                 .accessibilityIdentifier("root.chat.new")
             }
             .buttonStyle(.plain)
-            .background(ChatTheme.surface, in: Capsule())
-            .overlay { Capsule().strokeBorder(ChatTheme.line.opacity(0.68), lineWidth: 0.5).allowsHitTesting(false) }
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 16)

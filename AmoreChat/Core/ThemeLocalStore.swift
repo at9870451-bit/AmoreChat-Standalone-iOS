@@ -40,33 +40,53 @@ struct ThemeLocalStore: Sendable {
     static let maxImageDimension = 2048
     let root: URL
     private let catalogueRoot: URL
+    private let directoryAnchor: URL?
 
-    init(root: URL? = nil, account: Int64? = nil) {
-        let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    /// Only the OS-provided home (or an explicitly injected test container) is
+    /// trusted to contain system aliases such as /var -> /private/var. Never
+    /// resolve the store root itself: it and all children remain untrusted.
+    init(root: URL? = nil, account: Int64? = nil, trustedContainer: URL? = nil) {
+        let requested = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AmoreChat/LocalThemes-v2", isDirectory: true)
-        catalogueRoot = base
+        let container = trustedContainer ?? URL(fileURLWithPath: root == nil ? NSHomeDirectory() : "/", isDirectory: true)
+        let anchor = container.standardizedFileURL.resolvingSymlinksInPath()
+        let components = requested.pathComponents
+        let prefixes = [container.pathComponents, anchor.pathComponents]
+        if requested.isFileURL, container.isFileURL, !components.contains(".."), !components.contains("."),
+           let prefix = prefixes.first(where: { components.starts(with: $0) }) {
+            catalogueRoot = components.dropFirst(prefix.count).reduce(anchor) { $0.appendingPathComponent($1, isDirectory: true) }
+            directoryAnchor = anchor
+        } else {
+            catalogueRoot = requested
+            directoryAnchor = nil
+        }
         if let account {
-            self.root = base.appendingPathComponent("scopes", isDirectory: true)
+            self.root = catalogueRoot.appendingPathComponent("scopes", isDirectory: true)
                 .appendingPathComponent("account-\(account)", isDirectory: true)
         } else if root == nil {
-            self.root = base.appendingPathComponent("scopes/anonymous", isDirectory: true)
+            self.root = catalogueRoot.appendingPathComponent("scopes/anonymous", isDirectory: true)
         } else {
-            self.root = base
+            self.root = catalogueRoot
         }
     }
 
     private func checkedDirectory(_ url: URL, create: Bool) throws {
         let fm = FileManager.default
-        // Inspect existing ancestors as well: neither root nor images/accounts may
-        // be redirected through a symlink outside this application's container.
-        var cursor = url.standardizedFileURL
-        while cursor.path != "/" {
+        guard let directoryAnchor, url.isFileURL,
+              url.pathComponents.starts(with: directoryAnchor.pathComponents) else {
+            throw ThemeLocalError.unsafeFile
+        }
+        // Check every component below the canonical container, including the
+        // store root. Canonicalizing this whole path would trust injected links.
+        var cursor = url
+        while true {
             if fm.fileExists(atPath: cursor.path) {
                 let values = try cursor.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 guard values.isDirectory == true, values.isSymbolicLink != true else { throw ThemeLocalError.unsafeFile }
-            } else if (try? cursor.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            } else if cursor.path == directoryAnchor.path || (try? cursor.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
                 throw ThemeLocalError.unsafeFile
             }
+            if cursor.path == directoryAnchor.path { break }
             cursor.deleteLastPathComponent()
         }
         if create {
