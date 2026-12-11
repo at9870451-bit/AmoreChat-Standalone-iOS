@@ -21,6 +21,11 @@ struct AmoreChatStandaloneApp: App {
                     // call, so the first frame already matches the user's theme.
                     theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
                     await theme.start()
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("--isolated-ui-test") && ProcessInfo.processInfo.arguments.contains("--message-layout-ui-test") {
+                        await MessageLayoutUITestFixture.applyTheme()
+                    }
+                    #endif
                 }
         }
     }
