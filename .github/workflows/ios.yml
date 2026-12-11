@@ -36,7 +36,7 @@ jobs:
         with:
           name: standalone-ios-unsigned
           path: |
-            AmoreChat-Standalone-0.5.44-unsigned.ipa
+            AmoreChat-Standalone-0.5.45-unsigned.ipa
             SHA256.txt
           if-no-files-found: error
           retention-days: 30
