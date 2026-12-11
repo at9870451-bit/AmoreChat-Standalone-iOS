@@ -3,6 +3,13 @@
 import SwiftUI
 import UIKit
 
+extension OperitThemeValues {
+    func messageShowsAvatar(user: Bool) -> Bool {
+        bool("bubble_show_avatar") && (string("chat_style") == "bubble" ||
+            !string(user ? "custom_user_avatar_uri" : "custom_ai_avatar_uri").isEmpty)
+    }
+}
+
 struct OperitAvatar: View {
     let values: OperitThemeValues
     let user: Bool
@@ -18,7 +25,9 @@ struct OperitAvatar: View {
             }
         }
         .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: radius))
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(user ? "用户头像" : "AI 头像")
+        .accessibilityIdentifier(user ? "message.avatar.user" : "message.avatar.assistant")
     }
 }
 

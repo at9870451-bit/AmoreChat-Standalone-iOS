@@ -56,10 +56,15 @@ import SwiftUI
     }
     private var input: some View {
         OperitSection("输入栏") {
-            choice("交互布局", "input_style", [("classic", "经典"), ("agent", "智能体")])
+            Picker("交互布局", selection: Binding(get: { values.explicitInputStyle ?? "original" }, set: { values.strings["input_style"] = $0 })) {
+                Text("原版布局").tag("original")
+                Text("经典").tag("classic")
+                Text("智能体").tag("agent")
+            }.accessibilityIdentifier("operit.input_style")
             toggle("透明输入栏", "chat_input_transparent")
-            toggle("浮动输入栏", "chat_input_floating")
-            if values.bool("chat_input_transparent") {
+            Toggle("浮动输入栏", isOn: Binding(get: { values.explicitInputFloating ?? true }, set: { values.setToggle("chat_input_floating", $0) }))
+                .accessibilityIdentifier("operit.chat_input_floating")
+            if values.explicitInputTransparent {
                 toggle("液态玻璃（原生材质适配）", "chat_input_liquid_glass")
                 toggle("水玻璃（原生材质适配）", "chat_input_water_glass")
             }

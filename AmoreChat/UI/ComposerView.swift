@@ -17,6 +17,10 @@ struct ComposerView: View {
     var speechPermissionPending = false
     var dismissKeyboardSignal: Int = 0
     var bottomSafeAreaInset: CGFloat = 0
+    /// Presentation injection for isolated native-layout tests and previews.
+    var themeConfig: ThemeConfig? = nil
+    private var config: ThemeConfig { themeConfig ?? ThemeManager.shared.config }
+    private var presentation: ThemeComposerPresentation { ThemeComposerPresentation(values: config.operit) }
 
     @FocusState private var messageFocused: Bool
     @State private var attachmentsOpen = false
@@ -49,7 +53,6 @@ struct ComposerView: View {
     private var hasText: Bool { !controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var hasContent: Bool { hasText || !controller.attachments.isEmpty }
     private var appearance: ThemeComposerAppearance {
-        let config = ThemeManager.shared.config
         var active: [String] = []
         if holdingToSpeak || speechInputActive || speechFinishing || speechPermissionPending { active.append("recording") }
         if controller.isGenerating { active.append("sending") }
@@ -61,6 +64,13 @@ struct ComposerView: View {
     }
     private func control(_ kind: String) -> ThemeConfig.InputBar.Control? { appearance.original?.buttons?[kind] }
     private var inputText: Color { ThemeComposerAppearance.color(appearance.original?.fg, Color(uiColor: .label)) }
+    private var inputFont: Font {
+        if config.operit?.booleans["use_custom_font"] == true {
+            return OperitRuntime.font(inputSize, values: config.operit)
+        }
+        return .system(size: CGFloat(ThemeProtocol.clamped(appearance.original?.fontSize, 10...36, fallback: Double(inputSize))),
+                       weight: ThemeComposerAppearance.weight(appearance.original?.fontWeight))
+    }
     private var modesLocked: Bool { controller.isLoading || controller.isImporting }
     private var showSend: Bool { hasContent && !voiceMode && !speechInputActive && !controller.isGenerating }
     private var showVoice: Bool { !controller.isGenerating && (!showSend || !controller.attachments.isEmpty) }
@@ -92,7 +102,7 @@ struct ComposerView: View {
                     if focused { onInputFocus() }
                 }
                 .onSubmit { sendMessage() }
-                .font(ThemeManager.shared.config.operit == nil ? .system(size: CGFloat(ThemeProtocol.clamped(appearance.original?.fontSize, 10...36, fallback: Double(inputSize))), weight: ThemeComposerAppearance.weight(appearance.original?.fontWeight)) : OperitRuntime.font(inputSize))
+                .font(inputFont)
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(appearance.original?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
@@ -127,7 +137,7 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if controller.isCompactingContext && ThemeManager.shared.config.operit?.bool("show_input_processing_status") != false {
+            if controller.isCompactingContext && config.operit?.bool("show_input_processing_status") != false {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在压缩上下文…")
@@ -168,7 +178,7 @@ struct ComposerView: View {
                 }
 
                 HStack(spacing: 0) {
-                    if ThemeManager.shared.config.operit?.string("input_style") == "agent" {
+                    if presentation.attachmentFirst {
                         attachmentAction
                         modeButtons
                     } else {
@@ -203,13 +213,12 @@ struct ComposerView: View {
             }
         }
         .background {
-            if let o = ThemeManager.shared.config.operit, o.bool("chat_input_transparent"),
-               o.bool("chat_input_water_glass") || o.bool("chat_input_liquid_glass") {
-                OperitGlass(water: o.bool("chat_input_water_glass"), radius: appearance.radius)
+            if presentation.waterGlass || presentation.liquidGlass {
+                OperitGlass(water: presentation.waterGlass, radius: appearance.radius)
             } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
         }
-        .padding(.horizontal, ThemeManager.shared.config.operit.map { $0.bool("chat_input_floating") ? 14 : 0 } ?? 12)
-        .padding(.bottom, max(appearance.bottom, bottomSafeAreaInset) + (ThemeManager.shared.config.operit?.bool("chat_input_floating") == true ? 8 : 0))
+        .padding(.horizontal, presentation.horizontalInset)
+        .padding(.bottom, presentation.bottomInset(appearance: appearance, safeArea: bottomSafeAreaInset))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
         .alert("联网搜索可能产生额外费用", isPresented: $confirmPaidSearch) {

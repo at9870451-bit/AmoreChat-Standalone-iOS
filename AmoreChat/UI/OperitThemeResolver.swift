@@ -13,11 +13,17 @@ extension ThemeConfig {
         }
         result.userBubble = resolveBubble(user: true, old: userBubble, values: o)
         result.assistantBubble = resolveBubble(user: false, old: assistantBubble, values: o)
-        var input = result.inputBar ?? InputBar()
-        input.radius = o.bool("chat_input_floating") ? 28 : 8
-        input.shadow = o.bool("chat_input_floating") ? 8 : 0
-        if o.bool("chat_input_transparent") { input.bg = "#00000000"; input.borderWidth = 0 }
-        result.inputBar = input
+        if let floating = o.explicitInputFloating {
+            var input = result.inputBar ?? InputBar()
+            input.radius = floating ? 28 : 8
+            input.shadow = floating ? 8 : 0
+            result.inputBar = input
+        }
+        if o.explicitInputTransparent {
+            var input = result.inputBar ?? InputBar()
+            input.bg = "#00000000"; input.borderWidth = 0
+            result.inputBar = input
+        }
         var nav = result.navigation ?? Navigation()
         if o.bool("toolbar_transparent") || o.bool("chat_header_transparent") { nav.bg = "#00000000" }
         else if o.bool("use_custom_app_bar_color") { nav.bg = o.hex("custom_app_bar_color") }

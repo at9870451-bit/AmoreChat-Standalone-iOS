@@ -21,6 +21,13 @@ struct OperitThemeValues: Codable, Sendable, Equatable {
     }
     func string(_ key: String) -> String { strings[key] ?? Self.defaultStrings[key] ?? "" }
     func bool(_ key: String) -> Bool { booleans[key] ?? Self.defaultBooleans[key] ?? false }
+    /// Android defaults must not opt a sparse iOS theme into a different composer.
+    var explicitInputStyle: String? {
+        guard let style = strings["input_style"], ["original", "classic", "agent"].contains(style) else { return nil }
+        return style
+    }
+    var explicitInputFloating: Bool? { booleans["chat_input_floating"] }
+    var explicitInputTransparent: Bool { booleans["chat_input_transparent"] == true }
     func float(_ key: String) -> Double {
         let value = floats[key] ?? Self.defaultFloats[key] ?? 0
         return value.isFinite ? value : (Self.defaultFloats[key] ?? 0)
@@ -89,6 +96,11 @@ struct OperitThemeDraft {
         let old = values
         var fresh = OperitThemeValues(strings: OperitThemeValues.defaultStrings,
             booleans: OperitThemeValues.defaultBooleans, ints: [:], floats: OperitThemeValues.defaultFloats)
+        // Reset restores the native iOS composer without manufacturing Android opt-ins.
+        fresh.strings.removeValue(forKey: "input_style")
+        for key in ["chat_input_floating", "chat_input_transparent", "chat_input_liquid_glass", "chat_input_water_glass"] {
+            fresh.booleans.removeValue(forKey: key)
+        }
         for key in ["custom_ai_avatar_uri", "custom_chat_title"] { fresh.strings[key] = old.strings[key] }
         document = fresh.document(over: document)
     }

@@ -11,13 +11,14 @@ struct ChatHeaderView: View {
     let onPersona: () -> Void
     let onWorldBook: () -> Void
     let onMarket: () -> Void
+    var themeConfig: ThemeConfig? = nil
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 16
 
     var body: some View {
-        let config = ThemeManager.shared.config
+        let config = themeConfig ?? ThemeManager.shared.config
         let nav = config.navigation
         let o = config.operit
-        let customBar = o?.bool("use_custom_app_bar_color") == true && o?.bool("toolbar_transparent") != true && o?.bool("chat_header_transparent") != true
+        let customBar = o?.booleans["use_custom_app_bar_color"] == true && o?.bool("toolbar_transparent") != true && o?.bool("chat_header_transparent") != true && o?.hex("custom_app_bar_color") != nil
         let bg: Color = customBar ? ThemeComposerAppearance.color(nav?.bg, .clear) : .clear
         let fg = ThemeComposerAppearance.color(nav?.fg, ChatTheme.text)
         let tint = ThemeComposerAppearance.color(config.icons?.tint, fg)
@@ -32,7 +33,7 @@ struct ChatHeaderView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ChatHeaderBareButtonStyle())
             .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
             .background { if o?.bool("navigation_drawer_button_liquid_glass") == true { OperitGlass(water: false, radius: 22) } }
             .accessibilityLabel("打开历史对话")
@@ -44,7 +45,7 @@ struct ChatHeaderView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ChatHeaderBareButtonStyle())
                 .accessibilityHint("点按选择模型")
                 .accessibilityIdentifier("root.model.select")
             } else {
@@ -60,28 +61,43 @@ struct ChatHeaderView: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(ChatHeaderBareButtonStyle())
                 .accessibilityLabel(readerMuted ? "开启朗读" : "静音朗读")
                 .accessibilityIdentifier("root.reader.mute")
                 Menu {
                     Button { controller.newChat() } label: { Label("新建对话", systemImage: "square.and.pencil") }
+                        .buttonStyle(ChatHeaderBareButtonStyle())
                     Button { onPersona() } label: { Label("人设", systemImage: "person.crop.circle") }
+                        .buttonStyle(ChatHeaderBareButtonStyle())
                     Button { onWorldBook() } label: { Label("世界书", systemImage: "book.closed") }
+                        .buttonStyle(ChatHeaderBareButtonStyle())
                     Button { onMarket() } label: { Label("人设与世界书市场", systemImage: "books.vertical") }
+                        .buttonStyle(ChatHeaderBareButtonStyle())
                 } label: {
                     Image(systemName: "plus.message")
                         .font(.system(size: 20))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
+                .menuStyle(.borderlessButton)
+                .buttonStyle(ChatHeaderBareButtonStyle())
                 .accessibilityLabel("新建对话、人设、世界书或市场")
                 .accessibilityIdentifier("root.chat.new")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ChatHeaderBareButtonStyle())
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(bg)
+        .background { if customBar { bg } }
+    }
+}
+
+/// Returning only the label prevents iOS 26 automatic control chrome from
+/// inserting a glass capsule, shadow or lower highlight behind header glyphs.
+private struct ChatHeaderBareButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.65 : 1)
     }
 }

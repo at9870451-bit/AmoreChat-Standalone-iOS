@@ -105,6 +105,22 @@ struct ThemeComposerAppearance {
     }
 }
 
+/// Only explicit Operit input choices may change native geometry or control order.
+struct ThemeComposerPresentation {
+    var values: OperitThemeValues?
+    var attachmentFirst: Bool { values?.explicitInputStyle == "agent" }
+    var horizontalInset: CGFloat {
+        guard let floating = values?.explicitInputFloating else { return 12 }
+        return floating ? 14 : 0
+    }
+    func bottomInset(appearance: ThemeComposerAppearance, safeArea: CGFloat) -> CGFloat {
+        max(appearance.bottom, safeArea) + (values?.explicitInputFloating == true ? 8 : 0)
+    }
+    var transparent: Bool { values?.explicitInputTransparent == true }
+    var waterGlass: Bool { transparent && values?.booleans["chat_input_water_glass"] == true }
+    var liquidGlass: Bool { transparent && values?.booleans["chat_input_liquid_glass"] == true }
+}
+
 /// ButtonStyle keeps the very same native Button/PhotosPicker action and hit target.
 struct ThemeComposerButtonStyle: ButtonStyle {
     typealias Control = ThemeConfig.InputBar.Control

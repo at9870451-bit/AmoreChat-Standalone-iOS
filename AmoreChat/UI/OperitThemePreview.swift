@@ -7,31 +7,47 @@ struct OperitThemePreview: View {
     private var config: ThemeConfig { (ThemeProtocol.decode(document)?.0 ?? .default).resolvingOperit() }
     var body: some View {
         let c = config
+        let input = ThemeComposerAppearance(original: c.inputBar, navigation: c.navigation?.bottom)
+        let presentation = ThemeComposerPresentation(values: c.operit)
+        let customBar = c.operit?.booleans["use_custom_app_bar_color"] == true && c.operit?.hex("custom_app_bar_color") != nil && c.operit?.bool("toolbar_transparent") != true && c.operit?.bool("chat_header_transparent") != true
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "line.3.horizontal")
                 Text(c.operit?.string("custom_chat_title").isEmpty == false ? c.operit!.string("custom_chat_title") : "实时预览").font(.subheadline.weight(.semibold))
                 Spacer(); Image(systemName: "plus.message")
             }.foregroundStyle(ThemeComposerAppearance.color(c.navigation?.fg, .primary))
-                .padding(9).background(ThemeComposerAppearance.color(c.navigation?.bg, .clear))
-            HStack {
+                .padding(9).background { if customBar { ThemeComposerAppearance.color(c.navigation?.bg, .clear) } }
+            HStack(alignment: .top) {
                 Spacer(minLength: 30)
-                if let o = c.operit { OperitAvatar(values: o, user: true).frame(width: 26, height: 26) }
                 UserMessageBubble(source: "你好！这是用户消息。", maximumWidth: 250, bubble: c.userBubble, operit: c.operit)
+                if let o = c.operit, o.messageShowsAvatar(user: true) { OperitAvatar(values: o, user: true) }
             }
             HStack(alignment: .top) {
-                if let o = c.operit { OperitAvatar(values: o, user: false).frame(width: 26, height: 26) }
+                if let o = c.operit, o.messageShowsAvatar(user: false) { OperitAvatar(values: o, user: false) }
                 RichTextView(source: "这是 AI 回复，字体、气泡和背景会实时合成。", isPlainText: false, assistantBubble: c.assistantBubble, operit: c.operit)
             }
-            HStack {
-                if c.operit?.string("input_style") == "classic" { Image(systemName: "plus.circle") }
+            VStack(alignment: .leading, spacing: 4) {
                 Text("输入消息…").font(OperitRuntime.font(14, values: c.operit)).foregroundStyle(.secondary)
-                Spacer(); Image(systemName: "mic"); Image(systemName: "arrow.up.circle.fill")
-            }.padding(12).background {
-                if let o = c.operit, o.bool("chat_input_transparent"), o.bool("chat_input_water_glass") || o.bool("chat_input_liquid_glass") {
-                    OperitGlass(water: o.bool("chat_input_water_glass"), radius: o.bool("chat_input_floating") ? 24 : 8)
-                } else { ThemeComposerAppearance(original: c.inputBar).layer(defaultBackground: Color(uiColor: .secondarySystemBackground), defaultBorder: .gray.opacity(0.3)) }
+                    .frame(minHeight: input.textHeight, alignment: .topLeading)
+                HStack(spacing: 7) {
+                    if presentation.attachmentFirst { Image(systemName: "plus.circle") }
+                    Text("深度思考").font(.caption)
+                    Text("智能搜索").font(.caption)
+                    Spacer(minLength: 0)
+                    if !presentation.attachmentFirst { Image(systemName: "plus.circle") }
+                    Image(systemName: "mic")
+                }.frame(minHeight: 44)
             }
+            .padding(.horizontal, min(32, input.horizontal))
+            .padding(.top, min(24, CGFloat(input.paddingY ?? 13)))
+            .padding(.bottom, min(24, CGFloat(input.paddingY ?? 8)))
+            .background {
+                if presentation.waterGlass || presentation.liquidGlass {
+                    OperitGlass(water: presentation.waterGlass, radius: input.radius)
+                } else { input.layer(defaultBackground: Color(uiColor: .secondarySystemBackground), defaultBorder: .gray.opacity(0.3)) }
+            }
+            .padding(.horizontal, presentation.horizontalInset)
+            .padding(.bottom, presentation.bottomInset(appearance: input, safeArea: 0))
         }.padding(12).background { ThemeCanvas(page: "chat", preview: c) }
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).stroke(.secondary.opacity(0.15)) }
