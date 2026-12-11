@@ -252,7 +252,8 @@ private struct MessageHost: View {
                    canEdit: message.role == .user && controller.messageActionsAvailable,
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
-                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth)
+                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth,
+                   operit: ThemeManager.shared.config.operit)
             .equatable()
     }
 }
@@ -264,7 +265,7 @@ private struct MessageRow: View, Equatable {
             && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
-            && lhs.transcriptWidth == rhs.transcriptWidth
+            && lhs.transcriptWidth == rhs.transcriptWidth && lhs.operit == rhs.operit
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
@@ -281,6 +282,7 @@ private struct MessageRow: View, Equatable {
     let canEdit: Bool
     let canReexecute: Bool
     let transcriptWidth: CGFloat
+    var operit: OperitThemeValues? = nil
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -310,10 +312,14 @@ private struct MessageRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            if isUser { Spacer(minLength: 48) }
+        HStack(alignment: .top, spacing: operit == nil ? 0 : 8) {
+            if isUser { Spacer(minLength: operit?.bool("bubble_wide_layout_enabled") == true ? 0 : 48) }
+            if !isUser, let operit, operit.string("chat_style") == "bubble", operit.bool("bubble_show_avatar") {
+                OperitAvatar(values: operit, user: false)
+            }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
-                if !isUser, message.thinkingRequested != false,
+                if let operit { OperitMessageHeading(values: operit, user: isUser) }
+                if !isUser, operit?.bool("show_thinking_process") != false, message.thinkingRequested != false,
                    let reasoning = message.reasoning, !reasoning.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Button { reasoningOpen.toggle() } label: {
@@ -365,19 +371,20 @@ private struct MessageRow: View, Equatable {
                         if isUser {
                             UserMessageBubble(source: message.content,
                                 maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
-                                bubble: userBubble)
+                                bubble: userBubble, operit: operit)
                                 .equatable()
                         } else {
                             RichTextView(source: message.content, isStreaming: message.status == .streaming,
-                                         assistantBubble: assistantBubble)
+                                         assistantBubble: assistantBubble, operit: operit)
                                 .equatable()
                         }
                     }
                 } else if message.status == .streaming &&
                     (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
-                    ThinkingDots()
-                        .frame(minHeight: 37, alignment: .leading)
+                    if operit?.bool("show_chat_floating_dots_animation") != false { ThinkingDots().frame(minHeight: 37, alignment: .leading) }
+                    else { Text("正在生成…").font(.footnote).foregroundStyle(ChatTheme.muted).frame(minHeight: 37) }
                 }
+                if let operit { OperitMessageStatistics(message: message, values: operit) }
                 ForEach(message.attachments) { item in
                     ShareLink(item: item.localURL) { AttachmentCard(attachment: item) }
                         .buttonStyle(.plain)
@@ -431,6 +438,9 @@ private struct MessageRow: View, Equatable {
             }
             .frame(maxWidth: isUser ? 590 : .infinity, alignment: isUser ? .trailing : .leading)
             .contextMenu { messageActions }
+            if isUser, let operit, operit.string("chat_style") == "bubble", operit.bool("bubble_show_avatar") {
+                OperitAvatar(values: operit, user: true)
+            }
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)

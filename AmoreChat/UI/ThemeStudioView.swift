@@ -5,6 +5,11 @@ import ImageIO
 
 @MainActor
 struct ThemeStudioView: View {
+    var body: some View { OperitThemeEditor() }
+}
+
+@MainActor
+struct LegacyThemeStudioView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case gallery = "官方广场", festival = "节日限定", favorites = "我的主题", diy = "DIY"
         var id: String { rawValue }

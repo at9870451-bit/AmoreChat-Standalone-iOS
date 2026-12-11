@@ -70,6 +70,8 @@ struct ThemeCanvas: View {
                                 cropY: CGFloat(ThemeProtocol.clamped(background?.cropY, 0...1, fallback: 0.5)))
                 Color.black.opacity(ThemeProtocol.clamped(background?.overlayAlpha, 0...1, fallback: 0))
             }
+            if let o = config.operit, o.bool("use_background_image") { OperitBackground(values: o) }
+            if page == "sidebar", let o = config.operit, o.bool("navigation_drawer_water_glass") { OperitGlass(water: true, radius: 0) }
         }
         .clipped()
         .accessibilityHidden(true)
@@ -143,6 +145,7 @@ struct ThemeImageLayer: View {
 struct ThemedMessageBubbleStyle: ViewModifier {
     let bubble: ThemeConfig.Bubble?
     let isUser: Bool
+    var operit: OperitThemeValues? = nil
 
     func body(content: Content) -> some View {
         let radius = CGFloat(ThemeProtocol.clamped(bubble?.radius, 0...64,
@@ -154,7 +157,8 @@ struct ThemedMessageBubbleStyle: ViewModifier {
             .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),
                           weight: Self.weight(bubble?.fontWeight)))
             .foregroundStyle(color)
-            .padding(.horizontal, CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
+            .padding(.leading, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_left" : "bubble_ai_content_padding_left", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
+            .padding(.trailing, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_right" : "bubble_ai_content_padding_right", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
             .padding(.vertical, CGFloat(ThemeProtocol.clamped(bubble?.paddingY, 0...48, fallback: isUser ? 11 : 0)))
             .background {
                 let alpha = ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)
@@ -167,6 +171,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                         ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: alpha, blur: 0)
                             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                     }
+                    if let operit { OperitBubbleSurface(values: operit, user: isUser, radius: radius) }
                 }
             }
             .overlay {

@@ -101,7 +101,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BackendAuthStore.self) private var backend
 
-    private var appearanceMode: AppearanceMode { AppearanceMode(storedValue: appearance) }
+    private var appearanceMode: AppearanceMode { ThemeManager.shared.config.operit?.appearance ?? AppearanceMode(storedValue: appearance) }
     private var displayTextSize: DynamicTypeSize {
         if fontScale < 0.95 { return .small }
         if fontScale > 1.35 { return .xxxLarge }
@@ -124,6 +124,9 @@ struct RootView: View {
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
         .dynamicTypeSize(displayTextSize)
+        .preferredColorScheme(appearanceMode.colorScheme)
+        .statusBarHidden(ThemeManager.shared.config.operit?.bool("status_bar_hidden") == true)
+        .overlay(alignment: .top) { OperitSystemBar(values: ThemeManager.shared.config.operit) }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             // A locked background cold launch may have been unable to read BYOK
@@ -262,7 +265,7 @@ struct RootView: View {
                     .zIndex(0)
             }
             VStack(spacing: 0) {
-                header
+                if ThemeManager.shared.config.operit?.bool("chat_header_overlay_mode") != true { header }
                 if let title = controller.currentMarketTitle {
                     HStack(spacing: 7) {
                         Image(systemName: "books.vertical.fill").font(.system(size: 13))
@@ -311,6 +314,9 @@ struct RootView: View {
                     else { ThemeCanvas() }
                     ThemeAmbientOverlay()
                 }
+            }
+            .overlay(alignment: .top) {
+                if ThemeManager.shared.config.operit?.bool("chat_header_overlay_mode") == true { header }
             }
             .overlay { ThemeFestivalSplash() }
             .clipShape(panelShape)

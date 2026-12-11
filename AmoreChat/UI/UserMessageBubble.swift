@@ -4,12 +4,13 @@ import SwiftUI
 /// width (with its leading gutter); Text wraps within it instead of claiming it.
 struct UserMessageBubble: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.maximumWidth == rhs.maximumWidth && lhs.bubble == rhs.bubble
+        lhs.source == rhs.source && lhs.maximumWidth == rhs.maximumWidth && lhs.bubble == rhs.bubble && lhs.operit == rhs.operit
     }
 
     let source: String
     let maximumWidth: CGFloat
     var bubble: ThemeConfig.Bubble? = nil
+    var operit: OperitThemeValues? = nil
     @State private var paging = UserMessageBubblePaging()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16.5
     private var theme: ThemeConfig.Bubble? { bubble }
@@ -26,12 +27,12 @@ struct UserMessageBubble: View, Equatable {
             // No infinite/fixed-width frame, horizontal fixedSize, Markdown task,
             // or nested selection gesture. The row menu still owns the full source.
             Text(verbatim: page.text)
-                .font(.system(size: CGFloat(ThemeProtocol.clamped(theme?.fontSize, 10...36, fallback: Double(bodySize))),
-                              weight: ThemeComposerAppearance.weight(theme?.fontWeight)))
+                .font(operit == nil ? .system(size: CGFloat(ThemeProtocol.clamped(theme?.fontSize, 10...36, fallback: Double(bodySize))), weight: ThemeComposerAppearance.weight(theme?.fontWeight)) : OperitRuntime.font(CGFloat(ThemeProtocol.clamped(theme?.fontSize, 10...36, fallback: Double(bodySize))), user: true, values: operit))
                 .foregroundStyle(ThemeComposerAppearance.color(theme?.fg, Color(uiColor: .label)))
                 .lineSpacing(CGFloat(ThemeProtocol.clamped(theme?.lineSpacing, 0...64, fallback: 0)))
                 .multilineTextAlignment(.leading)
-                .padding(.horizontal, CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
+                .padding(.leading, operit.map { CGFloat($0.bounded("bubble_content_padding_left", 0...32)) } ?? CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
+                .padding(.trailing, operit.map { CGFloat($0.bounded("bubble_content_padding_right", 0...32)) } ?? CGFloat(ThemeProtocol.clamped(theme?.paddingX, 0...64, fallback: 15)))
                 .padding(.vertical, CGFloat(ThemeProtocol.clamped(theme?.paddingY, 0...64, fallback: 11)))
                 .background {
                     ZStack {
@@ -39,6 +40,7 @@ struct UserMessageBubble: View, Equatable {
                         if let url = theme?.imageUrl {
                             ThemeImageLayer(raw: url, bundledName: nil, fit: false, alpha: alpha, blur: 0)
                         }
+                        if let operit { OperitBubbleSurface(values: operit, user: true, radius: radius) }
                     }.clipShape(shape)
                 }
                 .overlay {

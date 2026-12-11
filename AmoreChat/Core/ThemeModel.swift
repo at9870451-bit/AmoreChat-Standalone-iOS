@@ -23,6 +23,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
     var glassEffect: GlassEffect? = nil
     var animations: Animations? = nil
     var assets: Assets? = nil
+    var operit: OperitThemeValues? = nil
 
     struct Background: Codable, Sendable, Equatable {
         var type: String?          // color | gradient | image
@@ -236,13 +237,14 @@ struct ThemeConfig: Codable, Sendable, Equatable {
         glassEffect = try? c.decode(GlassEffect.self, forKey: .glassEffect)
         animations = try? c.decode(Animations.self, forKey: .animations)
         assets = try? c.decode(Assets.self, forKey: .assets)
+        operit = try? c.decode(OperitThemeValues.self, forKey: .operit)
     }
 
     /// Snake-case aliases are normalized by ThemeProtocol; canonical editor keys stay camelCase.
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, themeId, themeName, themeVersion, themeCategory, themeStartTime, themeEndTime
         case background, userBubble, assistantBubble, inputBar, buttons, icons, navigation, cards, typography
-        case glassEffect, animations, assets
+        case glassEffect, animations, assets, operit
     }
 }
 

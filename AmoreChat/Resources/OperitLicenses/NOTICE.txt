@@ -1,0 +1,23 @@
+Operit-derived appearance and conversation-summary components
+
+Upstream: AAswordman/Operit
+https://github.com/AAswordman/Operit
+Pinned commit: a3613c86176c555dce34e0274c997e3ffdc4ad3e
+Copyright: Operit authors and contributors. See upstream source history and headers.
+License: GNU Lesser General Public License version 3 only (LGPL-3.0-only).
+
+AmoreChat contains native adaptations of Operit's appearance settings, draft/save
+interactions, summary trigger/selection policy and structured-summary prompts.
+The adapted material remains covered by its original license. The implementation
+is changed to integrate with AmoreChat's native SwiftUI/Jetpack Compose storage,
+rendering and request transports. Original chat records and attachments remain
+owned by AmoreChat's local archive; this port does not migrate its backend.
+
+A complete corresponding-source archive and build instructions accompany each
+installation package in this delivery. You may modify the covered components and
+rebuild/recombine them; no additional prohibition on reverse engineering for
+modifying or debugging the LGPL-covered portions is imposed by this delivery.
+The GNU GPL v3 and GNU LGPL v3 texts are included alongside the source.
+
+Source map and implementation differences: see OPERIT_PORT_REPORT.md in each
+platform's source archive, plus upstream-pinned/ for the relevant original code.

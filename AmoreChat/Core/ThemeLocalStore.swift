@@ -5,6 +5,8 @@ struct ThemeLocalState: Codable, Sendable {
     var applied: ThemeJSONValue?
     var draft: ThemeJSONValue?
     var favorites: [ThemeSummary] = []
+    var personaApplied: [String: ThemeJSONValue]? = nil
+    var personaDrafts: [String: ThemeJSONValue]? = nil
 }
 
 struct ThemeDownloadRecord: Codable, Sendable {
@@ -194,6 +196,44 @@ struct ThemeLocalStore: Sendable {
             data.append(byte)
         }
         return try saveImage(data)
+    }
+
+    static func ownedFilename(_ reference: String) -> String? {
+        let prefix = "amoretheme://owned/"
+        guard reference.hasPrefix(prefix) else { return nil }
+        let name = String(reference.dropFirst(prefix.count))
+        guard let dot = name.lastIndex(of: "."),
+              ["png", "mp4", "mov", "ttf", "otf", "ttc"].contains(String(name[name.index(after: dot)...])),
+              let uuid = UUID(uuidString: String(name[..<dot])), uuid.uuidString.lowercased() == name[..<dot] else { return nil }
+        return name
+    }
+    func ownedURL(_ reference: String) -> URL? {
+        guard let name = Self.ownedFilename(reference) else { return nil }
+        let url = root.appendingPathComponent("owned", isDirectory: true).appendingPathComponent(name)
+        guard (try? checkedDirectory(url.deletingLastPathComponent(), create: false)) != nil,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let bytes = values.fileSize, bytes > 0, bytes <= 30 * 1024 * 1024 else { return nil }
+        return url
+    }
+    func saveOwned(_ data: Data, extension ext: String) throws -> String {
+        guard ["png", "mp4", "mov", "ttf", "otf", "ttc"].contains(ext) else { throw ThemeLocalError.unsafeFile }
+        let name = UUID().uuidString.lowercased() + "." + ext
+        try write(data, to: root.appendingPathComponent("owned", isDirectory: true).appendingPathComponent(name), limit: 30 * 1024 * 1024)
+        return "amoretheme://owned/" + name
+    }
+    func removeOwned(_ reference: String) {
+        guard let url = ownedURL(reference) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    static func ownedReferences(_ document: ThemeJSONValue?) -> Set<String> {
+        guard let document else { return [] }
+        switch document {
+        case .object(let map): return map.values.reduce(into: Set<String>()) { $0.formUnion(ownedReferences($1)) }
+        case .array(let array): return array.reduce(into: Set<String>()) { $0.formUnion(ownedReferences($1)) }
+        case .string(let value): return value.hasPrefix("amoretheme://owned/") ? [value] : []
+        default: return []
+        }
     }
 
     static func downsampledJPEG(_ data: Data) throws -> Data {

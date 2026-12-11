@@ -19,6 +19,8 @@ struct ChatHeaderView: View {
         let bg = ThemeComposerAppearance.color(nav?.bg, .clear)
         let fg = ThemeComposerAppearance.color(nav?.fg, ChatTheme.text)
         let tint = ThemeComposerAppearance.color(config.icons?.tint, fg)
+        let o = config.operit
+        let title = o?.string("custom_chat_title").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let titleSize = CGFloat(ThemeProtocol.clamped(nav?.titleSize, 10...36, fallback: Double(headerTitleSize)))
         HStack(spacing: 12) {
             Button { onSidebar() } label: {
@@ -32,11 +34,13 @@ struct ChatHeaderView: View {
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
+            .background { if o?.bool("navigation_drawer_button_liquid_glass") == true { OperitGlass(water: false, radius: 22) } }
             .accessibilityLabel("打开历史对话")
             .accessibilityIdentifier("root.sidebar.open")
-            if !controller.storedMessages.isEmpty {
+            if !controller.storedMessages.isEmpty || !title.isEmpty {
                 Button { onModels() } label: {
-                    Text(controller.sessions.first(where: { $0.id == controller.currentID })?.title ?? "新对话")
+                    Text(title.isEmpty ? (controller.sessions.first(where: { $0.id == controller.currentID })?.title ?? "新对话") : title)
                         .font(.system(size: titleSize, weight: .regular)).foregroundStyle(fg).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
