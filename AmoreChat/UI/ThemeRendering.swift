@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+import ImageIO
+
+private enum ThemeRaster {
+    static let session: URLSession = {
+        let options = URLSessionConfiguration.default
+        options.httpCookieStorage = nil
+        options.httpShouldSetCookies = false
+        options.httpCookieAcceptPolicy = .never
+        options.urlCredentialStorage = nil
+        options.timeoutIntervalForRequest = 15
+        options.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 32 * 1024 * 1024,
+                                    directory: nil)
+        return URLSession(configuration: options, delegate: ModelNoRedirect.shared, delegateQueue: nil)
+    }()
+
+    static func image(_ url: URL) async throws -> CGImage? {
+        let (bytes, response) = try await session.bytes(from: url)
+        let lim = 16 * 1024 * 1024
+        guard let http = response as? HTTPURLResponse, http.url == url, http.statusCode == 200,
+              ["image/png", "image/jpeg", "image/webp"].contains(http.mimeType ?? ""),
+              http.expectedContentLength <= Int64(lim) else { return nil }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < lim else { return nil }
+            data.append(byte)
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1536, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+    }
+}
+
+/// Real, bundled-first chat canvas. Public HTTPS images use AsyncImage and never
+/// inherit the account's bearer token, photos, or conversation content.
+struct ThemeCanvas: View {
+    var page = "chat"
+    var preview: ThemeConfig? = nil
+    private var manager: ThemeManager { ThemeManager.shared }
+
+    var body: some View {
+        let config = preview ?? manager.config
+        let root = config.background
+        let background = root?.perPage?[page] ?? root
+        let drawer = page == "sidebar" ? config.navigation?.drawer : nil
+        let base = ThemeComposerAppearance.color(drawer?.bg, ChatTheme.canvas)
+        let angle = ThemeProtocol.clamped(background?.angle, 0...360, fallback: 135) * .pi / 180
+        let deltaX = sin(angle) / 2, deltaY = -cos(angle) / 2
+        ZStack {
+            ThemeComposerAppearance.color(background?.color ?? root?.color, base)
+            if background?.type == "gradient",
+               let colors = background?.colors, colors.count >= 2, colors.count <= 8 {
+                let valid = colors.filter(ThemeProtocol.validColor).map { ThemeColor.parse($0, fallback: .clear) }
+                if valid.count >= 2 {
+                    LinearGradient(colors: valid, startPoint: UnitPoint(x: 0.5 - deltaX, y: 0.5 - deltaY),
+                                   endPoint: UnitPoint(x: 0.5 + deltaX, y: 0.5 + deltaY))
+                        .opacity(ThemeProtocol.clamped(background?.alpha, 0...1, fallback: 1))
+                        .blur(radius: CGFloat(ThemeProtocol.clamped(background?.blur, 0...64, fallback: 0)))
+                }
+            }
+            if background?.type == "image" || drawer?.imageUrl != nil {
+                ThemeImageLayer(raw: background?.imageUrl ?? drawer?.imageUrl ?? config.assets?.background,
+                                bundledName: page == "chat" && preview == nil ? manager.presetAssetName("background", page: page) : nil,
+                                fit: background?.fit == "fit",
+                                alpha: ThemeProtocol.clamped(background?.alpha, 0...1, fallback: 1),
+                                blur: CGFloat(ThemeProtocol.clamped(background?.blur, 0...64, fallback: 0)),
+                                scale: CGFloat(ThemeProtocol.clamped(background?.scale, 1...3, fallback: 1)),
+                                cropX: CGFloat(ThemeProtocol.clamped(background?.cropX, 0...1, fallback: 0.5)),
+                                cropY: CGFloat(ThemeProtocol.clamped(background?.cropY, 0...1, fallback: 0.5)))
+                Color.black.opacity(ThemeProtocol.clamped(background?.overlayAlpha, 0...1, fallback: 0))
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+struct ThemeImageLayer: View {
+    let raw: String?
+    let bundledName: String?
+    let fit: Bool
+    let alpha: Double
+    let blur: CGFloat
+    var scale: CGFloat = 1
+    var cropX: CGFloat = 0.5
+    var cropY: CGFloat = 0.5
+    @State private var remoteImage: UIImage?
+
+    private var url: URL? { ThemeProtocol.imageURL(raw) }
+    private var localImage: UIImage? {
+        if let url, url.scheme == "amoretheme", url.host == "local",
+           let data = ThemeManager.shared.localImageData(raw ?? "") {
+            return UIImage(data: data)
+        }
+        if let url, url.scheme == "amoretheme", url.host == "bundle" {
+            return UIImage(named: url.lastPathComponent)
+        }
+        if let last = url?.lastPathComponent, last.hasSuffix(".png") {
+            return UIImage(named: String(last.dropLast(4)))
+        }
+        guard let bundledName else { return nil }
+        return UIImage(named: bundledName)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            Group {
+                if let image = localImage ?? remoteImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: fit ? .fit : .fill)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .scaleEffect(scale)
+                        .offset(x: (0.5 - cropX) * geometry.size.width * (scale - 1),
+                                y: (0.5 - cropY) * geometry.size.height * (scale - 1))
+                        .clipped()
+                }
+            }
+            .opacity(alpha)
+            .blur(radius: blur)
+            .task(id: url) {
+                remoteImage = nil
+                if localImage == nil, let url, url.scheme == "https" { await load(url) }
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @MainActor private func load(_ url: URL) async {
+        guard !Task.isCancelled else { return }
+        do {
+            guard let image = try await ThemeRaster.image(url), !Task.isCancelled else { return }
+            remoteImage = UIImage(cgImage: image)
+        } catch { if !Task.isCancelled { remoteImage = nil } }
+    }
+}
+
+/// Retains native wrapping, selection, context menus and row placement.
+struct ThemedMessageBubbleStyle: ViewModifier {
+    let bubble: ThemeConfig.Bubble?
+    let isUser: Bool
+
+    func body(content: Content) -> some View {
+        let radius = CGFloat(ThemeProtocol.clamped(bubble?.radius, 0...64,
+                                                    fallback: isUser ? 23 : 0))
+        let defaults: Color = isUser ? Color(uiColor: .label) : ChatTheme.text
+        let color = ThemeColor.parse(ThemeProtocol.validColor(bubble?.fg) ? bubble?.fg : nil,
+                                     fallback: defaults)
+        let painted = content
+            .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),
+                          weight: Self.weight(bubble?.fontWeight)))
+            .foregroundStyle(color)
+            .padding(.horizontal, CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
+            .padding(.vertical, CGFloat(ThemeProtocol.clamped(bubble?.paddingY, 0...48, fallback: isUser ? 11 : 0)))
+            .background {
+                let alpha = ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)
+                ZStack {
+                    if ThemeProtocol.validColor(bubble?.bg) {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(ThemeColor.parse(bubble?.bg, fallback: .clear).opacity(alpha))
+                    }
+                    if let image = bubble?.imageUrl {
+                        ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: alpha, blur: 0)
+                            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    }
+                }
+            }
+            .overlay {
+                if ThemeProtocol.validColor(bubble?.borderColor) {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(ThemeColor.parse(bubble?.borderColor, fallback: .clear),
+                                      lineWidth: CGFloat(ThemeProtocol.clamped(bubble?.borderWidth, 0...8, fallback: 0)))
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
+                                            fallback: .clear),
+                    radius: CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0)))
+        let ratio = CGFloat(ThemeProtocol.clamped(bubble?.maxWidthRatio, 0.35...1, fallback: isUser ? 0.78 : 0.91))
+        if isUser {
+            painted.modifier(IntrinsicMessageBubbleLayout(maximumWidth: 590 * ratio, natural: true))
+        } else {
+            AssistantBubbleLayout(ratio: ratio) { painted }
+        }
+    }
+
+    private static func weight(_ raw: String?) -> Font.Weight {
+        switch raw {
+        case "medium": .medium
+        case "semibold": .semibold
+        case "bold": .bold
+        default: .regular
+        }
+    }
+}

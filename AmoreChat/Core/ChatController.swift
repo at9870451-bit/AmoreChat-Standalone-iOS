@@ -1,0 +1,1188 @@
+import Foundation
+import Observation
+import CryptoKit
+
+@MainActor @Observable final class ChatController {
+    var sessions: [ChatSession] = []
+    var currentID: UUID?
+    var draft = "" {
+        didSet {
+            guard !restoringComposer else { return }
+            localEditRevision &+= 1
+            if currentID == nil, !draft.isEmpty {
+                let session = ChatSession(draft: draft)
+                sessions.insert(session, at: 0)
+                currentID = session.id
+                persist()
+                return
+            }
+            // The composer owns live input. Merge it at navigation/save boundaries,
+            // not into the large sessions value for every keystroke.
+            persist()
+        }
+    }
+    var attachments: [ChatAttachment] = [] {
+        didSet {
+            guard !restoringComposer else { return }
+            localEditRevision &+= 1
+            if currentID == nil, !attachments.isEmpty {
+                let session = ChatSession(draftAttachments: attachments)
+                sessions.insert(session, at: 0)
+                currentID = session.id
+                persist()
+                return
+            }
+            persist()
+        }
+    }
+    private(set) var thinkingEnabled = false
+    private(set) var webSearchEnabled = false
+    var isGenerating = false
+    var isLoading = true
+    var canRetry: Bool {
+        guard backendReady, !isGenerating, let latest = storedMessages.last else { return false }
+        return latest.status == .failed && latest.role == .assistant
+    }
+    /// Busy/readiness only; row views already own a stable message and need no history search.
+    var messageActionsAvailable: Bool { canStartMessageAction }
+    private var canStartMessageAction: Bool {
+        backendReady && !isGenerating && !isLoading && !isImporting && !isAttachingFile
+    }
+    private(set) var completedReplyText: String?
+    private(set) var isImporting = false
+    private(set) var isAttachingFile = false
+    private(set) var uploadFileLimitBytes: Int64 = .max
+    private(set) var uploadImageLimitBytes: Int64 = .max
+    var errorText: String?
+    private(set) var serverAccessToken: String?
+    @ObservationIgnored private var serverChatAuthorization: ServerChatAuthorization?
+    var backendReady: Bool { backend.isConfigured }
+    var selectedModelName: String? { injectedBackend ? injectedModelName : catalog.active?.label }
+    var supportsThinking: Bool { backendReady && backend.supportsThinking }
+    var supportsWebSearch: Bool { backendReady && backend.supportsWebSearch }
+    private(set) var modeConfigurationID = UUID()
+    private(set) var sentTurnRevision = 0
+    private(set) var transcriptRevision = 0
+    /// Stable stored rows for the transcript; the one live assistant is observed separately.
+    var storedMessages: [ChatMessage] {
+        guard let currentID else { return [] }
+        return sessions.first(where: { $0.id == currentID })?.messages ?? []
+    }
+    var activeStreamedReply: ChatMessage? {
+        replyBuffer?.sessionID == currentID ? streamedReply : nil
+    }
+    var messages: [ChatMessage] {
+        var values = storedMessages
+        if replyBuffer?.sessionID == currentID, let streamedReply,
+           let index = values.lastIndex(where: { $0.id == streamedReply.id }) {
+            values[index] = streamedReply
+        }
+        return values
+    }
+
+    // Only the current assistant value is live during streaming. The session list
+    // remains stable until a turn boundary; there is no second transcript cache.
+    private var streamedReply: ChatMessage?
+    @ObservationIgnored private var restoringComposer = false
+    @ObservationIgnored private var localEditRevision = 0
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var didLoad = false
+    @ObservationIgnored private var modeProfile: ModelProfile?
+    @ObservationIgnored private var modeWasReady = false
+    @ObservationIgnored private var modeCredentialDigest: Data?
+    @ObservationIgnored private var backendRefreshPending = false
+
+    private let archive: ChatArchive
+    private let catalog: ModelCatalog
+    private let injectedBackend: Bool
+    private let injectedModelName: String?
+    /// A transport seam lets switch tests use the real adapter without networking.
+    private let modelSession: URLSession
+    @ObservationIgnored private let contextDefaults: UserDefaults
+    /// Observable phase for the composer, without scanning or changing messages.
+    private(set) var isCompactingContext = false
+    @ObservationIgnored private let backgroundActivity: ChatBackgroundActivity
+    private var backend: any ChatBackend
+    private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var streamIdentity: UUID?
+    @ObservationIgnored private var backgroundIdentity: UUID?
+    private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var archiveWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingArchiveSnapshot: ChatArchiveSnapshot?
+    @ObservationIgnored private var replyBuffer: ReplyStreamBuffer?
+    @ObservationIgnored private var availableServerModels: [BackendServerModel]?
+    @ObservationIgnored private var pendingServerModels: [BackendServerModel]?
+    @ObservationIgnored private var replyFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var streamCheckpointTask: Task<Void, Never>?
+    private let replyPublicationInterval: TimeInterval = 1.0 / 30.0
+
+    init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
+         catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
+         modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil,
+         contextDefaults: UserDefaults = .standard) {
+        self.archive = archive
+        self.contextDefaults = contextDefaults
+        self.backgroundActivity = backgroundActivity ?? ChatBackgroundActivity()
+        self.modelSession = modelSession
+        self.catalog = catalog ?? ModelCatalog.shared
+        self.injectedBackend = backend != nil
+        self.injectedModelName = injectedModelName
+        self.backend = backend ?? UnconfiguredBackend()
+        if backend == nil { refreshBackend() }
+        Task { await load() }
+    }
+
+    func refreshBackend() {
+        guard !injectedBackend else { return }
+        guard !isGenerating else { backendRefreshPending = true; return }
+        backendRefreshPending = false
+        let profile = catalog.active
+        var credentialDigest: Data?
+        var routeMissing = false
+        if let profile, profile.provider == .amoreServer {
+            routeMissing = availableServerModels.map { models in
+                !models.contains { String($0.id) == profile.modelID && profile.serverModelName == $0.model }
+            } ?? false
+            var serverProfile = profile
+            serverProfile.baseURL = BackendConfig.apiURL("/api/v1/ai").absoluteString
+            serverProfile.appendV1 = false
+            if !routeMissing, let authorization = serverChatAuthorization {
+                let session = modelSession
+                let configuredProfile = serverProfile
+                backend = AuthorizedServerChatBackend(authorization: authorization,
+                    supportsThinking: configuredProfile.allowsThinking, supportsWebSearch: configuredProfile.allowsWebSearch,
+                    makeBackend: { token in OpenAICompatibleBackend(profile: configuredProfile, apiKey: token, session: session) })
+            } else if !routeMissing, let token = serverAccessToken, !token.isEmpty {
+                // Compatibility seam for transport-isolated tests. Production binds
+                // the live account above instead of retaining a static JWT here.
+                backend = OpenAICompatibleBackend(profile: profile, apiKey: token, session: modelSession)
+            } else {
+                backend = UnconfiguredBackend()
+            }
+        } else if let profile, let key = catalog.apiKey(for: profile.id), !key.isEmpty {
+            backend = OpenAICompatibleBackend(profile: profile, apiKey: key, session: modelSession)
+            // An in-memory digest invalidates BYOK consent after a key edit without
+            // publishing a key/token or persisting any additional credential data.
+            credentialDigest = Data(SHA256.hash(data: Data(key.utf8)))
+        } else {
+            backend = UnconfiguredBackend()
+        }
+        let changed = !sameModeConfiguration(modeProfile, profile)
+            || credentialDigest != modeCredentialDigest
+            || (modeWasReady && !backendReady)
+        if changed {
+            modeConfigurationID = UUID()
+            thinkingEnabled = false
+            webSearchEnabled = false
+        }
+        modeProfile = profile
+        modeCredentialDigest = credentialDigest
+        modeWasReady = backendReady
+        if !supportsThinking { thinkingEnabled = false }
+        if !supportsWebSearch { webSearchEnabled = false }
+        errorText = routeMissing ? "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。" : nil
+    }
+
+    private func sameModeConfiguration(_ lhs: ModelProfile?, _ rhs: ModelProfile?) -> Bool {
+        guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        let leftEndpoint = try? ModelEndpoint.root(lhs.baseURL, appendV1: lhs.appendV1)
+        let rightEndpoint = try? ModelEndpoint.root(rhs.baseURL, appendV1: rhs.appendV1)
+        let sameModel = lhs.provider == .amoreServer
+            ? lhs.serverModelName == rhs.serverModelName && lhs.id == rhs.id
+            : lhs.id == rhs.id && lhs.modelID == rhs.modelID
+        return sameModel && lhs.provider == rhs.provider && leftEndpoint == rightEndpoint
+            && lhs.format == rhs.format && lhs.thinkingProtocol == rhs.thinkingProtocol
+            && lhs.allowsWebSearch == rhs.allowsWebSearch
+    }
+
+    @discardableResult
+    func setThinking(_ enabled: Bool) -> Bool {
+        guard !isLoading, !isImporting, !enabled || supportsThinking else { return false }
+        thinkingEnabled = enabled
+        return true
+    }
+
+    @discardableResult
+    func setWebSearch(_ enabled: Bool) -> Bool {
+        guard !isLoading, !isImporting, !enabled || supportsWebSearch else { return false }
+        webSearchEnabled = enabled
+        return true
+    }
+
+    func selectModel(_ id: UUID) {
+        guard !isGenerating else { errorText = "请先停止生成，再切换模型。"; return }
+        catalog.select(id)
+        refreshBackend()
+    }
+
+    /// Changing the transport never creates/opens a chat or rewrites its draft.
+    func activateServerModel(_ model: BackendServerModel) {
+        guard !isGenerating else { errorText = "请先停止生成，再切换模型。"; return }
+        catalog.activateServerModel(model)
+        refreshBackend()
+    }
+
+    /// Call only after a successful authenticated list refresh, not a transient
+    /// loading/error/unauthenticated empty list. Never switches or clears a chat.
+    func updateServerModels(_ models: [BackendServerModel]) {
+        guard !injectedBackend else { return }
+        guard !isGenerating else { pendingServerModels = models; return }
+        availableServerModels = models
+        catalog.reconcileServerModels(models)
+        if catalog.active?.provider == .amoreServer { refreshBackend() }
+    }
+
+    func setServerChatAuthorization(_ authorization: ServerChatAuthorization?) {
+        let previous = serverChatAuthorization?.identity
+        let next = authorization?.identity
+        guard previous != next else { return }
+        serverChatAuthorization = authorization
+        serverAccessToken = nil
+        // Revocation/account replacement cancels this generation; an ordinary
+        // same-account access-token rotation keeps the stable identity untouched.
+        if isGenerating, previous != nil || next != nil {
+            interruptResponse(reason: .cancelled,
+                message: "账户已变化，已停止旧请求；本机聊天和附件仍保留。")
+        }
+        guard !injectedBackend else { return }
+        if catalog.active?.provider == .amoreServer { refreshBackend() }
+    }
+
+    func setServerAccessToken(_ token: String?) {
+        guard serverAccessToken != token else { return }
+        // A logout/account/token transition must invalidate both summary and answer
+        // immediately, even if the old backend ignores cooperative cancellation.
+        let interruption = isGenerating ? "账户凭据已变化，已停止生成；完整本机历史和附件已保留。已发出的模型请求可能计费。" : nil
+        if let interruption { interruptResponse(reason: .cancelled, message: interruption) }
+        serverAccessToken = token
+        guard !injectedBackend else { return }
+        if catalog.active?.provider == .amoreServer { refreshBackend() }
+        if let interruption { errorText = interruption }
+    }
+
+    func load() async {
+        if let loadTask { await loadTask.value; return }
+        guard !didLoad else { return }
+        let revision = localEditRevision
+        let task = Task { await self.restoreArchive(startingAt: revision) }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    private func restoreArchive(startingAt revision: Int) async {
+        var needsSave = false
+        defer {
+            didLoad = true; isLoading = false
+            if needsSave { persist() }
+        }
+        do {
+            let restoration = try await archive.loadForDisplay()
+            let stored = restoration.sessions
+            let recoveredInterruptedReply = restoration.recoveredInterruptedReply
+            // A user may type/create a chat before disk IO returns. Keep those live
+            // IDs/drafts and merge older history instead of discarding either side.
+            if localEditRevision == revision, sessions.isEmpty, currentID == nil {
+                sessions = stored
+                currentID = sessions.first?.id
+                restoreComposer(from: sessions.first)
+            } else {
+                needsSave = !sessions.isEmpty
+                let liveIDs = Set(sessions.map(\.id))
+                sessions.append(contentsOf: stored.filter { !liveIDs.contains($0.id) })
+                sessions.sort(by: order)
+            }
+            transcriptRevision &+= 1
+            needsSave = needsSave || recoveredInterruptedReply || localEditRevision != revision
+        } catch {
+            errorText = "读取本地会话失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func restoreComposer(from session: ChatSession?) {
+        restoringComposer = true
+        draft = session?.draft ?? ""
+        attachments = session?.draftAttachments ?? []
+        restoringComposer = false
+    }
+
+    private func syncComposer() {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        if sessions[index].draft != draft { sessions[index].draft = draft }
+        if sessions[index].draftAttachments != attachments { sessions[index].draftAttachments = attachments }
+    }
+
+    private func snapshot() -> [ChatSession] {
+        var values = sessions
+        if let currentID, let index = values.firstIndex(where: { $0.id == currentID }) {
+            values[index].draft = draft
+            values[index].draftAttachments = attachments
+        }
+        if let buffer = replyBuffer, let streamedReply,
+           let i = values.firstIndex(where: { $0.id == buffer.sessionID }),
+           let j = values[i].messages.lastIndex(where: { $0.id == streamedReply.id }) {
+            values[i].messages[j] = streamedReply
+        }
+        return values
+    }
+
+    private func order(_ lhs: ChatSession, _ rhs: ChatSession) -> Bool {
+        if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+        return lhs.updatedAt > rhs.updatedAt
+    }
+
+    func newChat(marketPrompt: String? = nil, title: String = "新对话") {
+        guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
+        syncComposer()
+        localEditRevision &+= 1
+        let session = ChatSession(title: title, marketPrompt: marketPrompt)
+        sessions.insert(session, at: 0)
+        currentID = session.id
+        restoreComposer(from: session)
+        transcriptRevision &+= 1
+        errorText = nil
+        persist()
+    }
+
+    /// Installs public-market persona/worldbook text into the current or a chosen local session.
+    /// The text is sent as a separate system context and is never inserted into visible messages.
+    @discardableResult
+    func injectMarketContext(_ text: String, title: String, into sessionID: UUID? = nil) -> Bool {
+        guard !isGenerating && !isImporting else {
+            errorText = "请先停止生成或等待导入完成。"; return false
+        }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.utf8.count <= 2_000_000 else {
+            errorText = "人设或世界书内容为空或超过 2 MB，无法注入。"; return false
+        }
+        let id = sessionID ?? currentID
+        guard let id, let index = sessions.firstIndex(where: { $0.id == id }) else {
+            errorText = "请先选择要注入的会话。"; return false
+        }
+        syncComposer()
+        localEditRevision &+= 1
+        var session = sessions[index]
+        let safeTitle = String(title.prefix(80)).replacingOccurrences(of: "\n", with: " ")
+        let block = "【\(safeTitle)】\n\(clean)"
+        if let previous = session.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !previous.isEmpty {
+            session.marketPrompt = String((previous + "\n\n" + block).prefix(2_000_000))
+        } else {
+            session.marketPrompt = block
+        }
+        session.updatedAt = .now
+        sessions[index] = session
+        if currentID == id { transcriptRevision &+= 1 }
+        persist()
+        return true
+    }
+
+    private var currentMarketPrompt: String? {
+        guard let id = currentID else { return nil }
+        return sessions.first(where: { $0.id == id })?.marketPrompt
+    }
+
+    /// First line of the installed market text, used only for a removable status chip.
+    var currentMarketTitle: String? {
+        guard let block = currentMarketPrompt, !block.isEmpty,
+              let first = block.split(separator: "\n", maxSplits: 1).first else { return nil }
+        let raw = String(first).trimmingCharacters(in: CharacterSet(charactersIn: "【】"))
+        return raw.isEmpty ? "已注入人设或世界书" : raw
+    }
+
+    func clearMarketContext() {
+        guard !isGenerating, !isImporting, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        syncComposer(); localEditRevision &+= 1
+        sessions[index].marketPrompt = nil; sessions[index].updatedAt = .now
+        transcriptRevision &+= 1; persist()
+    }
+
+    func open(_ id: UUID) {
+        guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
+        guard sessions.contains(where: { $0.id == id }) else { return }
+        syncComposer()
+        localEditRevision &+= 1
+        currentID = id
+        restoreComposer(from: sessions.first(where: { $0.id == id }))
+        transcriptRevision &+= 1
+        errorText = nil
+    }
+
+    func rename(_ id: UUID, _ name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isImporting, !clean.isEmpty, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        sessions[i].title = String(clean.prefix(80)); sessions[i].updatedAt = .now
+        sessions.sort(by: order); persist()
+    }
+
+    func pin(_ id: UUID) {
+        guard !isImporting, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        sessions[i].isPinned.toggle(); sessions.sort(by: order); persist()
+    }
+
+    func delete(_ id: UUID) {
+        guard !isImporting, !isGenerating, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        syncComposer()
+        localEditRevision &+= 1
+        let removed = sessions.remove(at: i)
+        if currentID == id {
+            currentID = sessions.first?.id
+            restoreComposer(from: sessions.first)
+            transcriptRevision &+= 1
+        }
+        persist()
+        removeUnreferencedMedia(removed.messages.flatMap(\.attachments) + removed.draftAttachments)
+    }
+
+    func exportSessions() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AmoreChat-会话-\(UUID().uuidString).json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(snapshot()).write(to: url, options: .atomic)
+        return url
+    }
+
+    func importDeepSeek(_ result: DeepSeekImportResult) async throws -> (added: Int, duplicates: Int) {
+        guard !isGenerating && !isLoading && !isImporting else {
+            throw DeepSeekImportError.invalidData("请先停止生成或等待本地数据操作完成")
+        }
+        isImporting = true
+        defer { isImporting = false }
+        saveTask?.cancel()
+        if let pending = saveTask { await pending.value }
+        saveTask = nil
+        // Join any already-enqueued checkpoint/final write before the atomic import.
+        if let pending = archiveWriteTask { await pending.value }
+        syncComposer()
+        // Only confirmation reaches here. Copy preview-owned attachments into
+        // the archive and atomically save before publishing; rollback new files
+        // on error without touching existing chats or their attachment files.
+        let merged = try await archive.commitDeepSeek(result, into: sessions)
+        sessions = merged.sessions.sorted(by: order)
+        if currentID == nil, let first = sessions.first {
+            currentID = first.id
+            restoreComposer(from: first)
+        }
+        transcriptRevision &+= 1
+        return (merged.added, merged.duplicates)
+    }
+
+    func deleteAllSessions() {
+        guard !isImporting && !isGenerating else { errorText = "请先停止生成或等待导入完成。"; return }
+        syncComposer()
+        localEditRevision &+= 1
+        let previous = sessions
+        currentID = nil
+        sessions = []
+        restoreComposer(from: nil)
+        transcriptRevision &+= 1
+        errorText = nil
+        persist()
+        removeUnreferencedMedia(previous.flatMap { $0.messages.flatMap(\.attachments) + $0.draftAttachments })
+    }
+
+
+
+    func attach(_ url: URL) async {
+        guard !isLoading, !isGenerating, !isImporting, !isAttachingFile else { return }
+        let sessionAtSelection = currentID
+        isAttachingFile = true
+        defer { isAttachingFile = false }
+        do {
+            let file = try await archive.importFile(url, maxBytes: .max)
+            if !Task.isCancelled && currentID == sessionAtSelection && !isImporting && !isGenerating {
+                attachments.append(file)
+                errorText = nil
+            } else {
+                removeUnreferencedMedia([file])
+                if !Task.isCancelled { errorText = "会话已切换，请重新选择文件。" }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorText = "附件导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    func attachImage(_ data: Data) async {
+        guard !isLoading, !isGenerating, !isImporting, !isAttachingFile else { return }
+        let sessionAtSelection = currentID
+        isAttachingFile = true
+        defer { isAttachingFile = false }
+        do {
+            let file = try await archive.importImage(data)
+            if !Task.isCancelled && currentID == sessionAtSelection && !isImporting && !isGenerating {
+                attachments.append(file)
+                errorText = nil
+            } else {
+                removeUnreferencedMedia([file])
+                if !Task.isCancelled { errorText = "会话已切换，请重新选择图片。" }
+            }
+        } catch { errorText = "图片导入失败：\(error.localizedDescription)" }
+    }
+
+    func removeAttachment(_ id: UUID) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        let attachment = attachments.remove(at: index)
+        // The active composer's session copy may still contain this attachment.
+        // Synchronize before checking all live file-URL references.
+        syncComposer()
+        removeUnreferencedMedia([attachment])
+    }
+
+    /// Branches share archive-owned files, not ownership by attachment UUID.
+    /// Recheck live state when cleanup starts, without a retained controller task
+    /// or global reference-count cache; ChatArchive enforces its own media root.
+    private func removeUnreferencedMedia(_ candidates: [ChatAttachment]) {
+        syncComposer()
+        let liveURLs = Set((sessions.flatMap { $0.messages.flatMap(\.attachments) + $0.draftAttachments }
+                            + attachments).map { $0.localURL.standardizedFileURL })
+        var checked = Set<URL>()
+        for attachment in candidates {
+            let url = attachment.localURL.standardizedFileURL
+            guard url.isFileURL, checked.insert(url).inserted, !liveURLs.contains(url) else { continue }
+            // Archive.removeMedia checks the exact archive-owned root.
+            Task { [weak self, archive] in
+                guard let self else { return }
+                let referenced = self.snapshot().contains { session in
+                    (session.messages.flatMap(\.attachments) + session.draftAttachments)
+                        .contains { $0.localURL.standardizedFileURL == url }
+                }
+                guard !referenced, !self.attachments.contains(where: { $0.localURL.standardizedFileURL == url }) else { return }
+                await archive.removeMedia(attachment)
+            }
+        }
+    }
+
+    private func currentContextPrompt(query: String? = nil) -> String? {
+        let q = query ?? sessions.first(where: { $0.id == currentID })?
+            .messages.last(where: { $0.role == .user })?.content ?? ""
+        return ContextLibraryStore.shared.library.injectionText(
+            query: q, sessions: sessions, currentSessionID: currentID)
+    }
+
+    func send() {
+        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        if currentID == nil {
+            let session = ChatSession()
+            sessions.insert(session, at: 0)
+            currentID = session.id
+        }
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let message = ChatMessage(role: .user, content: text, attachments: attachments)
+        let reply = ChatMessage(role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking, status: .streaming)
+        var session = sessions[index]
+        session.messages.append(contentsOf: [message, reply])
+        session.draft = ""; session.draftAttachments = []
+        session.updatedAt = .now
+        if session.title == "新对话", !text.isEmpty { session.title = String(text.prefix(24)) }
+        sessions[index] = session
+        sessions.sort(by: order)
+        restoreComposer(from: nil)
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options)
+    }
+
+    func canContinueResponse(_ replyID: UUID) -> Bool {
+        guard canStartMessageAction, let reply = storedMessages.last,
+              reply.id == replyID, reply.role == .assistant, reply.status == .failed else { return false }
+        return storedMessages.dropLast().contains { $0.role == .user }
+    }
+
+    func continueResponse(_ replyID: UUID) {
+        guard canContinueResponse(replyID), let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        var reply = sessions[index].messages[sessions[index].messages.count - 1]
+        var history = Array(sessions[index].messages.dropLast())
+        if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            history.append(reply)
+            // Request-only instruction: never becomes a local user turn or draft.
+            history.append(ChatMessage(role: .user, content: "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。"))
+        }
+        reply.status = .streaming
+        reply.failureReason = nil
+        reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
+        // This is still the same reply. Keep its original thinkingRequested flag,
+        // even if today's request options differ; do not rewrite earlier provenance.
+        sessions[index].messages[sessions[index].messages.count - 1] = reply
+        sessions[index].updatedAt = .now
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options, requestHistory: history)
+    }
+
+    func canReexecuteMessage(_ messageID: UUID) -> Bool {
+        guard canStartMessageAction,
+              let message = storedMessages.first(where: { $0.id == messageID }),
+              message.role == .user else { return false }
+        return !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.attachments.isEmpty
+    }
+
+    func reexecuteMessage(_ messageID: UUID) {
+        guard canReexecuteMessage(messageID), let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { return }
+        syncComposer()
+        let source = sessions[index]
+        let history = source.messages[...offset].map { original in
+            var copy = ChatMessage(role: original.role, content: original.content,
+                                   reasoning: original.reasoning, thinkingRequested: original.thinkingRequested,
+                                   attachments: original.attachments, createdAt: original.createdAt, status: original.status)
+            copy.reasoningDuration = original.reasoningDuration
+            copy.sources = original.sources
+            copy.injectedSkills = original.injectedSkills
+            copy.failureReason = original.failureReason
+            return copy
+        }
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let reply = ChatMessage(role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking, status: .streaming)
+        let suffix = " · 重新执行"
+        let branchTitle = String(source.title.prefix(80 - suffix.count)) + suffix
+        let branch = ChatSession(title: branchTitle, messages: history + [reply], marketPrompt: source.marketPrompt)
+        sessions.insert(branch, at: 0)
+        sessions.sort(by: order)
+        currentID = branch.id
+        restoreComposer(from: branch)
+        localEditRevision &+= 1
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: branch.id, reply: reply, options: options, requestHistory: history)
+    }
+
+    func retry() {
+        guard canStartMessageAction, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        guard sessions[index].messages.last?.role == .assistant,
+              sessions[index].messages.last?.status == .failed,
+              sessions[index].messages.dropLast().last?.role == .user else { return }
+        restartResponse(in: id, at: index)
+    }
+
+    func regenerate() {
+        guard canStartMessageAction, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        guard sessions[index].messages.last?.role == .assistant,
+              sessions[index].messages.dropLast().last?.role == .user else { return }
+        restartResponse(in: id, at: index)
+    }
+
+    /// Browse earlier answers of the same assistant turn without losing any of them.
+    func selectMessageVersion(_ messageID: UUID, index: Int) {
+        guard !isGenerating, let id = currentID,
+              let sessionIndex = sessions.firstIndex(where: { $0.id == id }),
+              let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        var message = sessions[sessionIndex].messages[messageIndex]
+        guard message.status != .streaming, message.selectVersion(index) else { return }
+        sessions[sessionIndex].messages[messageIndex] = message
+        sessions[sessionIndex].updatedAt = .now
+        localEditRevision &+= 1
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+    }
+
+    /// Edit the user's turn and immediately request a new answer. The previous
+    /// assistant reply is kept as a selectable version instead of being lost.
+    func editAndRegenerate(_ messageID: UUID, content: String) {
+        guard canStartMessageAction, let id = currentID,
+              let sessionIndex = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }),
+              sessions[sessionIndex].messages[offset].role == .user else { return }
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 300_000 else { return }
+        syncComposer()
+        let original = sessions[sessionIndex]
+        let branchSuffix = " · 编辑前"
+        var priorBranch = ChatSession(id: UUID(),
+            title: String(original.title.prefix(80 - branchSuffix.count)) + branchSuffix,
+            createdAt: original.createdAt, updatedAt: .now, isPinned: false,
+            draft: original.draft, draftAttachments: original.draftAttachments,
+            messages: original.messages, marketPrompt: original.marketPrompt)
+        priorBranch.contextCompaction = original.contextCompaction
+
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        var oldReply: ChatMessage?
+        if offset + 1 < sessions[sessionIndex].messages.count,
+           sessions[sessionIndex].messages[offset + 1].role == .assistant {
+            oldReply = sessions[sessionIndex].messages[offset + 1]
+            oldReply?.syncCurrentVersion()
+        }
+        var user = sessions[sessionIndex].messages[offset]
+        user.content = text
+        sessions[sessionIndex].messages[offset] = user
+        let removed = Array(sessions[sessionIndex].messages[(offset + 1)...])
+        sessions[sessionIndex].messages.removeSubrange((offset + 1)...)
+        var reply = ChatMessage(id: oldReply?.id ?? UUID(), role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking,
+                                createdAt: oldReply?.createdAt ?? .now, status: .streaming)
+        if let oldReply {
+            let previous = oldReply.versions ?? [ChatMessageVersion(
+                content: oldReply.content, reasoning: oldReply.reasoning,
+                reasoningDuration: oldReply.reasoningDuration, sources: oldReply.sources,
+                status: oldReply.status, failureReason: oldReply.failureReason,
+                createdAt: oldReply.createdAt)]
+            reply.versions = previous + [ChatMessageVersion(
+                content: "", reasoning: nil, status: .streaming, createdAt: .now)]
+            reply.versionIndex = reply.versions!.count - 1
+        }
+        sessions[sessionIndex].messages.append(reply)
+        sessions[sessionIndex].updatedAt = .now
+        priorBranch.updatedAt = .now
+        sessions.insert(priorBranch, at: 0)
+        sessions.sort(by: order)
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
+        startResponse(in: id, reply: reply, options: options)
+    }
+
+    private func restartResponse(in id: UUID, at index: Int) {
+        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
+                                  webSearch: webSearchEnabled && supportsWebSearch,
+                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        var old = sessions[index].messages[sessions[index].messages.count - 1]
+        old.syncCurrentVersion()
+        let previous = old.versions ?? [ChatMessageVersion(
+            content: old.content, reasoning: old.reasoning, reasoningDuration: old.reasoningDuration,
+            sources: old.sources, status: old.status, failureReason: old.failureReason,
+            createdAt: old.createdAt)]
+        var reply = ChatMessage(id: old.id, role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking,
+                                createdAt: old.createdAt, status: .streaming)
+        reply.versions = previous + [ChatMessageVersion(
+            content: "", reasoning: nil, status: .streaming, createdAt: old.createdAt)]
+        reply.versionIndex = reply.versions!.count - 1
+        sessions[index].messages[sessions[index].messages.count - 1] = reply
+        sessions[index].updatedAt = .now
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options)
+    }
+
+    /// Delete a suffix, not one arbitrary message from model-facing history.
+    func deleteFromMessage(_ messageID: UUID) {
+        guard !isImporting, !isGenerating, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        let removed = Array(sessions[index].messages[offset...])
+        sessions[index].messages.removeSubrange(offset...)
+        sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
+        persist()
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
+    }
+
+    /// Editing a user turn truncates the stale suffix; the caller may resend.
+    func editUserMessage(_ messageID: UUID, content: String) {
+        guard !isImporting, !isGenerating, let id = currentID,
+              let index = sessions.firstIndex(where: { $0.id == id }),
+              let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }),
+              sessions[index].messages[offset].role == .user else { return }
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 300_000 else { return }
+        let removed = Array(sessions[index].messages[(offset + 1)...])
+        sessions[index].messages[offset].content = text
+        sessions[index].messages.removeSubrange((offset + 1)...)
+        sessions[index].updatedAt = .now
+        errorText = "消息已修改，后续回复已移除；可重新发送。"
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        removeUnreferencedMedia(removed.flatMap(\.attachments))
+    }
+
+    func stop() {
+        interruptResponse(reason: .cancelled, message: isCompactingContext
+            ? "已停止上下文摘要；完整本机历史和附件已保留，未发起后续回复。已发出的摘要请求可能计费。"
+            : "已停止生成。")
+    }
+
+    private func responseIsCurrent(_ identity: UUID, sessionID: UUID, replyID: UUID) -> Bool {
+        streamIdentity == identity && currentID == sessionID
+            && replyBuffer?.sessionID == sessionID && replyBuffer?.replyID == replyID
+            && sessions.first(where: { $0.id == sessionID })?.messages.last?.id == replyID
+    }
+
+    private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions,
+                               requestHistory: [ChatMessage]? = nil) {
+        isGenerating = true
+        completedReplyText = nil
+        streamedReply = reply
+        replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id,
+                                        initialAnswer: reply.content, initialSources: reply.sources ?? [],
+                                        initialReasoningDuration: reply.reasoningDuration)
+        let identity = UUID()
+        streamIdentity = identity
+        backgroundActivity.end()
+        backgroundIdentity = identity
+        backgroundActivity.begin { [weak self] in self?.expireBackgroundResponse(identity: identity) }
+        // A synthetic provider can expire while begin() returns its identifier.
+        guard streamIdentity == identity, replyBuffer?.replyID == reply.id else { return }
+        startStreamCheckpoints(for: reply.id, identity: identity)
+        let requestBackend = backend
+        streamTask = Task {
+            // Publish the atomic user+placeholder transaction before any history
+            // copying, attachment decoding, request encoding or transport work.
+            await Task.yield()
+            var status: MessageStatus = .complete
+            var failure: MessageFailureReason?
+            do {
+                try Task.checkCancellation()
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                let stored = sessions.first(where: { $0.id == id })?.messages ?? []
+                let historyPreparation = Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    let value = requestHistory ?? Array(stored.dropLast())
+                    try Task.checkCancellation()
+                    return value
+                }
+                let history = try await withTaskCancellationHandler {
+                    try await historyPreparation.value
+                } onCancel: { historyPreparation.cancel() }
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                let prepared = try await prepareRequestHistory(history, backend: requestBackend,
+                                                               sessionID: id, replyID: reply.id, identity: identity)
+                try Task.checkCancellation()
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                let chunks = try await requestBackend.stream(messages: prepared, options: options)
+                for try await chunk in chunks {
+                    try Task.checkCancellation()
+                    guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { throw CancellationError() }
+                    receive(chunk)
+                    // No artificial delay/backpressure; let UI and timer tasks run even
+                    // when AsyncThrowingStream already has a large backlog of chunks.
+                    await Task.yield()
+                }
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                status = .failed
+                failure = .cancelled
+                errorText = "已停止生成；完整本机历史和附件已保留。"
+            } catch {
+                guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+                status = .failed
+                failure = (error as? ChatFailureClassifying)?.failureReason ?? .requestFailed
+                errorText = "请求失败：\(error.localizedDescription)"
+            }
+            // A finite background lease may already have finalized this partial
+            // turn. Its delayed network cancellation must not touch a newer turn.
+            guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
+            isCompactingContext = false
+            // All exit paths publish pending real content and close the monotonic timer.
+            replyBuffer?.finishTiming(now: ProcessInfo.processInfo.systemUptime)
+            flushPendingReply()
+            mutateReply(reply.id, in: id) {
+                $0.status = status
+                $0.failureReason = failure
+                if status != .complete { $0.injectedSkills = nil }
+            }
+            if status == .complete, let answer = replyBuffer?.answer,
+               !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                completedReplyText = answer
+            }
+            replyFlushTask?.cancel(); replyFlushTask = nil
+            streamCheckpointTask?.cancel(); streamCheckpointTask = nil
+            if let i = sessions.firstIndex(where: { $0.id == id }),
+               let j = sessions[i].messages.lastIndex(where: { $0.id == reply.id }),
+               var streamedReply {
+                streamedReply.syncCurrentVersion()
+                sessions[i].messages[j] = streamedReply
+            }
+            streamedReply = nil
+            replyBuffer = nil
+            streamIdentity = nil
+            isGenerating = false; streamTask = nil
+            if let models = pendingServerModels {
+                pendingServerModels = nil
+                updateServerModels(models)
+            }
+            if backendRefreshPending { refreshBackend() }
+            persistImmediately()
+            if let pending = archiveWriteTask { await pending.value }
+            if backgroundIdentity == identity {
+                backgroundIdentity = nil
+                backgroundActivity.end()
+            }
+        }
+    }
+
+    /// The only compaction entry point: all send/retry/regenerate/continue/branch
+    /// requests pass here. It never edits transcript rows, reasoning or attachment IO.
+    private func prepareRequestHistory(_ history: [ChatMessage], backend: any ChatBackend,
+                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
+        guard ContextCompactor.isEnabled(in: contextDefaults),
+              let session = sessions.first(where: { $0.id == sessionID }) else { return history }
+        let latestUserID = session.messages.last(where: { $0.role == .user })?.id
+        let cached = session.contextCompaction
+        // Token scans/digests/JSON for a large import must not block Stop or UI.
+        let planning = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            do {
+                let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
+                try Task.checkCancellation()
+                return result
+            } catch CompactionError.sourceTooLarge {
+                try Task.checkCancellation()
+                return nil as ContextCompactor.Plan?
+            }
+        }
+        let planned = try await withTaskCancellationHandler {
+            try await planning.value
+        } onCancel: { planning.cancel() }
+        try Task.checkCancellation()
+        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID) else { throw CancellationError() }
+        guard let plan = planned else { return history }
+        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
+        if let cached = plan.cached { return plan.request(using: cached) }
+        isCompactingContext = true
+        defer { if streamIdentity == identity { isCompactingContext = false } }
+        let summarizing = Task.detached(priority: .userInitiated) {
+            try await ContextCompactor.summarize(plan, backend: backend)
+        }
+        let state = try await withTaskCancellationHandler {
+            try await summarizing.value
+        } onCancel: { summarizing.cancel() }
+        try Task.checkCancellation()
+        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
+              let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw CancellationError() }
+        let sourceRevision = transcriptRevision
+        let originals = sessions[index].messages
+        let validation = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let matches = try ContextCompactor.validateSource(state, in: originals)
+            try Task.checkCancellation()
+            return matches
+        }
+        let matches = try await withTaskCancellationHandler {
+            try await validation.value
+        } onCancel: { validation.cancel() }
+        try Task.checkCancellation()
+        guard matches, sourceRevision == transcriptRevision,
+              responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
+              sessions.indices.contains(index), sessions[index].id == sessionID else {
+            throw CancellationError()
+        }
+        // If disabled while awaiting the paid call, do not reuse it or send a
+        // compacted request. Return every original row instead; no second summary.
+        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
+        sessions[index].contextCompaction = state
+        persistImmediately()
+        return plan.request(using: state)
+    }
+
+    /// A finite execution lease is acquired before leaving foreground. It does
+    /// not turn SSE into a background URLSession or guarantee indefinite runtime.
+    func prepareForBackground() {
+        if isGenerating, let identity = streamIdentity {
+            backgroundIdentity = identity
+            backgroundActivity.begin { [weak self] in self?.expireBackgroundResponse(identity: identity) }
+        }
+    }
+
+    private func expireBackgroundResponse(identity: UUID) {
+        guard streamIdentity == identity else { return }
+        interruptResponse(reason: .backgroundExpired, message: isCompactingContext
+            ? "后台时间已用尽，已停止上下文摘要；完整本机历史和附件已保留，摘要请求可能计费。"
+            : "后台时间已用尽，已保留部分回复。")
+    }
+
+    private func interruptResponse(reason: MessageFailureReason, message: String) {
+        guard streamIdentity != nil, let buffer = replyBuffer else { return }
+        buffer.finishTiming(now: ProcessInfo.processInfo.systemUptime)
+        replyFlushTask?.cancel(); replyFlushTask = nil
+        flushPendingReply()
+        mutateReply(buffer.replyID, in: buffer.sessionID) {
+            $0.status = .failed
+            $0.failureReason = reason
+            $0.injectedSkills = nil
+        }
+        if let i = sessions.firstIndex(where: { $0.id == buffer.sessionID }),
+           let j = sessions[i].messages.lastIndex(where: { $0.id == buffer.replyID }),
+           var streamedReply {
+            streamedReply.syncCurrentVersion()
+            sessions[i].messages[j] = streamedReply
+        }
+        let expired = streamTask
+        streamIdentity = nil
+        backgroundIdentity = nil
+        streamTask = nil
+        replyBuffer = nil
+        streamedReply = nil
+        streamCheckpointTask?.cancel(); streamCheckpointTask = nil
+        isGenerating = false
+        isCompactingContext = false
+        completedReplyText = nil
+        // Invalidate first so delayed cancellation cannot overwrite a retry.
+        expired?.cancel()
+        backgroundActivity.end()
+        if let models = pendingServerModels {
+            pendingServerModels = nil
+            updateServerModels(models)
+        }
+        if backendRefreshPending { refreshBackend() }
+        persistImmediately()
+        errorText = message
+        // Never await the canceled network task here. The ordered local snapshot
+        // cannot be replaced by its late chunks/summary, even after retry or open().
+    }
+
+    private func receive(_ chunk: BackendChunk) {
+        guard let buffer = replyBuffer else { return }
+        if case .skills(let receipts) = chunk {
+            // The loop has already checked the request identity. Metadata neither
+            // counts as output nor enters the text buffer or reasoning timer.
+            mutateReply(buffer.replyID, in: buffer.sessionID) {
+                $0.injectedSkills = SkillInjectionReceipt.validated(receipts)
+            }
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        buffer.append(chunk, now: now)
+        let elapsed = buffer.lastPublication.map { now - $0 } ?? replyPublicationInterval
+        if elapsed >= replyPublicationInterval {
+            // First delta is immediate; later publications are at most 30 Hz.
+            replyFlushTask?.cancel(); replyFlushTask = nil
+            flushPendingReply()
+        } else if replyFlushTask == nil {
+            let deadline = now + max(0, replyPublicationInterval - elapsed)
+            let replyID = buffer.replyID
+            let identity = streamIdentity
+            replyFlushTask = Task { [weak self] in
+                let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+                do { try await Task.sleep(for: .seconds(remaining), tolerance: .milliseconds(1)) }
+                catch { return }
+                guard !Task.isCancelled, let self, self.streamIdentity == identity,
+                      self.replyBuffer?.replyID == replyID else { return }
+                self.replyFlushTask = nil
+                self.flushPendingReply()
+            }
+        }
+    }
+
+    private func flushPendingReply() {
+        guard let buffer = replyBuffer, buffer.hasPending else { return }
+        let delta = buffer.takePending(now: ProcessInfo.processInfo.systemUptime)
+        mutateReply(buffer.replyID, in: buffer.sessionID) { value in
+            value.content += delta.content
+            if let reasoning = delta.reasoning {
+                value.reasoning = (value.reasoning ?? "") + reasoning
+            }
+            if let duration = delta.reasoningDuration { value.reasoningDuration = duration }
+            if let sources = delta.sources { value.sources = sources }
+        }
+    }
+
+    private func startStreamCheckpoints(for replyID: UUID, identity: UUID) {
+        streamCheckpointTask?.cancel()
+        streamCheckpointTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                guard !Task.isCancelled, let self, self.streamIdentity == identity,
+                      self.replyBuffer?.replyID == replyID else { return }
+                // Independent of chunk frequency: a continuous stream cannot debounce
+                // every checkpoint away. Pending UI deltas follow their own 33ms timer.
+                self.flushPendingReply()
+                self.persistImmediately()
+            }
+        }
+    }
+
+    private func mutateReply(_ replyID: UUID, in id: UUID, _ edit: (inout ChatMessage) -> Void) {
+        guard replyBuffer?.sessionID == id, streamedReply?.id == replyID else { return }
+        // Mutate only one assistant value. No nested sessions/messages COW,
+        // updatedAt changes or sidebar ordering work on each publication.
+        edit(&streamedReply!)
+        streamedReply?.syncCurrentVersion()
+        transcriptRevision &+= 1
+    }
+
+    /// Publishes in-memory deltas and waits for this snapshot and older writes.
+    /// Safe to call when the scene enters the background; generation may continue.
+    func flushLocalState() async {
+        guard !isImporting else { return }
+        replyFlushTask?.cancel(); replyFlushTask = nil
+        flushPendingReply()
+        syncComposer()
+        persistImmediately()
+        if let pending = archiveWriteTask { await pending.value }
+    }
+
+    private func persist() {
+        guard !isImporting else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) }
+            catch { return }
+            guard !Task.isCancelled, let self, !self.isImporting else { return }
+            self.saveTask = nil
+            // Capture only after the debounce, not on every edit/chunk. This avoids
+            // keeping the entire sessions value shared throughout the delay.
+            self.enqueueSnapshot()
+        }
+    }
+
+    private func persistImmediately() {
+        guard !isImporting else { return }
+        saveTask?.cancel(); saveTask = nil
+        enqueueSnapshot()
+    }
+
+    private func enqueueSnapshot() {
+        // Never let an early composer save overwrite history still being read.
+        guard didLoad else { return }
+        let composer = currentID.map {
+            ChatArchiveSnapshot.Composer(sessionID: $0, draft: draft, attachments: attachments)
+        }
+        let reply: ChatArchiveSnapshot.Reply?
+        if let buffer = replyBuffer, let streamedReply {
+            reply = ChatArchiveSnapshot.Reply(sessionID: buffer.sessionID, message: streamedReply)
+        } else { reply = nil }
+        pendingArchiveSnapshot = ChatArchiveSnapshot(sessions: sessions, composer: composer, reply: reply)
+        // A slow disk/large JSON encode must not retain an unbounded chain of
+        // historical snapshots. Only superseded pending checkpoints are replaced;
+        // the active atomic write finishes, then the newest/final snapshot wins.
+        guard archiveWriteTask == nil else { return }
+        archiveWriteTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.archiveWriteTask = nil }
+            while let next = self.pendingArchiveSnapshot {
+                self.pendingArchiveSnapshot = nil
+                do { try await self.archive.save(next) }
+                catch { self.errorText = "无法保存会话：\(error.localizedDescription)" }
+            }
+        }
+    }
+}

@@ -1,0 +1,575 @@
+import SwiftUI
+import UIKit
+
+/// Only a bounded visible suffix is laid out. Eager geometry is intentional: lazy
+/// estimated heights plus async Markdown and scrollTo a one-point sentinel could
+/// move the viewport beyond the real rows and leave an entirely blank transcript.
+@MainActor
+struct TranscriptView: View {
+    @Bindable var controller: ChatController
+    let onReadAloud: (String) -> Void
+    var onBackgroundTap: () -> Void = {}
+    var forceBottomSignal: Int = 0
+    var jump: HistoryJump? = nil
+    var isInteractionSuspended = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var feedback = MessageFeedbackStore()
+    @State private var nearBottom = true
+    @State private var followsLatest = true
+    @State private var userInteracting = false
+    // nil follows a bounded latest page; history uses one explicit local page.
+    @State private var historyWindow: Range<Int>?
+    @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var scrollUpdate: Task<Void, Never>?
+    @State private var scrollGeneration = 0
+    private struct ScrollTarget: Equatable {
+        let sessionID: UUID?
+        let jump: HistoryJump?
+    }
+
+    var body: some View {
+        let storedMessages = controller.storedMessages
+        let latestID = storedMessages.last?.id
+        let window = visibleWindow(in: storedMessages)
+        GeometryReader { viewport in
+            ZStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if window.lowerBound > 0 {
+                            Button("加载更早的消息") {
+                                cancelScroll()
+                                followsLatest = false
+                                let earlier = VisibleMessageWindow.ending(at: window.lowerBound,
+                                    count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
+                                historyWindow = earlier
+                                if let first = storedMessages[earlier].first {
+                                    position.scrollTo(id: first.id, anchor: .top)
+                                }
+                            }
+                            .font(.footnote).foregroundStyle(ChatTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("transcript.earlier")
+                        }
+                        ForEach(storedMessages[window]) { message in
+                            MessageHost(controller: controller, stored: message,
+                                        isLast: latestID == message.id,
+                                        onReadAloud: onReadAloud,
+                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)))
+                                .id(message.id)
+                        }
+                        if window.upperBound < storedMessages.count {
+                            Button("查看后面的消息") {
+                                cancelScroll()
+                                followsLatest = false
+                                historyWindow = VisibleMessageWindow.around(window.upperBound,
+                                    count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
+                                position.scrollTo(id: storedMessages[window.upperBound].id, anchor: .top)
+                            }
+                            .font(.footnote).foregroundStyle(ChatTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("transcript.later")
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .frame(maxWidth: 780).frame(maxWidth: .infinity)
+                    .padding(.leading, 23).padding(.trailing, 20)
+                    .padding(.top, storedMessages.isEmpty ? 0 : 28)
+                    .padding(.bottom, storedMessages.isEmpty ? 0 : 22)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        // Markdown swaps, reasoning fold and streaming text can change
+                        // height independently of the network revision. Follow actual layout.
+                        requestLatest()
+                    }
+                }
+                .accessibilityIdentifier("transcript.scroll")
+                .scrollPosition($position)
+                .defaultScrollAnchor(.top)
+                .scrollDismissesKeyboard(.interactively)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
+                .onScrollPhaseChange { previous, phase in
+                    let wasUserInteraction = previous == .tracking || previous == .interacting || previous == .decelerating
+                    userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if userInteracting { followsLatest = nearBottom; cancelScroll() }
+                    else if wasUserInteraction && followsLatest { requestLatest(replace: true) }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 90
+                } action: { _, isAtBottom in
+                    nearBottom = isAtBottom
+                    // Layout growth is not a user scroll. Do not turn off following
+                    // just because the next streamed line moved the true bottom.
+                    if userInteracting { followsLatest = isAtBottom }
+                }
+
+                if storedMessages.isEmpty {
+                    VStack(spacing: 22) {
+                        WhaleMark(size: 34)
+                        Text("你好，有什么我能帮你的吗？")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(ChatTheme.text)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("home.welcome")
+                    }
+                    .padding(.horizontal, 23)
+                    .allowsHitTesting(false)
+                    // The full-height welcome is an overlay, never a row whose old
+                    // height can survive the first send in a lazy scroll estimate.
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if (!nearBottom || window.upperBound < storedMessages.count) && !storedMessages.isEmpty {
+                    Button {
+                        historyWindow = nil
+                        followsLatest = true
+                        userInteracting = false
+                        requestLatest(replace: true)
+                    } label: {
+                        Image(systemName: "arrow.down").font(.headline).padding(12)
+                            .background(ChatTheme.surface, in: Circle())
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                    }
+                    .accessibilityLabel("跳转到最新消息")
+                    .accessibilityIdentifier("transcript.latest")
+                    .padding(18)
+                }
+            }
+            .onChange(of: controller.sentTurnRevision) { _, _ in
+                historyWindow = nil
+                followsLatest = true
+                userInteracting = false
+                requestLatest(replace: true)
+            }
+            .onChange(of: controller.isGenerating) { _, active in
+                if !active { requestLatest(replace: true) }
+            }
+            .onChange(of: viewport.size.height) { _, _ in requestLatest(replace: true) }
+            .onChange(of: forceBottomSignal) { _, _ in
+                historyWindow = nil
+                followsLatest = true
+                requestLatest(replace: true)
+            }
+            .onChange(of: isInteractionSuspended) { _, suspended in
+                if suspended { cancelScroll() }
+                else { requestLatest(replace: true) }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { feedback.reload(); requestLatest(replace: true) }
+                else { cancelScroll() }
+            }
+            .task(id: ScrollTarget(sessionID: controller.currentID, jump: jump)) {
+                cancelScroll()
+                if let jump, jump.sessionID == controller.currentID,
+                   let index = controller.storedMessages.firstIndex(where: { $0.id == jump.messageID }) {
+                    let messages = controller.storedMessages
+                    historyWindow = VisibleMessageWindow.around(index, count: messages.count,
+                        cost: { visibleCost(messages[$0]) })
+                    followsLatest = false
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    position.scrollTo(id: jump.messageID, anchor: .center)
+                } else {
+                    historyWindow = nil
+                    followsLatest = true
+                    userInteracting = false
+                    requestLatest(replace: true)
+                }
+            }
+            .onDisappear(perform: cancelScroll)
+        }
+        .environment(feedback)
+    }
+
+    private func visibleCost(_ message: ChatMessage) -> Int {
+        256 + min(VisibleTextWindow.byteLimit, message.content.utf8.count)
+            + min(VisibleTextWindow.byteLimit, message.reasoning?.utf8.count ?? 0)
+    }
+
+    private func visibleWindow(in messages: [ChatMessage]) -> Range<Int> {
+        if let historyWindow {
+            let end = min(historyWindow.upperBound, messages.count)
+            let start = min(historyWindow.lowerBound, end)
+            if start < end { return start..<end }
+        }
+        return VisibleMessageWindow.ending(at: messages.count, count: messages.count,
+            cost: { visibleCost(messages[$0]) })
+    }
+
+    private func cancelScroll() {
+        scrollGeneration &+= 1
+        scrollUpdate?.cancel()
+        scrollUpdate = nil
+    }
+
+    private func requestLatest(replace: Bool = false) {
+        guard followsLatest, !userInteracting, !isInteractionSuspended, scenePhase == .active,
+              !controller.storedMessages.isEmpty else { return }
+        if replace { cancelScroll() }
+        guard scrollUpdate == nil else { return }
+        scrollGeneration &+= 1
+        let generation = scrollGeneration
+        let sessionID = controller.currentID
+        scrollUpdate = Task { @MainActor in
+            defer { if generation == scrollGeneration { scrollUpdate = nil } }
+            // Coalesce one layout transaction. Use the real scroll edge, not a
+            // stale estimated sentinel rect, arbitrary sleep or animated row ID.
+            await Task.yield()
+            guard !Task.isCancelled, generation == scrollGeneration,
+                  controller.currentID == sessionID, followsLatest, !userInteracting,
+                  !isInteractionSuspended, scenePhase == .active else { return }
+            var transaction = Transaction()
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { position.scrollTo(edge: .bottom) }
+        }
+    }
+}
+
+/// Observe the live assistant at row scope, never by copying the whole conversation.
+@MainActor
+private struct MessageHost: View {
+    @Bindable var controller: ChatController
+    let stored: ChatMessage
+    let isLast: Bool
+    let onReadAloud: (String) -> Void
+    let transcriptWidth: CGFloat
+
+    var body: some View {
+        let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
+        MessageRow(message: message, onReadAloud: onReadAloud,
+                   onDeleteFrom: { controller.deleteFromMessage(message.id) },
+                   onRegenerate: { controller.regenerate() },
+                   onContinue: { controller.continueResponse(message.id) },
+                   onReexecute: { controller.reexecuteMessage(message.id) },
+                   onEdit: { controller.editUserMessage(message.id, content: $0) },
+                   onEditAndRegenerate: { controller.editAndRegenerate(message.id, content: $0) },
+                   onSelectVersion: { controller.selectMessageVersion(message.id, index: $0) },
+                   canRegenerate: isLast && controller.backendReady && !controller.isGenerating
+                       && message.role == .assistant,
+                   showContinue: isLast && message.role == .assistant && message.status == .failed,
+                   canContinue: isLast && message.role == .assistant && message.status == .failed
+                       && controller.canContinueResponse(message.id),
+                   canEdit: message.role == .user && controller.messageActionsAvailable,
+                   canReexecute: message.role == .user && controller.messageActionsAvailable
+                       && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
+                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth)
+            .equatable()
+    }
+}
+
+private struct MessageRow: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message.content.utf8.count == rhs.message.content.utf8.count
+            && lhs.message.reasoning?.utf8.count == rhs.message.reasoning?.utf8.count
+            && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
+            && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
+            && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
+            && lhs.transcriptWidth == rhs.transcriptWidth
+    }
+    let message: ChatMessage
+    let onReadAloud: (String) -> Void
+    let onDeleteFrom: () -> Void
+    let onRegenerate: () -> Void
+    let onContinue: () -> Void
+    let onReexecute: () -> Void
+    let onEdit: (String) -> Void
+    let onEditAndRegenerate: (String) -> Void
+    let onSelectVersion: (Int) -> Void
+    let canRegenerate: Bool
+    let showContinue: Bool
+    let canContinue: Bool
+    let canEdit: Bool
+    let canReexecute: Bool
+    let transcriptWidth: CGFloat
+    @State private var showDeleteConfirm = false
+    @State private var showEdit = false
+    @State private var editDraft = ""
+    @State private var selection: TextSelectionRequest?
+
+    private struct TextSelectionRequest: Identifiable {
+        let id = UUID()
+        let text: String
+        let title: String
+    }
+    @State private var reasoningOpen = false
+    @ScaledMetric(relativeTo: .subheadline) private var reasoningLabelSize: CGFloat = 15.5
+    @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
+    @Environment(MessageFeedbackStore.self) private var feedback
+    private var isUser: Bool { message.role == .user }
+    private var userBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.userBubble }
+    private var assistantBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.assistantBubble }
+    private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
+    private var vote: Int { feedback.value(for: message.id) }
+
+    private var thinkingTitle: Text {
+        if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
+        if let duration = message.reasoningDuration, duration.isFinite, duration > 0 {
+            return Text("已思考（用时 \(Int(min(86_400, max(1, duration.rounded())))) 秒）")
+        }
+        return Text("已思考")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if isUser { Spacer(minLength: 48) }
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
+                if !isUser, message.thinkingRequested != false,
+                   let reasoning = message.reasoning, !reasoning.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button { reasoningOpen.toggle() } label: {
+                            HStack(spacing: 8) {
+                                if message.thinkingRequested == true && !isThinking {
+                                    DeepThinkingGlyph()
+                                }
+                                if isThinking {
+                                    ThinkingDots()
+                                } else {
+                                    thinkingTitle
+                                }
+                                Image(systemName: reasoningOpen ? "chevron.down" : "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(ChatTheme.muted)
+                            .font(.system(size: reasoningLabelSize, weight: .regular))
+                            .frame(minHeight: 37, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("message.reasoning")
+                        .accessibilityValue(reasoningOpen ? "已展开" : "已折叠")
+                        if reasoningOpen {
+                            HStack(alignment: .top, spacing: 11) {
+                                RichTextView(source: reasoning, isReasoning: true, isStreaming: isThinking)
+                                    .equatable()
+                                    .foregroundStyle(ChatTheme.muted)
+                                    .padding(.leading, 14)
+                                    .overlay(alignment: .leading) {
+                                        ChatTheme.line.frame(width: 1)
+                                    }
+                            }
+                            .accessibilityIdentifier("message.reasoning.content")
+                            .padding(.bottom, 7)
+                        }
+                    }
+                    .onAppear { reasoningOpen = isThinking || !autoFoldReasoning }
+                    .onChange(of: isThinking) { wasThinking, active in
+                        if active { reasoningOpen = true }
+                        else if wasThinking && autoFoldReasoning { reasoningOpen = false }
+                    }
+                    .onChange(of: autoFoldReasoning) { _, fold in
+                        if !isThinking { reasoningOpen = !fold }
+                    }
+                }
+                if !message.content.isEmpty {
+                    Group {
+                        if isUser {
+                            UserMessageBubble(source: message.content,
+                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
+                                bubble: userBubble)
+                                .equatable()
+                        } else {
+                            RichTextView(source: message.content, isStreaming: message.status == .streaming,
+                                         assistantBubble: assistantBubble)
+                                .equatable()
+                        }
+                    }
+                } else if message.status == .streaming &&
+                    (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
+                    ThinkingDots()
+                        .frame(minHeight: 37, alignment: .leading)
+                }
+                ForEach(message.attachments) { item in
+                    ShareLink(item: item.localURL) { AttachmentCard(attachment: item) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("分享附件：\(item.name)")
+                        .accessibilityIdentifier("message.attachment")
+                }
+                if !isUser, let sources = message.sources, !sources.isEmpty {
+                    WebSourcesChip(sources: sources)
+                }
+                if !isUser, message.versionCount > 1, message.status != .streaming {
+                    versionPager
+                }
+                if !isUser, message.status == .failed {
+                    recoveryActions
+                }
+                // Empty failed replies already have their real error/recovery row.
+                // Do not reserve a second 44-point toolbar containing only a Spacer.
+                if !isUser && (!message.content.isEmpty ||
+                    (canRegenerate && message.status == .complete)) {
+                    HStack(spacing: 19) {
+                        if !message.content.isEmpty {
+                            Menu {
+                                Button("复制全文", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+                                Button("选择文本", systemImage: "selection.pin.in.out") {
+                                    selection = TextSelectionRequest(text: message.content, title: "选择回复文本")
+                                }
+                            } label: { Image(systemName: "doc.on.doc") }
+                            .accessibilityLabel("复制或选择消息文本")
+                            .accessibilityIdentifier("message.copyMenu")
+                        }
+                        if message.status == .complete && !message.content.isEmpty {
+                            feedbackButton(1, "赞同", "hand.thumbsup")
+                            feedbackButton(-1, "不赞同", "hand.thumbsdown")
+                            Button { onReadAloud(message.content) } label: {
+                                Image(systemName: "speaker.wave.2")
+                            }.accessibilityLabel("朗读回复")
+                            ShareLink(item: message.content) { Image(systemName: "arrowshape.turn.up.right") }
+                                .accessibilityLabel("分享消息")
+                        }
+                        Spacer(minLength: 0)
+                        if canRegenerate && message.status == .complete {
+                            Button(action: onRegenerate) { Image(systemName: "arrow.clockwise") }
+                                .accessibilityLabel("重新生成")
+                        }
+                    }
+                    .font(.system(size: 17))
+                    .foregroundStyle(ChatTheme.muted)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: isUser ? 590 : .infinity, alignment: isUser ? .trailing : .leading)
+            .contextMenu { messageActions }
+        }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .sheet(item: $selection) { request in
+            MessageTextSelectionView(text: request.text, title: request.title)
+        }
+        .sheet(isPresented: $showEdit) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    TextEditor(text: $editDraft)
+                        .font(.body)
+                        .padding(12)
+                    Button {
+                        let value = editDraft
+                        showEdit = false
+                        onEditAndRegenerate(value)
+                    } label: {
+                        Label("保存并重新生成", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(12)
+                    .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("message.editRegenerate")
+                }
+                    .navigationTitle("编辑消息")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("取消") { showEdit = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("保存") {
+                                let value = editDraft
+                                showEdit = false
+                                onEdit(value)
+                            }.disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+            }
+        }
+        .confirmationDialog("删除这条及之后的消息？", isPresented: $showDeleteConfirm,
+                            titleVisibility: .visible) {
+            Button("删除后续消息", role: .destructive, action: onDeleteFrom)
+            Button("取消", role: .cancel) {}
+        } message: { Text("为了保持上下文一致，将从此处截断本机历史，无法撤销。") }
+    }
+
+    private var versionPager: some View {
+        HStack(spacing: 10) {
+            Button { onSelectVersion(message.currentVersionIndex - 1) } label: {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(message.currentVersionIndex <= 0)
+            .accessibilityLabel("上一个版本")
+            Text("版本 \(message.currentVersionIndex + 1)/\(message.versionCount)")
+                .font(.caption).monospacedDigit()
+            Button { onSelectVersion(message.currentVersionIndex + 1) } label: {
+                Image(systemName: "chevron.right")
+            }
+            .disabled(message.currentVersionIndex >= message.versionCount - 1)
+            .accessibilityLabel("下一个版本")
+        }
+        .foregroundStyle(ChatTheme.muted)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("message.versionPager")
+    }
+
+    private var recoveryActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message.failureReason?.label ?? "请求未成功",
+                  systemImage: message.failureReason == .cancelled ? "stop.circle" : "exclamationmark.circle")
+                .font(.footnote)
+                .foregroundStyle(message.failureReason == .cancelled ? ChatTheme.muted : ChatTheme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("message.failureReason")
+            if showContinue {
+                Button(action: onContinue) {
+                    Label("继续", systemImage: "play.fill")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16).frame(minHeight: 40)
+                        .background(ChatTheme.accentWash, in: Capsule())
+                        .overlay { Capsule().strokeBorder(ChatTheme.accent.opacity(0.45), lineWidth: 0.6) }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ChatTheme.accent)
+                .opacity(canContinue ? 1 : 0.42)
+                .disabled(!canContinue)
+                .accessibilityLabel("继续未完成的回复")
+                .accessibilityIdentifier("message.continue")
+                .accessibilityHint("保留已有回复并发起新的模型请求，可能产生用量")
+            }
+        }
+    }
+
+    @ViewBuilder private var messageActions: some View {
+        if !message.content.isEmpty {
+            Button("选择文本", systemImage: "selection.pin.in.out") {
+                selection = TextSelectionRequest(text: message.content,
+                                                title: isUser ? "选择发送内容" : "选择回复文本")
+            }
+            .accessibilityIdentifier("message.selectText")
+            Button("复制文本", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+            ShareLink(item: message.content) { Label("分享文本", systemImage: "square.and.arrow.up") }
+        }
+        if isUser {
+            if canEdit {
+                Button("编辑内容", systemImage: "pencil") {
+                    editDraft = message.content
+                    showEdit = true
+                }
+                .accessibilityIdentifier("message.edit")
+            }
+            Button("重新执行", systemImage: "arrow.clockwise", action: onReexecute)
+                .disabled(!canReexecute)
+                .accessibilityIdentifier("message.reexecute")
+                .accessibilityHint("从这条消息创建新对话分支，原会话保留")
+        } else {
+            if showContinue {
+                Button("继续", systemImage: "play.fill", action: onContinue).disabled(!canContinue)
+            }
+            if canRegenerate { Button("重新生成", systemImage: "arrow.clockwise", action: onRegenerate) }
+            if message.thinkingRequested != false, let reasoning = message.reasoning, !reasoning.isEmpty {
+                Button("选择思考文本", systemImage: "text.cursor") {
+                    selection = TextSelectionRequest(text: reasoning, title: "选择思考文本")
+                }
+            }
+        }
+        Button("从此处删除", systemImage: "trash", role: .destructive) { showDeleteConfirm = true }
+    }
+
+    private func feedbackButton(_ value: Int, _ title: String, _ symbol: String) -> some View {
+        Button { setFeedback(value) } label: {
+            Image(systemName: vote == value ? "\(symbol).fill" : symbol)
+                .foregroundStyle(vote == value ? ChatTheme.accent : ChatTheme.muted)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(vote == value ? "已选择" : "未选择")
+        .accessibilityHint("仅保存在本机，不会发送给服务")
+    }
+    private func setFeedback(_ value: Int) {
+        feedback.toggle(value, for: message.id)
+    }
+}

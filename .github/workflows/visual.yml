@@ -1,0 +1,54 @@
+name: Native import candidate targeted checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select original Xcode toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer || true
+          xcodebuild -version
+      - name: Install XcodeGen and generate original project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Boot available iPhone simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$DEVICE" -b
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+      - name: Test production geometry, ZIP wire transport, Markdown and ZIP64 history
+        run: |
+          set -euo pipefail
+          xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/ImportChecks" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:AmoreChatStandaloneTests/AssistantBubbleLayoutTests \
+            -only-testing:AmoreChatStandaloneTests/BubblePresentationTests \
+            -only-testing:AmoreChatStandaloneTests/BubbleThemeResetTests \
+            -only-testing:AmoreChatStandaloneTests/MessageRenderPipelineTests \
+            -only-testing:AmoreChatStandaloneTests/ZIPAttachmentTransportTests \
+            -only-testing:AmoreChatStandaloneTests/OpenAICompatibleBackendTests \
+            -only-testing:AmoreChatStandaloneTests/DeepSeekImportTests \
+            -resultBundlePath "$RUNNER_TEMP/ImportChecks.xcresult" test 2>&1 | tee import-checks.log
+      - name: Export measured results
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/ImportChecks.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ImportChecks.xcresult" --format json > import-checks-summary.json || true
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ImportChecks.xcresult" --format json > import-checks-tests.json || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-import-targeted-checks
+          path: |
+            import-checks.log
+            import-checks-summary.json
+            import-checks-tests.json
+          retention-days: 14

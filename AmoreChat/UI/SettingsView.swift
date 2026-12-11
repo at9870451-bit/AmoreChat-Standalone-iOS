@@ -1,0 +1,235 @@
+import SwiftUI
+
+private enum SettingsPage: String, Identifiable {
+    case account, models, data, language, font, themes, personalization, backgroundRefresh, updates, agreement, help
+    var id: String { rawValue }
+}
+
+struct SettingsView: View {
+    @Bindable var controller: ChatController
+    @Environment(\.dismiss) private var dismiss
+    @Environment(BackendAuthStore.self) private var backend
+    @State private var page: SettingsPage?
+    @State private var showVoice = false
+    @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
+    @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
+    @AppStorage("standalone.appLanguage") private var language = "system"
+    @AppStorage("standalone.fontScale") private var fontScale = 1.0
+    private var appearanceMode: AppearanceMode { AppearanceMode(storedValue: appearance) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 23) {
+                header
+                section("账户") {
+                    row("账号管理", symbol: "person.crop.circle", value: backend.user?.username, page: .account)
+                    separator
+                    Button { page = .account } label: {
+                        rowLabel("Token 额度", symbol: "bolt.circle", value: backend.user.map { BackendAuthStore.tokenText($0.tokenBalance) } ?? "—")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.row.tokens")
+                    separator
+                    row("数据管理", symbol: "externaldrive", page: .data)
+                }
+                section("AI 模型") {
+                    row("添加模型 / 服务商", symbol: "plus.circle",
+                        value: controller.selectedModelName ?? "未配置", page: .models)
+                }
+                section("应用") {
+                    row("语言", symbol: "globe", value: languageName, page: .language)
+                    separator
+                    appearanceRow
+                    separator
+                    row("字体大小", symbol: "textformat", page: .font)
+                    separator
+                    row("主题中心", symbol: "paintpalette", value: ThemeManager.shared.appliedThemeName, page: .themes)
+                    separator
+                    row("个性化", symbol: "wand.and.stars", page: .personalization)
+                    separator
+                    row("后台 App 刷新", symbol: "arrow.clockwise", value: "系统控制", page: .backgroundRefresh)
+                }
+                section("语音") {
+                    Button { showVoice = true } label: {
+                        rowLabel("朗读音色", symbol: "speaker.wave.2")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.row.voice")
+                }
+                section("关于") {
+                    row("检查更新", symbol: "info.circle", value: version, page: .updates)
+                    separator
+                    row("服务协议", symbol: "doc.text", page: .agreement)
+                }
+                card { row("帮助与反馈", symbol: "questionmark.circle", page: .help) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background {
+                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                    ThemeCanvas(page: "settings").ignoresSafeArea()
+                } else { ChatTheme.settingsBackground.ignoresSafeArea() }
+            }
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $page) { page in
+            NavigationStack {
+                destination(page)
+                    .navigationTitle(title(for: page))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { self.page = nil }
+                                .accessibilityIdentifier("settings.page.done")
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showVoice) { ReferenceVoiceSheet() }
+    }
+
+    private var header: some View {
+        HStack {
+            Spacer()
+            Text("设置").font(.headline.weight(.semibold))
+            Spacer()
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 42, height: 42)
+                    .foregroundStyle(ChatTheme.text)
+                    .background(ChatTheme.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(ChatTheme.line, lineWidth: 0.7))
+            }
+            .accessibilityLabel("关闭设置")
+            .accessibilityIdentifier("settings.close")
+        }
+        .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
+        .padding(.top, 10)
+    }
+
+    private var separator: some View { ChatTheme.line.frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16) }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func section<Content: View>(_ heading: LocalizedStringKey,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(heading).font(.footnote).foregroundStyle(ChatTheme.muted).padding(.leading, 16)
+            card(content)
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, symbol: String, value: String? = nil,
+                     page target: SettingsPage) -> some View {
+        Button { page = target } label: { rowLabel(title, symbol: symbol, value: value) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.row.\(target.rawValue)")
+    }
+
+    private func rowLabel(_ title: LocalizedStringKey, symbol: String,
+                          value: String? = nil, disclosure: String = "chevron.right") -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
+            Text(title).font(.body)
+            Spacer(minLength: 4)
+            if let value { Text(value).foregroundStyle(ChatTheme.muted).lineLimit(1) }
+            Image(systemName: disclosure).font(.subheadline.weight(.semibold))
+                .foregroundStyle(ChatTheme.muted).accessibilityHidden(true)
+        }
+        .foregroundStyle(ChatTheme.text)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+        .contentShape(Rectangle())
+    }
+
+    private var appearanceRow: some View {
+        Menu {
+            ForEach([AppearanceMode.system, .dark, .light]) { mode in
+                Button {
+                    appearance = mode.rawValue
+                } label: {
+                    if appearanceMode == mode { Label(mode.displayName, systemImage: "checkmark") }
+                    else { Text(mode.displayName) }
+                }
+                .accessibilityIdentifier("settings.appearance.\(mode.rawValue)")
+            }
+        } label: {
+            rowLabel("外观", symbol: "moon.stars", value: appearanceMode.displayName, disclosure: "chevron.up.chevron.down")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("外观")
+        .accessibilityValue(appearanceMode.displayName)
+        .accessibilityIdentifier("settings.row.appearance")
+    }
+
+    private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0" }
+    private var languageName: String {
+        switch language { case "zh-Hans": return "简体中文"; case "zh-Hant": return "繁體中文"
+        case "en": return "English"; default: return "系统" }
+    }
+    private func title(for page: SettingsPage) -> String {
+        switch page { case .account: "账户管理"; case .models: "添加模型 / 服务商"; case .data: "数据管理"; case .language: "语言"
+        case .font: "字体大小"; case .themes: "主题中心"; case .personalization: "个性化"
+        case .backgroundRefresh: "后台 App 刷新"
+        case .updates: "检查更新"; case .agreement: "服务协议"
+        case .help: "帮助与反馈" }
+    }
+
+    @ViewBuilder private func destination(_ page: SettingsPage) -> some View {
+        switch page {
+        case .account: accountPage
+        case .models: ModelSettingsView(controller: controller)
+        case .data: DataManagementPage(controller: controller)
+        case .language:
+            List {
+                Picker("语言", selection: $language) {
+                    Text("跟随系统").tag("system")
+                    Text("简体中文").tag("zh-Hans")
+                    Text("繁體中文").tag("zh-Hant")
+                    Text("English").tag("en")
+                }.pickerStyle(.inline)
+                Text("切换后立即应用；翻译尚在完善中。").font(.footnote).foregroundStyle(.secondary)
+            }
+        case .themes:
+            ThemeStudioView()
+        case .font:
+            Form {
+                Slider(value: $fontScale, in: 0.85...1.5, step: 0.05)
+                Text("字号偏好：\(Int(fontScale * 100))%（按系统动态字体档位显示）")
+                Button("恢复系统大小") { fontScale = 1.0 }
+            }
+        case .personalization:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("思考内容自动折叠", isOn: $autoFoldReasoning)
+                        .tint(.green)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 53)
+                        .background(ChatTheme.surface, in: Capsule())
+                        .accessibilityIdentifier("settings.reasoning.autoFold")
+                    Text("开启后，思考结束会自动折叠思考内容。")
+                        .font(.footnote).foregroundStyle(ChatTheme.muted)
+                        .padding(.horizontal, 16)
+                }
+                .padding(16)
+            }
+            .background {
+                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                    ThemeCanvas(page: "settings").ignoresSafeArea()
+                } else { ChatTheme.settingsBackground.ignoresSafeArea() }
+            }
+        case .backgroundRefresh: BackgroundRefreshSettingsView()
+        case .updates: UpdateCheckPage(version: version)
+        case .agreement: ServiceDisclosuresView()
+        case .help: HelpFeedbackView()
+        }
+    }
+
+    private var accountPage: some View {
+        BackendAccountView(controller: controller)
+    }
+}
