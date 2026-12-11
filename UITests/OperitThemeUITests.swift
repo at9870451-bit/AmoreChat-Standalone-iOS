@@ -18,6 +18,27 @@ final class OperitThemeUITests: XCTestCase {
         return app
     }
 
+    func testSaveApplyAndReopenThemeOnDeviceContainer() {
+        continueAfterFailure = false
+        let app = launchEditor()
+        let follow = app.switches["operit.theme.system"]
+        XCTAssertTrue(follow.waitForExistence(timeout: 5))
+        follow.tap()
+        app.buttons["operit.theme.apply"].tap()
+        XCTAssertTrue(app.staticTexts["主题已保存并应用"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["主题本机文件不可用或路径不安全。"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "theme-save-apply-succeeded"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["operit.theme.close"].tap()
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
+        app.buttons["settings.row.themes"].tap()
+        XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
+        app.buttons["operit.theme.reset"].tap()
+        app.buttons["operit.theme.apply"].tap()
+        XCTAssertTrue(app.staticTexts["主题已保存并应用"].waitForExistence(timeout: 8))
+    }
+
     func testFiveThemeTabsAndDirtyDraftExit() {
         let app = launchEditor()
         for tab in ["background", "chat", "input", "interface", "basic"] {
