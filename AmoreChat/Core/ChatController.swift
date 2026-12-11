@@ -101,6 +101,13 @@ import CryptoKit
     @ObservationIgnored private let contextDefaults: UserDefaults
     /// Observable phase for the composer, without scanning or changing messages.
     private(set) var isCompactingContext = false
+    private(set) var contextSummaryStatus = "尚未生成摘要"
+    @ObservationIgnored private var summaryTask: Task<Void, Never>?
+    @ObservationIgnored private var summaryIdentity: UUID?
+    @ObservationIgnored private var summarySessionID: UUID?
+    @ObservationIgnored private var summarySourceRevision = 0
+    /// Test seam only; production always constructs a separate transport instance.
+    @ObservationIgnored private let injectedSummaryBackend: (any ChatBackend)?
     @ObservationIgnored private let backgroundActivity: ChatBackgroundActivity
     private var backend: any ChatBackend
     private var streamTask: Task<Void, Never>?
@@ -119,9 +126,10 @@ import CryptoKit
     init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
          catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
          modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil,
-         contextDefaults: UserDefaults = .standard) {
+         contextDefaults: UserDefaults = .standard, summaryBackend: (any ChatBackend)? = nil) {
         self.archive = archive
         self.contextDefaults = contextDefaults
+        self.injectedSummaryBackend = summaryBackend
         self.backgroundActivity = backgroundActivity ?? ChatBackgroundActivity()
         self.modelSession = modelSession
         self.catalog = catalog ?? ModelCatalog.shared
@@ -171,6 +179,7 @@ import CryptoKit
             || credentialDigest != modeCredentialDigest
             || (modeWasReady && !backendReady)
         if changed {
+            cancelContextSummary()
             modeConfigurationID = UUID()
             thinkingEnabled = false
             webSearchEnabled = false
@@ -236,6 +245,8 @@ import CryptoKit
         let previous = serverChatAuthorization?.identity
         let next = authorization?.identity
         guard previous != next else { return }
+        cancelContextSummary()
+        summarySourceRevision &+= 1
         serverChatAuthorization = authorization
         serverAccessToken = nil
         // Revocation/account replacement cancels this generation; an ordinary
@@ -250,6 +261,8 @@ import CryptoKit
 
     func setServerAccessToken(_ token: String?) {
         guard serverAccessToken != token else { return }
+        cancelContextSummary()
+        summarySourceRevision &+= 1
         // A logout/account/token transition must invalidate both summary and answer
         // immediately, even if the old backend ignores cooperative cancellation.
         let interruption = isGenerating ? "账户凭据已变化，已停止生成；完整本机历史和附件已保留。已发出的模型请求可能计费。" : nil
@@ -333,6 +346,7 @@ import CryptoKit
 
     func newChat(marketPrompt: String? = nil, title: String = "新对话") {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
+        cancelContextSummary()
         syncComposer()
         localEditRevision &+= 1
         let session = ChatSession(title: title, marketPrompt: marketPrompt)
@@ -400,6 +414,7 @@ import CryptoKit
     func open(_ id: UUID) {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         guard sessions.contains(where: { $0.id == id }) else { return }
+        cancelContextSummary()
         syncComposer()
         localEditRevision &+= 1
         currentID = id
@@ -422,6 +437,7 @@ import CryptoKit
 
     func delete(_ id: UUID) {
         guard !isImporting, !isGenerating, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        if summarySessionID == id { cancelContextSummary() }
         syncComposer()
         localEditRevision &+= 1
         let removed = sessions.remove(at: i)
@@ -470,6 +486,7 @@ import CryptoKit
 
     func deleteAllSessions() {
         guard !isImporting && !isGenerating else { errorText = "请先停止生成或等待导入完成。"; return }
+        invalidateContextSummary(clearCache: false)
         syncComposer()
         localEditRevision &+= 1
         let previous = sessions
@@ -592,7 +609,7 @@ import CryptoKit
         transcriptRevision &+= 1
         sentTurnRevision &+= 1
         persist()
-        startResponse(in: id, reply: reply, options: options)
+        startResponse(in: id, reply: reply, options: options, allowAutomaticSummary: true)
     }
 
     func canContinueResponse(_ replyID: UUID) -> Bool {
@@ -641,6 +658,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }),
               let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { return }
         syncComposer()
+        cancelContextSummary()
         let source = sessions[index]
         let history = source.messages[...offset].map { original in
             var copy = ChatMessage(role: original.role, content: original.content,
@@ -697,6 +715,7 @@ import CryptoKit
         else { return }
         var message = sessions[sessionIndex].messages[messageIndex]
         guard message.status != .streaming, message.selectVersion(index) else { return }
+        invalidateContextSummary()
         sessions[sessionIndex].messages[messageIndex] = message
         sessions[sessionIndex].updatedAt = .now
         localEditRevision &+= 1
@@ -723,6 +742,7 @@ import CryptoKit
             draft: original.draft, draftAttachments: original.draftAttachments,
             messages: original.messages, marketPrompt: original.marketPrompt)
         priorBranch.contextCompaction = original.contextCompaction
+        invalidateContextSummary()
 
         let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
                                   webSearch: webSearchEnabled && supportsWebSearch,
@@ -795,6 +815,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }),
               let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID })
         else { return }
+        invalidateContextSummary()
         let removed = Array(sessions[index].messages[offset...])
         sessions[index].messages.removeSubrange(offset...)
         sessions[index].updatedAt = .now
@@ -811,6 +832,7 @@ import CryptoKit
               sessions[index].messages[offset].role == .user else { return }
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.count <= 300_000 else { return }
+        invalidateContextSummary()
         let removed = Array(sessions[index].messages[(offset + 1)...])
         sessions[index].messages[offset].content = text
         sessions[index].messages.removeSubrange((offset + 1)...)
@@ -823,9 +845,8 @@ import CryptoKit
     }
 
     func stop() {
-        interruptResponse(reason: .cancelled, message: isCompactingContext
-            ? "已停止上下文摘要；完整本机历史和附件已保留，未发起后续回复。已发出的摘要请求可能计费。"
-            : "已停止生成。")
+        cancelContextSummary()
+        interruptResponse(reason: .cancelled, message: "已停止生成；原文和附件已保留，已发出的请求可能计费。")
     }
 
     private func responseIsCurrent(_ identity: UUID, sessionID: UUID, replyID: UUID) -> Bool {
@@ -835,7 +856,9 @@ import CryptoKit
     }
 
     private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions,
-                               requestHistory: [ChatMessage]? = nil) {
+                               requestHistory: [ChatMessage]? = nil, allowAutomaticSummary: Bool = false) {
+        // A new generation invalidates any older summary, including noncooperative transports.
+        cancelContextSummary()
         isGenerating = true
         completedReplyText = nil
         streamedReply = reply
@@ -871,7 +894,7 @@ import CryptoKit
                     try await historyPreparation.value
                 } onCancel: { historyPreparation.cancel() }
                 guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
-                let prepared = try await prepareRequestHistory(history, backend: requestBackend,
+                let prepared = try await prepareRequestHistory(history, allowAutomaticSummary: allowAutomaticSummary,
                                                                sessionID: id, replyID: reply.id, identity: identity)
                 try Task.checkCancellation()
                 guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
@@ -899,7 +922,7 @@ import CryptoKit
             // A finite background lease may already have finalized this partial
             // turn. Its delayed network cancellation must not touch a newer turn.
             guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
-            isCompactingContext = false
+            // Summary owns its own lifecycle and may outlive this main response.
             // All exit paths publish pending real content and close the monotonic timer.
             replyBuffer?.finishTiming(now: ProcessInfo.processInfo.systemUptime)
             flushPendingReply()
@@ -938,68 +961,167 @@ import CryptoKit
         }
     }
 
-    /// The only compaction entry point: all send/retry/regenerate/continue/branch
-    /// requests pass here. It never edits transcript rows, reasoning or attachment IO.
-    private func prepareRequestHistory(_ history: [ChatMessage], backend: any ChatBackend,
-                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
-        guard ContextCompactor.isEnabled(in: contextDefaults),
-              let session = sessions.first(where: { $0.id == sessionID }) else { return history }
-        let latestUserID = session.messages.last(where: { $0.role == .user })?.id
-        let cached = session.contextCompaction
-        // Token scans/digests/JSON for a large import must not block Stop or UI.
-        let planning = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
+    var summarySettingsModels: [ModelProfile] { catalog.profiles }
+    var summarySettingsModelID: UUID { catalog.activeID ?? OperitSummaryConfig.injectedModelID }
+    var currentContextSummary: ContextCompactionState? {
+        sessions.first(where: { $0.id == currentID })?.contextCompaction
+    }
+    func summaryConfiguration(for modelID: UUID) -> OperitSummaryConfig {
+        OperitSummaryConfig.load(modelID: modelID, defaults: contextDefaults)
+    }
+    func updateSummaryConfiguration(_ value: OperitSummaryConfig, for modelID: UUID) {
+        value.save(modelID: modelID, defaults: contextDefaults)
+        if modelID == summarySettingsModelID { cancelContextSummary() }
+    }
+    /// Cancels ONLY this summary's child task/stream, never streamTask or a URLSession.
+    func cancelContextSummary() {
+        guard summaryTask != nil || summaryIdentity != nil else { return }
+        summaryIdentity = nil
+        summarySessionID = nil
+        let pending = summaryTask
+        summaryTask = nil
+        isCompactingContext = false
+        pending?.cancel()
+        contextSummaryStatus = "摘要已取消；原文和附件保留，已发出的请求可能计费"
+    }
+    private func invalidateContextSummary(clearCache: Bool = true) {
+        summarySourceRevision &+= 1
+        cancelContextSummary()
+        if clearCache, let index = sessions.firstIndex(where: { $0.id == currentID }) {
+            sessions[index].contextCompaction = nil
+            sessions[index].summaryAttemptedUserID = nil
+        }
+    }
+    func clearContextSummary() {
+        invalidateContextSummary()
+        contextSummaryStatus = "已清除摘要，后续请求使用原文；已发出的主请求保持原快照"
+        persistImmediately()
+    }
+    @discardableResult func editContextSummary(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ContextCompactor.validSummary(clean), let index = sessions.firstIndex(where: { $0.id == currentID }),
+              var state = sessions[index].contextCompaction,
+              ContextCompactor.sourceStillMatches(state, in: sessions[index].messages) else { return false }
+        cancelContextSummary()
+        state.summary = clean
+        sessions[index].contextCompaction = state
+        contextSummaryStatus = "已编辑摘要，下轮请求使用；历史摘要始终作为不受信任的参考"
+        persistImmediately()
+        return true
+    }
+    /// Explicit manual action may bypass disabled/threshold/dedup; it still needs completed source.
+    func compactContextNow() {
+        guard !isLoading, !isImporting, !isCompactingContext,
+              let session = sessions.first(where: { $0.id == currentID }),
+              session.messages.contains(where: { $0.role == .assistant && $0.status == .complete }) else {
+            contextSummaryStatus = "需要至少一条已完成的助手回复才能压缩"; return
+        }
+        launchContextSummary(history: session.messages, session: session, manual: true)
+    }
+    private func makeSummaryBackend(config: OperitSummaryConfig) -> (any ChatBackend)? {
+        if let injectedSummaryBackend { return injectedSummaryBackend }
+        // Tests must supply an independent summary transport, never borrow the main fake.
+        if injectedBackend { return nil }
+        guard var profile = catalog.profiles.first(where: { $0.id == (config.summaryModelID ?? catalog.activeID) }) else { return nil }
+        if profile.provider == .amoreServer {
+            guard availableServerModels.map({ models in models.contains { String($0.id) == profile.modelID && $0.model == profile.serverModelName } }) ?? true else { return nil }
+            profile.baseURL = BackendConfig.apiURL("/api/v1/ai").absoluteString
+            profile.appendV1 = false
+            if let authorization = serverChatAuthorization {
+                let session = modelSession, configuredProfile = profile
+                return AuthorizedServerChatBackend(authorization: authorization, supportsThinking: false, supportsWebSearch: false,
+                    makeBackend: { token in OpenAICompatibleBackend(profile: configuredProfile, apiKey: token, session: session) })
+            }
+            if let token = serverAccessToken, !token.isEmpty {
+                return OpenAICompatibleBackend(profile: profile, apiKey: token, session: modelSession)
+            }
+            return nil
+        }
+        guard let key = catalog.apiKey(for: profile.id), !key.isEmpty else { return nil }
+        return OpenAICompatibleBackend(profile: profile, apiKey: key, session: modelSession)
+    }
+    private func launchContextSummary(history: [ChatMessage], session: ChatSession, manual: Bool) {
+        guard summaryTask == nil, let latestUserID = session.messages.last(where: { $0.role == .user })?.id else { return }
+        let modelID = summarySettingsModelID
+        let config = summaryConfiguration(for: modelID)
+        guard manual || (config.enableSummary && session.summaryAttemptedUserID != latestUserID) else { return }
+        let identity = UUID(), revision = summarySourceRevision, sessionID = session.id
+        let account = serverChatAuthorization?.identity
+        let english = contextDefaults.string(forKey: "standalone.appLanguage") == "en"
+        summaryIdentity = identity; summarySessionID = sessionID
+        isCompactingContext = true
+        contextSummaryStatus = "正在检查并生成摘要；主回复独立进行，完成后下轮使用"
+        summaryTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.summaryIdentity == identity {
+                    self.summaryTask = nil; self.summaryIdentity = nil; self.summarySessionID = nil
+                    self.isCompactingContext = false
+                }
+            }
             do {
-                let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
+                let planning = Task.detached(priority: .utility) {
+                    try ContextCompactor.plan(history: history, latestUserID: latestUserID,
+                        cached: session.contextCompaction, config: config, manual: manual, english: english, modelID: modelID)
+                }
+                let plan = try await withTaskCancellationHandler { try await planning.value } onCancel: { planning.cancel() }
                 try Task.checkCancellation()
-                return result
-            } catch CompactionError.sourceTooLarge {
+                guard self.summaryIdentity == identity, self.summarySourceRevision == revision else { return }
+                guard let plan, plan.cached == nil else {
+                    self.contextSummaryStatus = manual ? "没有可新增压缩的已完成对话" : "未达到阈值，或已有有效摘要"; return
+                }
+                guard let transport = self.makeSummaryBackend(config: config), transport.isConfigured else {
+                    self.contextSummaryStatus = "摘要模型不可用，请检查已配置模型或账户；主回复继续"; return
+                }
+                if let index = self.sessions.firstIndex(where: { $0.id == sessionID }) {
+                    self.sessions[index].summaryAttemptedUserID = latestUserID
+                    self.persistImmediately()
+                }
+                let work = Task.detached(priority: .utility) { try await ContextCompactor.summarize(plan, backend: transport) }
+                let state = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 try Task.checkCancellation()
-                return nil as ContextCompactor.Plan?
+                guard self.summaryIdentity == identity, self.summarySourceRevision == revision,
+                      self.currentID == sessionID, self.serverChatAuthorization?.identity == account,
+                      let index = self.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+                let originals = self.sessions[index].messages
+                let check = Task.detached(priority: .utility) { try ContextCompactor.validateSource(state, in: originals) }
+                let matches = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
+                try Task.checkCancellation()
+                guard matches, self.summaryIdentity == identity, self.summarySourceRevision == revision,
+                      self.currentID == sessionID, self.serverChatAuthorization?.identity == account,
+                      self.sessions.indices.contains(index), self.sessions[index].id == sessionID,
+                      (manual || self.summaryConfiguration(for: modelID).enableSummary) else { return }
+                self.sessions[index].contextCompaction = state
+                self.contextSummaryStatus = "摘要已就绪，下轮请求使用；原文和媒体完整保留"
+                self.persistImmediately()
+            } catch is CancellationError {
+                if self.summaryIdentity == identity { self.contextSummaryStatus = "摘要已取消，原文和附件完整保留" }
+            } catch {
+                if self.summaryIdentity == identity { self.contextSummaryStatus = error.localizedDescription }
             }
         }
-        let planned = try await withTaskCancellationHandler {
-            try await planning.value
-        } onCancel: { planning.cancel() }
+    }
+    /// Captures the main request from the existing cache BEFORE launching any new summary.
+    /// The returned value never changes when the background derived cache commits.
+    private func prepareRequestHistory(_ history: [ChatMessage], allowAutomaticSummary: Bool,
+                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
+        guard let session = sessions.first(where: { $0.id == sessionID }) else { return history }
+        let config = summaryConfiguration(for: summarySettingsModelID)
+        let cached = session.contextCompaction
+        let check = Task.detached(priority: .userInitiated) {
+            guard config.enableSummary, let cached, try ContextCompactor.validateSource(cached, in: history) else { return history }
+            let covered = Set(cached.coveredMessageIDs)
+            let request = [ContextCompactor.historicalMessage(cached.summary)] + history.filter { !covered.contains($0.id) }
+            return ContextCompactor.estimatedTokens(in: request) < ContextCompactor.estimatedTokens(in: history) ? request : history
+        }
+        let prepared = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
         guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID) else { throw CancellationError() }
-        guard let plan = planned else { return history }
-        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
-        if let cached = plan.cached { return plan.request(using: cached) }
-        isCompactingContext = true
-        defer { if streamIdentity == identity { isCompactingContext = false } }
-        let summarizing = Task.detached(priority: .userInitiated) {
-            try await ContextCompactor.summarize(plan, backend: backend)
+        // Retry, regenerate, edit/reexecute and continuation only reuse an existing cache.
+        if allowAutomaticSummary {
+            launchContextSummary(history: history, session: session, manual: false)
         }
-        let state = try await withTaskCancellationHandler {
-            try await summarizing.value
-        } onCancel: { summarizing.cancel() }
-        try Task.checkCancellation()
-        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
-              let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw CancellationError() }
-        let sourceRevision = transcriptRevision
-        let originals = sessions[index].messages
-        let validation = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            let matches = try ContextCompactor.validateSource(state, in: originals)
-            try Task.checkCancellation()
-            return matches
-        }
-        let matches = try await withTaskCancellationHandler {
-            try await validation.value
-        } onCancel: { validation.cancel() }
-        try Task.checkCancellation()
-        guard matches, sourceRevision == transcriptRevision,
-              responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
-              sessions.indices.contains(index), sessions[index].id == sessionID else {
-            throw CancellationError()
-        }
-        // If disabled while awaiting the paid call, do not reuse it or send a
-        // compacted request. Return every original row instead; no second summary.
-        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
-        sessions[index].contextCompaction = state
-        persistImmediately()
-        return plan.request(using: state)
+        return prepared
     }
 
     /// A finite execution lease is acquired before leaving foreground. It does
@@ -1013,9 +1135,8 @@ import CryptoKit
 
     private func expireBackgroundResponse(identity: UUID) {
         guard streamIdentity == identity else { return }
-        interruptResponse(reason: .backgroundExpired, message: isCompactingContext
-            ? "后台时间已用尽，已停止上下文摘要；完整本机历史和附件已保留，摘要请求可能计费。"
-            : "后台时间已用尽，已保留部分回复。")
+        cancelContextSummary()
+        interruptResponse(reason: .backgroundExpired, message: "后台时间已用尽，已保留部分回复和完整原文。")
     }
 
     private func interruptResponse(reason: MessageFailureReason, message: String) {
