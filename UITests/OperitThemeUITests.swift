@@ -35,12 +35,14 @@ final class OperitThemeUITests: XCTestCase {
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         follow.tap()
         app.buttons["operit.theme.close"].tap()
-        XCTAssertTrue(app.buttons["取消"].waitForExistence(timeout: 5))
-        app.buttons["取消"].tap()
+        let cancel = app.buttons["operit.theme.leave.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
         XCTAssertTrue(app.buttons["operit.theme.tab.basic"].exists)
         app.buttons["operit.theme.close"].tap()
-        XCTAssertTrue(app.buttons["放弃并继续"].waitForExistence(timeout: 5))
-        app.buttons["放弃并继续"].tap()
+        let discard = app.buttons["operit.theme.leave.discard"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
     }
 }

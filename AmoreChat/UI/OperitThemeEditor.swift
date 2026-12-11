@@ -69,7 +69,6 @@ import UniformTypeIdentifiers
                 }.font(.subheadline).padding(12).background(.regularMaterial).disabled(saving || scope != manager.resourceScope)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .accessibilityIdentifier("operit.theme.editor")
             .navigationTitle("主题中心").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { navigate(.close) }.accessibilityIdentifier("operit.theme.close") }
@@ -82,10 +81,13 @@ import UniformTypeIdentifiers
                 }
             }
             .interactiveDismissDisabled(draft.dirty || saving)
-            .confirmationDialog("有未保存的主题更改", isPresented: $confirmExit, titleVisibility: .visible) {
+            .alert("有未保存的主题更改", isPresented: $confirmExit) {
                 Button("保存并继续") { Task { if await save() { finishNavigation() } } }
+                    .accessibilityIdentifier("operit.theme.leave.save")
                 Button("放弃并继续", role: .destructive) { draft.discard(); finishNavigation() }
+                    .accessibilityIdentifier("operit.theme.leave.discard")
                 Button("取消", role: .cancel) { pending = nil }
+                    .accessibilityIdentifier("operit.theme.leave.cancel")
             } message: { Text("草稿预览只影响本页。保存失败时将留在当前编辑器。") }
             .sheet(isPresented: $gallery, onDismiss: { load(target) }) { LegacyThemeStudioView() }
             .sheet(isPresented: $json) { OperitJSONEditor(document: $draft.document) }

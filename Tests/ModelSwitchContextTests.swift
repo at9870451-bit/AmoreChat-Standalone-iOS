@@ -72,6 +72,7 @@ final class ModelSwitchContextTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "switch-context.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: ContextCompactor.autoCompactKey)
         defer { defaults.removePersistentDomain(forName: suite) }
         let catalog = ModelCatalog(defaults: defaults, secrets: SwitchTestSecrets())
         let a = ModelProfile(label: "A", provider: .deepSeek, modelID: "model-a")
@@ -104,7 +105,7 @@ final class ModelSwitchContextTests: XCTestCase {
         configuration.protocolClasses = [SwitchContextURLProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let controller = ChatController(archive: archive, catalog: catalog, modelSession: session)
+        let controller = ChatController(archive: archive, catalog: catalog, modelSession: session, contextDefaults: defaults)
         await controller.load()
         for (step, profile) in [a, b, a].enumerated() {
             let before = controller.messages
@@ -181,6 +182,7 @@ final class ModelSwitchContextTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "switch-server.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: ContextCompactor.autoCompactKey)
         defer { defaults.removePersistentDomain(forName: suite) }
         let catalog = ModelCatalog(defaults: defaults, secrets: SwitchTestSecrets())
         let a = BackendServerModel(id: 31, label: "A", model: "server-model-a", provider: "fixture",
@@ -200,7 +202,7 @@ final class ModelSwitchContextTests: XCTestCase {
         configuration.protocolClasses = [SwitchContextURLProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let controller = ChatController(archive: archive, catalog: catalog, modelSession: session)
+        let controller = ChatController(archive: archive, catalog: catalog, modelSession: session, contextDefaults: defaults)
         await controller.load()
         controller.setServerAccessToken("fixture-server-token")
         controller.updateServerModels([a, b])
@@ -259,6 +261,7 @@ final class ModelSwitchContextTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "switch-stale.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: ContextCompactor.autoCompactKey)
         defer { defaults.removePersistentDomain(forName: suite) }
         let catalog = ModelCatalog(defaults: defaults, secrets: SwitchTestSecrets())
         let old = BackendServerModel(id: 31, label: "A", model: "model-a", provider: "fixture",
@@ -271,7 +274,7 @@ final class ModelSwitchContextTests: XCTestCase {
         configuration.protocolClasses = [SwitchContextURLProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let controller = ChatController(archive: ChatArchive(root: root), catalog: catalog, modelSession: session)
+        let controller = ChatController(archive: ChatArchive(root: root), catalog: catalog, modelSession: session, contextDefaults: defaults)
         await controller.load()
         controller.setServerAccessToken("fixture-server-token")
         controller.draft = "unsent draft"

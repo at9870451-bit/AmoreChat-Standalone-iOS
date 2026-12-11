@@ -75,16 +75,20 @@ struct SettingsView: View {
             }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $page) { page in
-            NavigationStack {
-                destination(page)
-                    .navigationTitle(title(for: page))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { self.page = nil }
-                                .accessibilityIdentifier("settings.page.done")
+            if page == .themes {
+                ThemeStudioView()
+            } else {
+                NavigationStack {
+                    destination(page)
+                        .navigationTitle(title(for: page))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { self.page = nil }
+                                    .accessibilityIdentifier("settings.page.done")
+                            }
                         }
-                    }
+                }
             }
         }
         .sheet(isPresented: $showVoice) { ReferenceVoiceSheet() }
