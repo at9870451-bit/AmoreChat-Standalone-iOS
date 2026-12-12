@@ -31,6 +31,11 @@ struct AmoreChatStandaloneApp: App {
                     // call, so the first frame already matches the user's theme.
                     theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
                     #if DEBUG
+                    if HeaderChromeUITestFixture.enabled {
+                        do { try await HeaderChromeUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated header fixture: \(error)") }
+                        return
+                    }
                     if DrawerBackgroundUITestFixture.enabled {
                         do { try await DrawerBackgroundUITestFixture.applyTheme() }
                         catch { fatalError("Unable to apply isolated drawer wallpaper fixture: \(error)") }
