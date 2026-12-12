@@ -43,7 +43,6 @@ final class HeaderTransparencyTests: XCTestCase {
             .coordinateSpace(name: "header.canvas")
             .environment(\.colorScheme, scheme)
             .environment(\.dynamicTypeSize, .large)
-            .environment(\.accessibilityReduceTransparency, false)
             // Inherited bordered styling must not create extra native chrome.
             .buttonStyle(.bordered)
             .ignoresSafeArea()
