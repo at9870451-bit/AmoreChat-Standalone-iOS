@@ -94,6 +94,9 @@ final class InteractionUITests: XCTestCase {
             XCTAssertEqual(field.value as? String, "local draft")
         }
         // Readiness is proven with a real local turn, not just an existing button.
+        capture(app, "drawer-cycles-before-send")
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "drawer-cycles-before-send-tree"; tree.lifetime = .keepAlways; add(tree)
         tap(app.buttons["composer.send"])
         waitForCompletion("local draft", in: app)
         assertVisible(reply(containing: "交互回复完成：local draft", in: app), in: transcript(in: app))

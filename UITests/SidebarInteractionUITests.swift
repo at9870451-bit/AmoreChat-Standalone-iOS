@@ -13,7 +13,7 @@ final class SidebarInteractionUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["root.sidebar.open"].waitForExistence(timeout: 20))
     }
-    private var field: XCUIElement { app.textFields["composer.input"] }
+    private var field: XCUIElement { app.descendants(matching: .any).matching(identifier: "composer.message").firstMatch }
     private var close: XCUIElement { app.buttons["root.sidebar.close"] }
     private func wait(_ description: String, _ predicate: @escaping () -> Bool) {
         let condition = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
