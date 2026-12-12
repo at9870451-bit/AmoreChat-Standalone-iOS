@@ -9,7 +9,6 @@ import Observation
     @Observable final class PlaybackState {
         var values: OperitThemeValues
         var phase: ScenePhase = .active
-        var reduceMotion = false
         init(values: OperitThemeValues) { self.values = values }
     }
     private struct Canvas: View {
@@ -18,7 +17,6 @@ import Observation
             OperitBackground(values: state.values)
                 .frame(width: 280, height: 180)
                 .environment(\.scenePhase, state.phase)
-                .environment(\.accessibilityReduceMotion, state.reduceMotion)
         }
     }
     private func player(in layer: CALayer) -> AVPlayer? {
@@ -54,10 +52,8 @@ import Observation
         try await settle(host) { actual.rate == 0 }
         state.phase = .active
         try await settle(host) { actual.rate > 0 }
-        state.reduceMotion = true
-        try await settle(host) { actual.rate == 0 }
-        state.reduceMotion = false
-        try await settle(host) { actual.rate > 0 }
+        // Reduce Motion is a read-only system accessibility setting. It is not
+        // overridden here; this test validates real scene pause/resume instead.
         // Pause explicitly through the shipping scene lifecycle so synthetic end
         // notifications cannot race a running clock; looping must still seek.
         state.phase = .inactive
