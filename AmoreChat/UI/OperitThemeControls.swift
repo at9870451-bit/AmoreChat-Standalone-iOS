@@ -29,7 +29,9 @@ struct OperitChoice: View {
     @Binding var values: OperitThemeValues
     var body: some View {
         Picker(title, selection: Binding(get: { values.string(key) }, set: { values.strings[key] = $0 })) {
-            ForEach(options, id: \.0) { option in Text(option.1).tag(option.0) }
+            ForEach(options, id: \.0) { option in
+                Text(option.1).tag(option.0).accessibilityIdentifier("operit.option." + key + "." + option.0)
+            }
         }.accessibilityIdentifier(key == "use_system_theme" ? "operit.theme.system" : "operit." + key)
     }
 }
@@ -43,6 +45,7 @@ struct OperitSlider: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack { Text(title); Spacer(); Text(values.bounded(key, range), format: .number.precision(.fractionLength(0...2))).foregroundStyle(.secondary) }
             Slider(value: Binding(get: { values.bounded(key, range) }, set: { values.floats[key] = $0 }), in: range, step: step)
+                .accessibilityIdentifier("operit.slider." + key)
         }.accessibilityIdentifier(key == "use_system_theme" ? "operit.theme.system" : "operit." + key)
     }
 }
@@ -58,18 +61,20 @@ struct OperitColorField: View {
                 let color = $0.hexString; values.setHex(color, key); hex = color
                 var colors = recent.split(separator: ",").map(String.init).filter { $0 != color }
                 colors.insert(color, at: 0); recent = colors.prefix(14).joined(separator: ",")
-            }), supportsOpacity: true)
+            }), supportsOpacity: true).accessibilityIdentifier("operit.color." + key)
             HStack {
                 TextField("#RRGGBB / #RRGGBBAA", text: $hex).textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .font(.system(.footnote, design: .monospaced))
+                    .accessibilityIdentifier("operit.hex." + key)
                 Button("确认") {
                     if ThemeProtocol.validColor(hex) { values.setHex(hex, key) }
                     else if hex.count == 4, hex.first == "#" {
                         let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()
                         if ThemeProtocol.validColor(expanded) { values.setHex(expanded, key); hex = expanded }
                     }
-                }.font(.footnote)
+                }.font(.footnote).accessibilityIdentifier("operit.hex.apply." + key)
                 Button("自动") { values.ints.removeValue(forKey: key); hex = "" }.font(.footnote)
+                    .accessibilityIdentifier("operit.hex.auto." + key)
             }
             if !recent.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -77,6 +82,7 @@ struct OperitColorField: View {
                         Button { values.setHex(raw, key); hex = raw } label: {
                             Circle().fill(ThemeColor.parse(raw, fallback: .clear)).frame(width: 27, height: 27).overlay { Circle().stroke(.secondary.opacity(0.3)) }
                         }.accessibilityLabel("最近颜色 " + raw)
+                            .accessibilityIdentifier("operit.color.recent." + key + "." + raw)
                     } }
                 }
             }
@@ -95,11 +101,12 @@ struct OperitResourceField: View {
             Text(title).font(.subheadline.weight(.medium))
             if !values.string(key).isEmpty {
                 Text(URL(string: values.string(key))?.lastPathComponent ?? "本机资源").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityIdentifier("operit.resource.name." + key)
             }
             HStack {
-                if photos { Button("从照片选择") { onResource(key, true) } }
-                Button("从文件选择") { onResource(key, false) }
-                if !values.string(key).isEmpty { Button("移除") { values.strings[key] = "" } }
+                if photos { Button("从照片选择") { onResource(key, true) }.accessibilityIdentifier("operit.resource.photos." + key) }
+                Button("从文件选择") { onResource(key, false) }.accessibilityIdentifier("operit.resource.files." + key)
+                if !values.string(key).isEmpty { Button("移除") { values.strings[key] = "" }.accessibilityIdentifier("operit.resource.remove." + key) }
             }.font(.subheadline).buttonStyle(.bordered)
         }
     }

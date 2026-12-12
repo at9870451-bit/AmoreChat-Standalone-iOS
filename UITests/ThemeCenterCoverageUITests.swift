@@ -1,0 +1,303 @@
+import XCTest
+
+/// Runs the shipping editor. Only resource seeding uses the explicitly gated DEBUG
+/// fixture; system Photos/Files pickers are deliberately outside this automation.
+final class ThemeCenterCoverageUITests: XCTestCase {
+    private var app: XCUIApplication!
+    override func setUp() { super.setUp(); continueAfterFailure = false }
+
+    private func launch(video: Bool = false) {
+        app = XCUIApplication()
+        app.launchArguments = ["--isolated-ui-test", "--theme-coverage-ui-test", "-AppleLanguages", "(zh-Hans)",
+                               "-AppleLocale", "zh_CN", "-standalone.appearance", "light"]
+        if video { app.launchArguments.append("--theme-coverage-video") }
+        app.launch()
+        XCTAssertTrue(app.buttons["root.sidebar.open"].waitForExistence(timeout: 20))
+    }
+    private func openEditor(fromRoot: Bool = true) {
+        if fromRoot {
+            app.buttons["root.sidebar.open"].tap()
+            XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 8))
+            app.buttons["sidebar.settings"].tap()
+        }
+        let entry = app.buttons["settings.row.themes"]
+        reveal(entry); entry.tap()
+        XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 8))
+    }
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+    /// Pick the largest vertical viewport, not the horizontal tab/recent-color strip.
+    private var contentScroll: XCUIElement {
+        app.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? app.scrollViews.firstMatch
+    }
+    private func reveal(_ item: XCUIElement) {
+        if item.exists && item.isHittable { return }
+        for _ in 0..<22 {
+            if item.exists && item.isHittable { return }
+            contentScroll.swipeUp(velocity: .fast)
+        }
+        for _ in 0..<22 {
+            if item.exists && item.isHittable { return }
+            contentScroll.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "Missing or unreachable: \(item)")
+    }
+    private func tab(_ key: String) {
+        let button = app.buttons["operit.theme.tab." + key]
+        for _ in 0..<4 {
+            if button.exists && button.isHittable { break }
+            let strips = app.scrollViews.allElementsBoundByIndex.filter { $0.frame.height < 100 && $0.frame.width > 200 }
+            guard let strip = strips.first else { break }
+            if key == "basic" { strip.swipeRight() } else { strip.swipeLeft() }
+        }
+        XCTAssertTrue(button.exists && button.isHittable, key); button.tap()
+    }
+    private func toggle(_ key: String, _ enabled: Bool) {
+        let id = key == "use_system_theme" ? "operit.theme.system" : "operit." + key
+        let item = app.switches[id]; reveal(item)
+        if (item.value as? String == "1") != enabled { item.tap() }
+        XCTAssertEqual(item.value as? String, enabled ? "1" : "0", key)
+    }
+    private func exerciseToggles(_ keys: [String]) {
+        for key in keys { toggle(key, false); toggle(key, true) }
+    }
+    private func choice(_ key: String, _ value: String) {
+        let picker = element("operit." + key); reveal(picker); picker.tap()
+        let option = element("operit.option." + key + "." + value)
+        XCTAssertTrue(option.waitForExistence(timeout: 4), key + "=" + value); option.tap()
+    }
+    private func slider(_ key: String, position: CGFloat = 0.72) {
+        let item = app.sliders["operit.slider." + key]; reveal(item)
+        let before = String(describing: item.value)
+        item.adjust(toNormalizedSliderPosition: position)
+        XCTAssertNotEqual(String(describing: item.value), before, key)
+    }
+    private func replace(_ field: XCUIElement, _ text: String) {
+        reveal(field); field.tap()
+        let previous = field.value as? String ?? ""
+        if !previous.isEmpty { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count)) }
+        field.typeText(text)
+    }
+    private func color(_ key: String, hex: String = "#336699") {
+        let field = app.textFields["operit.hex." + key]
+        replace(field, hex)
+        app.buttons["operit.hex.apply." + key].tap()
+        let expected = hex.count == 7 ? hex + "FF" : hex
+        XCTAssertEqual(field.value as? String, expected, key)
+        // A tap on the section header dismisses the keyboard without changing settings.
+        app.navigationBars["主题中心"].tap()
+    }
+    private func screenshot(_ name: String) {
+        let item = XCTAttachment(screenshot: app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
+    }
+    private func save() {
+        app.buttons["operit.theme.apply"].tap()
+        XCTAssertTrue(app.staticTexts["主题已保存并应用"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["主题本机文件不可用或路径不安全。"].exists)
+    }
+    private func closeToRoot() {
+        app.buttons["operit.theme.close"].tap()
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 5)); app.buttons["settings.close"].tap()
+    }
+    private func font(_ prefix: String) {
+        toggle(prefix + "use_custom_font", false); toggle(prefix + "use_custom_font", true)
+        choice(prefix + "font_type", "system")
+        for name in ["default", "serif", "sans-serif", "monospace", "cursive"] { choice(prefix + "system_font_name", name) }
+        choice(prefix + "font_type", "file")
+        let filename = app.staticTexts["operit.resource.name." + prefix + "custom_font_path"]
+        reveal(filename); XCTAssertTrue(filename.label.hasSuffix(".ttf"))
+    }
+
+    func testBasicModesColorsAndAllGlobalFontChoices() {
+        launch(); openEditor()
+        exerciseToggles(["use_system_theme"]); toggle("use_system_theme", false)
+        choice("theme_mode", "dark"); screenshot("basic-dark-preview"); choice("theme_mode", "light")
+        exerciseToggles(["use_custom_colors"])
+        color("custom_primary_color"); color("custom_secondary_color", hex: "#CC663380")
+        for value in ["auto", "light", "dark"] { choice("on_color_mode", value) }
+        app.buttons["operit.hex.auto.custom_primary_color"].tap()
+        XCTAssertEqual(app.textFields["operit.hex.custom_primary_color"].value as? String, "")
+        color("custom_primary_color", hex: "#112233")
+        font(""); slider("font_scale")
+        save(); screenshot("basic-saved-font-file")
+        app.buttons["operit.theme.close"].tap(); openEditor(fromRoot: false)
+        XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
+    }
+
+    func testImageBackgroundSavedResourceRecropBlurOpacityAndRemove() {
+        launch(); openEditor(); tab("background")
+        exerciseToggles(["use_background_image"])
+        choice("background_media_type", "image")
+        let resource = app.staticTexts["operit.resource.name.background_image_uri"]
+        reveal(resource); let oldName = resource.label
+        let recrop = app.buttons["operit.resource.crop.background_image_uri"]
+        reveal(recrop); recrop.tap()
+        XCTAssertTrue(app.navigationBars["裁剪背景"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sliders.count, 4)
+        app.sliders.element(boundBy: 0).adjust(toNormalizedSliderPosition: 0.2)
+        app.sliders.element(boundBy: 2).adjust(toNormalizedSliderPosition: 0.2)
+        screenshot("background-real-crop")
+        app.buttons["使用裁剪结果"].tap()
+        XCTAssertTrue(app.buttons["operit.resource.crop.background_image_uri"].waitForExistence(timeout: 5))
+        XCTAssertNotEqual(resource.label, oldName)
+        exerciseToggles(["use_background_blur"])
+        slider("background_blur_radius"); slider("background_image_opacity")
+        save(); screenshot("background-image-saved")
+        let remove = app.buttons["operit.resource.remove.background_image_uri"]
+        reveal(remove); remove.tap()
+        XCTAssertFalse(resource.exists)
+        save()
+    }
+
+    func testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove() {
+        launch(video: true); openEditor(); tab("background")
+        let resource = app.staticTexts["operit.resource.name.background_image_uri"]
+        reveal(resource); XCTAssertTrue(resource.label.hasSuffix(".mp4"))
+        exerciseToggles(["video_background_muted", "video_background_loop"])
+        slider("background_image_opacity")
+        choice("background_media_type", "image")
+        XCTAssertTrue(app.buttons["operit.resource.crop.background_image_uri"].exists)
+        choice("background_media_type", "video")
+        save(); screenshot("background-video-decoder-tested-separately")
+        let remove = app.buttons["operit.resource.remove.background_image_uri"]
+        reveal(remove); remove.tap(); XCTAssertFalse(resource.exists); save()
+    }
+
+    func testChatDisplayFlagsReallyHideAndRestoreReasoningBody() {
+        launch(); openEditor(); tab("chat")
+        let keys = ["show_thinking_process", "show_model_provider", "show_model_name", "show_role_name", "show_user_name",
+                    "show_message_token_stats", "show_message_timing_stats", "show_message_timestamp", "show_status_tags",
+                    "show_input_processing_status", "show_chat_floating_dots_animation"]
+        exerciseToggles(keys)
+        let title = app.textFields["operit.custom_chat_title"]
+        replace(title, "主题标题持久化"); app.navigationBars["主题中心"].tap()
+        save(); closeToRoot()
+        let reasoning = app.buttons["message.reasoning"]
+        XCTAssertTrue(reasoning.waitForExistence(timeout: 8)); reasoning.tap()
+        XCTAssertTrue(element("message.reasoning.content").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "THEME_COVERAGE_REASONING")).firstMatch.exists)
+        screenshot("thinking-process-visible-real-message")
+        openEditor(); tab("chat")
+        for key in keys { toggle(key, false) }
+        save(); closeToRoot()
+        XCTAssertFalse(app.buttons["message.reasoning"].exists)
+        XCTAssertFalse(element("message.reasoning.content").exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "THEME_COVERAGE_REASONING")).firstMatch.exists)
+        screenshot("thinking-process-hidden-real-message")
+        openEditor(); tab("chat"); toggle("show_thinking_process", true); save(); closeToRoot()
+        XCTAssertTrue(reasoning.waitForExistence(timeout: 5)); reasoning.tap()
+        XCTAssertTrue(element("message.reasoning.content").waitForExistence(timeout: 5))
+    }
+
+    func testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape() {
+        launch(); openEditor(); tab("chat")
+        choice("chat_style", "cursor")
+        exerciseToggles(["cursor_user_bubble_follow_theme"]); toggle("cursor_user_bubble_follow_theme", false)
+        color("cursor_user_bubble_color")
+        exerciseToggles(["cursor_user_bubble_liquid_glass", "cursor_user_bubble_water_glass"])
+        XCTAssertEqual(app.switches["operit.cursor_user_bubble_liquid_glass"].value as? String, "0")
+        choice("chat_style", "bubble")
+        exerciseToggles(["bubble_show_avatar", "bubble_wide_layout_enabled"])
+        for mode in ["tiled_nine_slice", "nine_patch"] { choice("bubble_image_render_mode", mode) }
+        for side in ["user", "ai"] {
+            exerciseToggles(["bubble_\(side)_bubble_liquid_glass", "bubble_\(side)_bubble_water_glass",
+                             side == "user" ? "bubble_rounded_corners_enabled" : "bubble_ai_rounded_corners_enabled"])
+            color("bubble_\(side)_bubble_color"); color("bubble_\(side)_text_color", hex: "#113355")
+            exerciseToggles(["bubble_\(side)_use_image"])
+            XCTAssertEqual(app.switches["operit.bubble_\(side)_bubble_water_glass"].value as? String, "0")
+            let source = app.staticTexts["operit.resource.name.bubble_\(side)_image_uri"]
+            reveal(source); XCTAssertTrue(source.label.hasSuffix(".png"))
+            XCTAssertTrue(element("operit.image.guide." + side).exists)
+            for suffix in ["crop_left", "crop_top", "crop_right", "crop_bottom", "repeat_start", "repeat_end", "repeat_y_start", "repeat_y_end", "scale"] {
+                slider("bubble_\(side)_image_" + suffix, position: suffix.hasSuffix("start") ? 0.2 : 0.75)
+            }
+            for edge in ["left", "right"] { slider(side == "user" ? "bubble_content_padding_" + edge : "bubble_ai_content_padding_" + edge) }
+            font("bubble_\(side)_")
+        }
+        choice("avatar_shape", "circle"); choice("avatar_shape", "square"); slider("avatar_corner_radius")
+        save(); screenshot("both-bubble-image-font-settings-saved")
+        for key in ["custom_user_avatar_uri", "custom_ai_avatar_uri", "bubble_user_image_uri", "bubble_ai_image_uri", "bubble_user_custom_font_path", "bubble_ai_custom_font_path"] {
+            let remove = app.buttons["operit.resource.remove." + key]; reveal(remove); remove.tap()
+            XCTAssertFalse(app.staticTexts["operit.resource.name." + key].exists)
+        }
+        save()
+    }
+
+    func testEveryInputLayoutFloatingTransparencyAndExclusiveGlass() {
+        launch(); openEditor(); tab("input")
+        for style in ["original", "classic", "agent"] {
+            choice("input_style", style)
+            exerciseToggles(["chat_input_floating", "chat_input_transparent"])
+            toggle("chat_input_liquid_glass", true); toggle("chat_input_water_glass", true)
+            XCTAssertEqual(app.switches["operit.chat_input_liquid_glass"].value as? String, "0")
+            toggle("chat_input_water_glass", false); toggle("chat_input_liquid_glass", true)
+            XCTAssertEqual(app.switches["operit.chat_input_water_glass"].value as? String, "0")
+            toggle("chat_input_liquid_glass", false)
+            save(); screenshot("input-" + style)
+        }
+        closeToRoot()
+        XCTAssertTrue(element("composer.input").exists || app.textViews.count > 0 || app.textFields.count > 0)
+    }
+
+    func testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor() {
+        launch(); openEditor(); tab("interface")
+        exerciseToggles(["status_bar_hidden"]); toggle("status_bar_hidden", false)
+        exerciseToggles(["status_bar_transparent"]); toggle("status_bar_transparent", false)
+        exerciseToggles(["use_custom_status_bar_color"]); color("custom_status_bar_color")
+        exerciseToggles(["toolbar_transparent"]); toggle("toolbar_transparent", false)
+        exerciseToggles(["use_custom_app_bar_color"]); color("custom_app_bar_color")
+        exerciseToggles(["chat_header_transparent", "chat_header_overlay_mode"])
+        toggle("chat_header_transparent", false)
+        exerciseToggles(["force_app_bar_content_color_enabled"])
+        for mode in ["light", "dark"] { choice("app_bar_content_color_mode", mode) }
+        color("chat_header_history_icon_color")
+        exerciseToggles(["navigation_drawer_water_glass", "navigation_drawer_button_liquid_glass",
+                         "use_custom_navigation_drawer_background_color"])
+        color("custom_navigation_drawer_background_color")
+        exerciseToggles(["use_custom_navigation_drawer_accent_color"]); color("custom_navigation_drawer_accent_color")
+        save(); closeToRoot(); screenshot("interface-applied-real-chat")
+        app.buttons["root.sidebar.open"].tap(); screenshot("interface-applied-real-drawer")
+    }
+
+    func testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop() {
+        launch()
+        // Explicit DEBUG entry, not the system photo/file picker. Uses the real cropper.
+        let avatarCrop = app.buttons["theme.coverage.avatar.crop"]
+        XCTAssertTrue(avatarCrop.waitForExistence(timeout: 5)); avatarCrop.tap()
+        XCTAssertTrue(app.navigationBars["裁剪头像"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sliders.count, 3)
+        app.sliders.element(boundBy: 0).adjust(toNormalizedSliderPosition: 0.25)
+        app.sliders.element(boundBy: 1).adjust(toNormalizedSliderPosition: 0.4)
+        app.sliders.element(boundBy: 2).adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["使用裁剪结果"].tap()
+        XCTAssertTrue(app.staticTexts["owned-square-decoded"].waitForExistence(timeout: 8))
+        openEditor(); toggle("use_system_theme", false)
+        app.buttons["operit.theme.close"].tap()
+        XCTAssertTrue(app.alerts.buttons["operit.theme.leave.cancel"].waitForExistence(timeout: 5))
+        app.alerts.buttons["operit.theme.leave.cancel"].tap()
+        app.buttons["operit.theme.draft"].tap()
+        XCTAssertTrue(app.staticTexts["草稿已保存在本机，尚未应用"].waitForExistence(timeout: 5))
+        app.buttons["operit.theme.close"].tap(); app.alerts.buttons["operit.theme.leave.discard"].tap()
+        openEditor(fromRoot: false)
+        XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
+        save(); toggle("use_system_theme", true)
+        app.buttons["operit.theme.close"].tap(); app.alerts.buttons["operit.theme.leave.save"].tap()
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
+        openEditor(fromRoot: false)
+        XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "1")
+        // Target picker has a unique label even though it is outside the editable ID files.
+        let target = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "主题目标")).firstMatch
+        XCTAssertTrue(target.exists); target.tap()
+        let persona = app.buttons["人设：主题验收人设"]
+        XCTAssertTrue(persona.waitForExistence(timeout: 5)); persona.tap()
+        toggle("use_system_theme", false); save()
+        target.tap(); app.buttons["默认主题（本账户）"].tap()
+        XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "1")
+        toggle("use_custom_colors", true); color("custom_primary_color")
+        app.buttons["operit.theme.reset"].tap()
+        XCTAssertTrue(app.staticTexts["重置将在保存后生效"].exists)
+        XCTAssertEqual(app.switches["operit.use_custom_colors"].value as? String, "0")
+        save(); screenshot("reset-saved-default-target")
+    }
+}
