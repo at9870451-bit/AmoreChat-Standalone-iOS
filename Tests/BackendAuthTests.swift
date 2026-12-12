@@ -11,11 +11,12 @@ final class AuthFixture: @unchecked Sendable {
     var route: (URLRequest) -> Reply = { _ in .offline }
     var requests: [URLRequest] { lock.lock(); defer { lock.unlock() }; return log }
     func receive(_ request: URLRequest, via connection: AuthFixtureURLProtocol) {
-        lock.lock(); log.append(request); lock.unlock()
         let reply = route(request)
-        if case .hold = reply {
-            lock.lock(); held[request.url!.path] = connection; lock.unlock()
-        } else { connection.deliver(reply) }
+        lock.lock()
+        if case .hold = reply { held[request.url!.path] = connection }
+        log.append(request)
+        lock.unlock()
+        if case .hold = reply {} else { connection.deliver(reply) }
     }
     func release(_ path: String, _ reply: Reply) {
         lock.lock(); let connection = held.removeValue(forKey: path); lock.unlock()

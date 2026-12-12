@@ -70,13 +70,15 @@ final class ColorFieldFocusTests: XCTestCase {
             XCTAssertTrue(field.isFirstResponder, "Exercise native focus before confirmation")
             field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
             field.insertText(typed)
+            field.sendActions(for: .editingChanged)
             try await settle(host)
             XCTAssertEqual(field.text, typed, "Typing must reach the real field before native submit")
 
             let writesBefore = model.writes
-            let delegate = try XCTUnwrap(field.delegate, "The real SwiftUI text field must own its native delegate")
-            let accepted = delegate.textFieldShouldReturn?(field)
-            XCTAssertNotNil(accepted, "Invoke the real text field's Done/submit callback")
+            XCTAssertTrue(window.isKeyWindow, "Submit from the actual key scene window")
+            let delegate = try XCTUnwrap(field.delegate)
+            XCTAssertEqual(delegate.textFieldShouldReturn?(field), false,
+                           "The shipping Done handler owns submission and dismissal")
             try await settle(host, passes: 20)
             XCTAssertFalse(field.isFirstResponder, "The original UIKit responder must resign")
             XCTAssertFalse(fields(in: host.view).contains(where: { $0.isFirstResponder }),
