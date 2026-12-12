@@ -46,7 +46,7 @@ struct OperitSlider: View {
             HStack { Text(title); Spacer(); Text(values.bounded(key, range), format: .number.precision(.fractionLength(0...2))).foregroundStyle(.secondary) }
             Slider(value: Binding(get: { values.bounded(key, range) }, set: { values.floats[key] = $0 }), in: range, step: step)
                 .accessibilityIdentifier("operit.slider." + key)
-        }.accessibilityIdentifier(key == "use_system_theme" ? "operit.theme.system" : "operit." + key)
+        }
     }
 }
 struct OperitColorField: View {

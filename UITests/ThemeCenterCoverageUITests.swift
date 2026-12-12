@@ -34,16 +34,26 @@ final class ThemeCenterCoverageUITests: XCTestCase {
             $0.isHittable && $0.identifier != "transcript.scroll" && $0.frame.height > 150
         }) ?? app.scrollViews.firstMatch
     }
+    private func move(_ scroll: XCUIElement, up: Bool) {
+        // Start inside the padded edge, away from native preview text/video views.
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: up ? 0.82 : 0.2))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: up ? 0.2 : 0.82))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+    private func textValue(_ field: XCUIElement) -> String {
+        let value = field.value as? String ?? ""
+        return value == field.placeholderValue ? "" : value
+    }
     private func reveal(_ item: XCUIElement) {
         for attempt in 0..<24 {
             let scroll = contentScroll
             let frame = scroll.frame
             if item.exists && item.isHittable && item.frame.midY > frame.minY + 12 && item.frame.midY < frame.maxY - 12 { return }
-            if item.exists && item.frame.midY < frame.minY + 12 { scroll.swipeDown() }
-            else if item.exists && item.frame.midY > frame.maxY - 12 { scroll.swipeUp() }
-            else if attempt < 12 { scroll.swipeUp() } else { scroll.swipeDown() }
+            if item.exists && item.frame.midY < frame.minY + 12 { move(scroll, up: false) }
+            else if item.exists && item.frame.midY > frame.maxY - 12 { move(scroll, up: true) }
+            else if attempt < 12 { move(scroll, up: true) } else { move(scroll, up: false) }
         }
-        let tree = XCTAttachment(string: app.debugDescription); tree.name = "unreachable-control-" + item.identifier; tree.lifetime = .keepAlways; add(tree)
+        let tree = XCTAttachment(string: app.debugDescription); tree.name = "unreachable-control"; tree.lifetime = .keepAlways; add(tree)
         XCTFail("Missing or unreachable: \(item)")
     }
     private func tab(_ key: String) {
@@ -82,7 +92,7 @@ final class ThemeCenterCoverageUITests: XCTestCase {
     }
     private func replace(_ field: XCUIElement, _ text: String) {
         reveal(field); field.tap()
-        let previous = field.value as? String ?? ""
+        let previous = textValue(field)
         if !previous.isEmpty { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count)) }
         field.typeText(text)
     }
@@ -127,7 +137,7 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         color("custom_primary_color"); color("custom_secondary_color", hex: "#CC663380")
         for value in ["auto", "light", "dark"] { choice("on_color_mode", value) }
         app.buttons["operit.hex.auto.custom_primary_color"].tap()
-        XCTAssertEqual(app.textFields["operit.hex.custom_primary_color"].value as? String, "")
+        XCTAssertEqual(textValue(app.textFields["operit.hex.custom_primary_color"]), "")
         color("custom_primary_color", hex: "#112233")
         font(""); slider("font_scale")
         save(); screenshot("basic-saved-font-file")

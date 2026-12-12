@@ -27,15 +27,25 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: item)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed)
     }
+    private func move(_ scroll: XCUIElement, up: Bool) {
+        // Start inside the padded edge, away from native preview text/video views.
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: up ? 0.82 : 0.2))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: up ? 0.2 : 0.82))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+    private func textValue(_ field: XCUIElement) -> String {
+        let value = field.value as? String ?? ""
+        return value == field.placeholderValue ? "" : value
+    }
     private func reveal(_ item: XCUIElement) {
         let scroll = app.scrollViews["operit.theme.content"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
         for attempt in 0..<22 {
             if item.exists && item.isHittable && item.frame.midY > scroll.frame.minY + 12
                 && item.frame.midY < scroll.frame.maxY - 12 { return }
-            if item.exists && item.frame.midY < scroll.frame.minY + 12 { scroll.swipeDown() }
-            else if item.exists && item.frame.midY > scroll.frame.maxY - 12 { scroll.swipeUp() }
-            else if attempt < 11 { scroll.swipeUp() } else { scroll.swipeDown() }
+            if item.exists && item.frame.midY < scroll.frame.minY + 12 { move(scroll, up: false) }
+            else if item.exists && item.frame.midY > scroll.frame.maxY - 12 { move(scroll, up: true) }
+            else if attempt < 11 { move(scroll, up: true) } else { move(scroll, up: false) }
         }
         record("unreachable-" + item.identifier); XCTFail("Unreachable theme control: \(item.identifier)")
     }
@@ -50,7 +60,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
     }
     private func replace(_ field: XCUIElement, with text: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap()
-        let previous = field.value as? String ?? ""
+        let previous = textValue(field)
         if field.elementType == .textView && !previous.isEmpty {
             // Native edit menu avoids unsupported desktop command-key events on iOS.
             field.press(forDuration: 1.1)
@@ -151,7 +161,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         XCTAssertEqual(hex.value as? String, "#33AA77FF")
         XCTAssertEqual(primary(in: try readDocument())?.int64Value, Int64(Int32(bitPattern: 0xFF33AA77)))
         let automatic = app.buttons["operit.hex.auto.custom_primary_color"]
-        reveal(automatic); automatic.tap(); XCTAssertEqual(hex.value as? String, "")
+        reveal(automatic); automatic.tap(); XCTAssertEqual(textValue(hex), "")
         XCTAssertNil(primary(in: try readDocument()))
         color("#3A7")
         let picker = app.descendants(matching: .any).matching(identifier: "operit.color.custom_primary_color").firstMatch
@@ -206,7 +216,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         XCTAssertNotEqual(chosen, "#33AA77FF")
         let recent = app.buttons["operit.color.recent.custom_primary_color." + chosen]
         reveal(recent); XCTAssertTrue(recent.exists)
-        automatic.tap(); XCTAssertEqual(hex.value as? String, "")
+        automatic.tap(); XCTAssertEqual(textValue(hex), "")
         reveal(recent); recent.tap(); XCTAssertEqual(hex.value as? String, chosen)
         XCTAssertNotNil(primary(in: try readDocument()))
     }

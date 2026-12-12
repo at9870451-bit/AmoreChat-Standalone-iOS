@@ -75,6 +75,7 @@ struct OperitThemePreview: View {
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).stroke(.secondary.opacity(0.15)) }
             .environment(\.colorScheme, c.operit?.appearance == .dark ? .dark : .light)
+            .allowsHitTesting(false)
             .accessibilityIdentifier("operit.theme.preview")
     }
 

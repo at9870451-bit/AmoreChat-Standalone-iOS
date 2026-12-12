@@ -6,7 +6,7 @@ import Observation
 @testable import AmoreChatStandalone
 
 @MainActor final class ThemeVideoPlaybackTests: XCTestCase {
-    @Observable private final class PlaybackState {
+    @Observable final class PlaybackState {
         var values: OperitThemeValues
         var phase: ScenePhase = .active
         var reduceMotion = false
