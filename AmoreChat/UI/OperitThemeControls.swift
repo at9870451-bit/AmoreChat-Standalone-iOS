@@ -70,6 +70,7 @@ struct OperitColorField: View {
                     .font(.system(.footnote, design: .monospaced))
                     .accessibilityIdentifier("operit.hex." + key)
                 Button("确认") {
+                    dismissHexKeyboard()
                     if ThemeProtocol.validColor(hex) { values.setHex(hex, key) }
                     else if hex.count == 4, hex.first == "#" {
                         let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()

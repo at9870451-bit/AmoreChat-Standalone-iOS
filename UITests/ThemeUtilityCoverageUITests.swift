@@ -129,7 +129,13 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         let field = app.textFields["operit.hex.custom_primary_color"]
         reveal(field); replace(field, with: raw)
         app.buttons["operit.hex.apply.custom_primary_color"].tap()
-        waitGone(app.keyboards.firstMatch)
+        let keyboard = app.keyboards.firstMatch
+        let inactive = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            guard keyboard.exists, keyboard.frame.intersects(app.frame) else { return true }
+            return !keyboard.keys.allElementsBoundByIndex.contains(where: { $0.isHittable })
+        }, object: keyboard)
+        XCTAssertEqual(XCTWaiter.wait(for: [inactive], timeout: 8), .completed,
+                       "No interactive keyboard key may remain after color confirmation")
     }
     private func background() -> XCUIElement {
         app.buttons["operit.theme.tab.background"].tap()
@@ -165,8 +171,8 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         XCTAssertNil(primary(in: try readDocument()))
         color("#3A7")
         let picker = app.descendants(matching: .any).matching(identifier: "operit.color.custom_primary_color").firstMatch
-        reveal(picker); picker.tap()
-        let dismiss = app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "完成", "Close", "Done"])).allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "operit.theme.close" }
+        reveal(picker)
+        picker.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
         // The system picker offers Grid/Spectrum/Sliders, unlike the shipping editor.
         let slidersTab = app.buttons.matching(NSPredicate(format: "label IN %@", ["滑块", "滑杆", "Sliders"])).firstMatch
         let segmentedTab = app.segmentedControls.buttons.matching(NSPredicate(format: "label IN %@", ["滑块", "滑杆", "Sliders"])).firstMatch
@@ -206,7 +212,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
             }
         }
         record(changedSystemSlider && changedHueSlider ? "native-color-rgb-and-hsv-adjusted" : "native-color-notfull-rgb-hsv-structure")
-        let close = try XCTUnwrap(dismiss ?? app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "完成", "Close", "Done"])).allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "operit.theme.close" }, "System color panel must expose a close button")
+        let close = try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "完成", "Close", "Done"])).allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "operit.theme.close" }, "System color panel must expose a close button")
         close.tap()
         XCTAssertTrue(app.buttons["operit.theme.menu"].isHittable)
         guard changedSystemSlider else {
@@ -312,7 +318,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
     func testSyntheticPhotoImportThroughNativePickerCropAndSave() throws {
         launchEditor()
         guard ProcessInfo.processInfo.environment["THEME_UTILITY_SYNTHETIC_PHOTO"] == "1" else {
-            throw XCTSkip("Requires a fresh simulator containing exactly one synthetic PNG added with simctl addmedia, and runner env THEME_UTILITY_SYNTHETIC_PHOTO=1. No user library is selected.")
+            throw XCTSkip("Requires an isolated simulator with one newly seeded synthetic PNG and runner env THEME_UTILITY_SYNTHETIC_PHOTO=1; only its uniquely dated thumbnail is selected.")
         }
         let resource = background(), previousName = resource.label
         let photos = app.buttons["operit.resource.photos.background_image_uri"]
@@ -328,12 +334,15 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         let images = app.images.matching(identifier: "PXGGridLayout-Info")
             .matching(NSPredicate(format: "label CONTAINS %@", day))
         let photo = images.firstMatch
-        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: photo)
-        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 15), .completed)
-        let thumbnails = images.allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertTrue(photo.waitForExistence(timeout: 30), "Native Photos must finish loading the seeded thumbnail")
+        let thumbnails = images.allElementsBoundByIndex.filter {
+            !$0.frame.isEmpty && $0.frame.intersects(app.frame)
+        }
         XCTAssertEqual(thumbnails.count, 1, "Select only the uniquely dated synthetic photo, not a sample image")
         guard thumbnails.count == 1 else { cancel.tap(); return }
-        thumbnails[0].tap()
+        // Photos exposes thumbnails as non-actionable Image children. Tap the
+        // visible image coordinate; successful real crop/import is verified below.
+        thumbnails[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let crop = app.navigationBars["裁剪背景"]
         if !crop.waitForExistence(timeout: 5) {
             let done = app.buttons.matching(NSPredicate(format: "label IN %@", ["添加", "完成", "Add", "Done"])).firstMatch

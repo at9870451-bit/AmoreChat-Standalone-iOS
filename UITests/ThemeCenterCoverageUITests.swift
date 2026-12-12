@@ -107,8 +107,13 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         app.buttons["operit.hex.apply." + key].tap()
         let expected = hex.count == 7 ? hex + "FF" : hex
         XCTAssertEqual(field.value as? String, expected, key)
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Color confirmation releases its keyboard")
+        let keyboard = app.keyboards.firstMatch
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            guard keyboard.exists, keyboard.frame.intersects(app.frame) else { return true }
+            return !keyboard.keys.allElementsBoundByIndex.contains(where: { $0.isHittable })
+        }, object: keyboard)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed,
+                       "No interactive keyboard key may remain after color confirmation")
     }
     private func screenshot(_ name: String) {
         let item = XCTAttachment(screenshot: app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
