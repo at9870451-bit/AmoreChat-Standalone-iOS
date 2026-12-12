@@ -72,6 +72,7 @@ struct OperitImageCropper: View {
         VStack(alignment: .leading) {
             HStack { Text(title); Spacer(); Text(value.wrappedValue, format: .number.precision(.fractionLength(2))) }
             Slider(value: value, in: range)
+                .accessibilityIdentifier("operit.crop." + title)
         }
     }
 }

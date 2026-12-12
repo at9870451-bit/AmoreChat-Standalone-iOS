@@ -27,21 +27,24 @@ final class ThemeCenterCoverageUITests: XCTestCase {
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
-    /// Pick the largest vertical viewport, not the horizontal tab/recent-color strip.
     private var contentScroll: XCUIElement {
-        app.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? app.scrollViews.firstMatch
+        let editor = app.scrollViews["operit.theme.content"]
+        if editor.exists { return editor }
+        return app.scrollViews.allElementsBoundByIndex.first(where: {
+            $0.isHittable && $0.identifier != "transcript.scroll" && $0.frame.height > 150
+        }) ?? app.scrollViews.firstMatch
     }
     private func reveal(_ item: XCUIElement) {
-        if item.exists && item.isHittable { return }
-        for _ in 0..<22 {
-            if item.exists && item.isHittable { return }
-            contentScroll.swipeUp(velocity: .fast)
+        for attempt in 0..<24 {
+            let scroll = contentScroll
+            let frame = scroll.frame
+            if item.exists && item.isHittable && item.frame.midY > frame.minY + 12 && item.frame.midY < frame.maxY - 12 { return }
+            if item.exists && item.frame.midY < frame.minY + 12 { scroll.swipeDown() }
+            else if item.exists && item.frame.midY > frame.maxY - 12 { scroll.swipeUp() }
+            else if attempt < 12 { scroll.swipeUp() } else { scroll.swipeDown() }
         }
-        for _ in 0..<22 {
-            if item.exists && item.isHittable { return }
-            contentScroll.swipeDown(velocity: .fast)
-        }
-        XCTAssertTrue(item.exists && item.isHittable, "Missing or unreachable: \(item)")
+        let tree = XCTAttachment(string: app.debugDescription); tree.name = "unreachable-control-" + item.identifier; tree.lifetime = .keepAlways; add(tree)
+        XCTFail("Missing or unreachable: \(item)")
     }
     private func tab(_ key: String) {
         let button = app.buttons["operit.theme.tab." + key]
@@ -56,7 +59,11 @@ final class ThemeCenterCoverageUITests: XCTestCase {
     private func toggle(_ key: String, _ enabled: Bool) {
         let id = key == "use_system_theme" ? "operit.theme.system" : "operit." + key
         let item = app.switches[id]; reveal(item)
-        if (item.value as? String == "1") != enabled { item.tap() }
+        if (item.value as? String == "1") != enabled {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: item)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 4), .completed, key)
         XCTAssertEqual(item.value as? String, enabled ? "1" : "0", key)
     }
     private func exerciseToggles(_ keys: [String]) {
@@ -85,14 +92,17 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         app.buttons["operit.hex.apply." + key].tap()
         let expected = hex.count == 7 ? hex + "FF" : hex
         XCTAssertEqual(field.value as? String, expected, key)
-        // A tap on the section header dismisses the keyboard without changing settings.
-        app.navigationBars["主题中心"].tap()
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Color confirmation releases its keyboard")
     }
     private func screenshot(_ name: String) {
         let item = XCTAttachment(screenshot: app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
     }
     private func save() {
-        app.buttons["operit.theme.apply"].tap()
+        let button = app.buttons["operit.theme.apply"]
+        let previous = button.value as? String ?? ""
+        button.tap()
+        let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@ AND value != %@", "完成", previous), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 8), .completed)
         XCTAssertTrue(app.staticTexts["主题已保存并应用"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["主题本机文件不可用或路径不安全。"].exists)
     }
@@ -134,9 +144,9 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         let recrop = app.buttons["operit.resource.crop.background_image_uri"]
         reveal(recrop); recrop.tap()
         XCTAssertTrue(app.navigationBars["裁剪背景"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.sliders.count, 4)
-        app.sliders.element(boundBy: 0).adjust(toNormalizedSliderPosition: 0.2)
-        app.sliders.element(boundBy: 2).adjust(toNormalizedSliderPosition: 0.2)
+        for name in ["左边界", "右边界", "上边界", "下边界"] { XCTAssertTrue(app.sliders["operit.crop." + name].exists) }
+        app.sliders["operit.crop.左边界"].adjust(toNormalizedSliderPosition: 0.2)
+        app.sliders["operit.crop.上边界"].adjust(toNormalizedSliderPosition: 0.2)
         screenshot("background-real-crop")
         app.buttons["使用裁剪结果"].tap()
         XCTAssertTrue(app.buttons["operit.resource.crop.background_image_uri"].waitForExistence(timeout: 5))
@@ -237,7 +247,18 @@ final class ThemeCenterCoverageUITests: XCTestCase {
             save(); screenshot("input-" + style)
         }
         closeToRoot()
-        XCTAssertTrue(element("composer.input").exists || app.textViews.count > 0 || app.textFields.count > 0)
+        let input = element("composer.agent.message")
+        XCTAssertTrue(input.waitForExistence(timeout: 8)); input.tap(); input.typeText("键盘与多行输入验收\n第二行消息")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let thinking = app.buttons["composer.agent.mode.thinking"], search = app.buttons["composer.agent.mode.search"]
+        let send = app.buttons["composer.agent.send"], attach = app.buttons["composer.agent.attach.toggle"]
+        for control in [thinking, search, send, attach] { XCTAssertTrue(control.exists && control.isHittable) }
+        XCTAssertLessThan(input.frame.maxY, thinking.frame.minY + 2)
+        XCTAssertLessThan(thinking.frame.maxY, send.frame.minY + 2)
+        XCTAssertEqual(attach.frame.midY, send.frame.midY, accuracy: 3)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 2)
+        screenshot("agent-real-keyboard-all-controls-visible")
     }
 
     func testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor() {
@@ -266,23 +287,23 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         let avatarCrop = app.buttons["theme.coverage.avatar.crop"]
         XCTAssertTrue(avatarCrop.waitForExistence(timeout: 5)); avatarCrop.tap()
         XCTAssertTrue(app.navigationBars["裁剪头像"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.sliders.count, 3)
-        app.sliders.element(boundBy: 0).adjust(toNormalizedSliderPosition: 0.25)
-        app.sliders.element(boundBy: 1).adjust(toNormalizedSliderPosition: 0.4)
-        app.sliders.element(boundBy: 2).adjust(toNormalizedSliderPosition: 0.5)
+        for name in ["横向位置", "纵向位置", "缩放"] { XCTAssertTrue(app.sliders["operit.crop." + name].exists) }
+        app.sliders["operit.crop.横向位置"].adjust(toNormalizedSliderPosition: 0.25)
+        app.sliders["operit.crop.纵向位置"].adjust(toNormalizedSliderPosition: 0.4)
+        app.sliders["operit.crop.缩放"].adjust(toNormalizedSliderPosition: 0.5)
         app.buttons["使用裁剪结果"].tap()
         XCTAssertTrue(app.staticTexts["owned-square-decoded"].waitForExistence(timeout: 8))
         openEditor(); toggle("use_system_theme", false)
         app.buttons["operit.theme.close"].tap()
-        XCTAssertTrue(app.alerts.buttons["operit.theme.leave.cancel"].waitForExistence(timeout: 5))
-        app.alerts.buttons["operit.theme.leave.cancel"].tap()
+        XCTAssertTrue(app.alerts["有未保存的主题更改"].buttons.matching(identifier: "operit.theme.leave.cancel").firstMatch.waitForExistence(timeout: 5))
+        app.alerts["有未保存的主题更改"].buttons.matching(identifier: "operit.theme.leave.cancel").firstMatch.tap()
         app.buttons["operit.theme.draft"].tap()
         XCTAssertTrue(app.staticTexts["草稿已保存在本机，尚未应用"].waitForExistence(timeout: 5))
-        app.buttons["operit.theme.close"].tap(); app.alerts.buttons["operit.theme.leave.discard"].tap()
+        app.buttons["operit.theme.close"].tap(); app.alerts["有未保存的主题更改"].buttons.matching(identifier: "operit.theme.leave.discard").firstMatch.tap()
         openEditor(fromRoot: false)
         XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
         save(); toggle("use_system_theme", true)
-        app.buttons["operit.theme.close"].tap(); app.alerts.buttons["operit.theme.leave.save"].tap()
+        app.buttons["operit.theme.close"].tap(); app.alerts["有未保存的主题更改"].buttons.matching(identifier: "operit.theme.leave.save").firstMatch.tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
         openEditor(fromRoot: false)
         XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "1")
