@@ -19,6 +19,11 @@ struct AmoreChatStandaloneApp: App {
                 .overlay {
                     #if DEBUG
                     if ThemeCoverageUITestFixture.enabled { ThemeCoverageUITestControls() }
+                    if DrawerBackgroundUITestFixture.enabled {
+                        DrawerBackgroundWindowProbe()
+                            .frame(width: 2, height: 2)
+                            .allowsHitTesting(false)
+                    }
                     #endif
                 }
                 .task {

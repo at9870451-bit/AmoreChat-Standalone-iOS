@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import SwiftUI
 import UIKit
 
 /// Synthetic data for the normal RootView, never a replacement presentation.
@@ -93,6 +94,46 @@ import UIKit
                 color.setFill()
                 context.fill(CGRect(x: 0, y: CGFloat(y), width: 240, height: 6))
             }
+        }
+    }
+}
+
+/// Read-only UIKit geometry for this isolated screenshot test. It paints nothing,
+/// never changes layout/state, and does not derive values from the drawer transform.
+@MainActor struct DrawerBackgroundWindowProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.publishMetrics() }
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            isAccessibilityElement = true
+            accessibilityIdentifier = "drawer.background.windowMetrics"
+            accessibilityLabel = "Measured window safe area"
+            accessibilityTraits = .staticText
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            publishMetrics()
+            DispatchQueue.main.async { [weak self] in self?.publishMetrics() }
+        }
+        override func layoutSubviews() { super.layoutSubviews(); publishMetrics() }
+        override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); publishMetrics() }
+
+        func publishMetrics() {
+            guard let window, let manager = window.windowScene?.statusBarManager else { return }
+            let bounds = window.bounds, safe = window.safeAreaInsets
+            let status = window.convert(manager.statusBarFrame, from: nil)
+            let metrics: [String: Any] = [
+                "x": bounds.minX, "y": bounds.minY, "width": bounds.width, "height": bounds.height,
+                "safeTop": safe.top, "safeBottom": safe.bottom,
+                "statusHeight": status.height, "statusHidden": manager.isStatusBarHidden
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: metrics, options: .sortedKeys),
+               let text = String(data: data, encoding: .utf8) { accessibilityValue = text }
         }
     }
 }
