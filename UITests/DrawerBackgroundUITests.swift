@@ -49,20 +49,35 @@ final class DrawerBackgroundUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), "The real transcript must contain the two-message fixture")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
 
-        let status = app.statusBars.firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 5), "Visible system status bar is part of this regression")
-        let statusFrame = status.frame
+        // iOS 26 does not consistently expose SpringBoard's status-bar node
+        // through an app query. Read actual UIWindow/UIStatusBarManager geometry
+        // from the transparent, two-flag DEBUG probe instead of guessing an inset.
+        let probe = app.descendants(matching: .any).matching(identifier: "drawer.background.windowMetrics").firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5))
+        wait("Window geometry is available") { (probe.value as? String)?.contains("safeTop") == true }
+        let raw = try XCTUnwrap(probe.value as? String)
+        let metrics = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
         let screen = app.frame
-        XCTAssertGreaterThan(statusFrame.height, 15)
+        let safeTop = try XCTUnwrap(metrics["safeTop"] as? NSNumber).doubleValue
+        let statusHeight = try XCTUnwrap(metrics["statusHeight"] as? NSNumber).doubleValue
+        XCTAssertFalse(try XCTUnwrap(metrics["statusHidden"] as? Bool), "Status bar must remain visible")
+        XCTAssertGreaterThan(statusHeight, 15)
+        XCTAssertGreaterThan(safeTop, 15)
+        XCTAssertEqual(try XCTUnwrap(metrics["width"] as? NSNumber).doubleValue, screen.width, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(metrics["height"] as? NSNumber).doubleValue, screen.height, accuracy: 1)
+        let statusFrame = CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: safeTop)
+        let metricAttachment = XCTAttachment(string: raw)
+        metricAttachment.name = "window-metrics-" + appearance
+        metricAttachment.lifetime = .keepAlways; add(metricAttachment)
         XCTAssertEqual(screen.minY, 0, accuracy: 1)
         XCTAssertEqual(screen.minX, 0, accuracy: 1)
         assertBelowStatus(header, status: statusFrame)
         assertBelowStatus(title, status: statusFrame)
 
-        // App/screenshot points have a top-left origin. A narrow strip around
-        // x≈10, y≈12 avoids the time, status glyphs and the central island/notch.
-        // Sampling multiple stripe rows distinguishes an image from a solid fill.
-        let top = CGRect(x: screen.minX + 9, y: screen.minY + 12, width: 5,
+        // The quarter-width strip avoids the physical rounded-corner mask,
+        // the time glyphs, and the central island. Several image bands distinguish
+        // a wallpaper from a solid fill; points and screenshot both start at top-left.
+        let top = CGRect(x: screen.minX + screen.width * 0.25, y: screen.minY + 12, width: 5,
                          height: min(20, statusFrame.maxY - screen.minY - 14))
         XCTAssertGreaterThan(top.height, 0)
         XCTAssertLessThan(top.maxY, statusFrame.maxY)
