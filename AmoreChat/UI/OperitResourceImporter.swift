@@ -39,8 +39,10 @@ import CoreText
             var pixels = [UInt8](repeating: 0, count: w * h * 4)
             let success = pixels.withUnsafeMutableBytes { buffer -> Bool in
                 guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                    bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-                context.translateBy(x: 0, y: CGFloat(h)); context.scaleBy(x: 1, y: -1)
+                    bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                // Scan explicit RGBA bytes in the CGImage's top-to-bottom row order.
+                // A UIKit-style flip here would swap the top and bottom marker borders.
                 context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
             }
             guard success else { throw ThemeLocalError.invalidImage }

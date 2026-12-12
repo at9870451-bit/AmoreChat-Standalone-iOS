@@ -117,6 +117,8 @@ import AVFoundation
         XCTAssertTrue(result.ninePatch)
         XCTAssertEqual(result.numbers["repeat_start"] ?? -1, 0.25, accuracy: 0.001)
         XCTAssertEqual(result.numbers["repeat_end"] ?? -1, 0.75, accuracy: 0.001)
+        XCTAssertEqual(result.numbers["repeat_y_start"] ?? -1, 0.25, accuracy: 0.001)
+        XCTAssertEqual(result.numbers["repeat_y_end"] ?? -1, 0.75, accuracy: 0.001)
         let url = try XCTUnwrap(ThemeManager.shared.ownedURL(result.reference))
         let image = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
         XCTAssertEqual(image.width, 32); XCTAssertEqual(image.height, 32)
@@ -142,6 +144,46 @@ import AVFoundation
             baseline.strings["bubble_image_render_mode"] = "tiled_nine_slice"
             XCTAssertNotEqual(before, try draw(baseline, side), "tiled \(side)")
         }
+    }
+
+    func testNinePatchAsymmetricMarkersUseTopAndLeftPNGCoordinates() throws {
+        defer { discardResources() }
+        // Non-square PNG with off-centre spans and different bottom/right padding marks.
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        format.preferredRange = .standard
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 34, height: 26), format: format).pngData { context in
+            UIColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1).setFill()
+            context.fill(CGRect(x: 1, y: 1, width: 32, height: 24))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 5, y: 0, width: 8, height: 1))     // x = 5...12
+            context.fill(CGRect(x: 0, y: 10, width: 1, height: 9))    // y = 10...18
+            context.fill(CGRect(x: 21, y: 25, width: 8, height: 1))   // padding, not stretch
+            context.fill(CGRect(x: 33, y: 3, width: 1, height: 4))
+        }
+        let nine = try OperitResourceImporter.importData(data, filename: "asymmetric.9.png", key: "bubble_user_image_uri")
+        references.insert(nine.reference)
+        XCTAssertTrue(nine.ninePatch)
+        XCTAssertEqual(nine.numbers["repeat_start"] ?? -1, 0.125, accuracy: 0.001)
+        XCTAssertEqual(nine.numbers["repeat_end"] ?? -1, 0.375, accuracy: 0.001)
+        XCTAssertEqual(nine.numbers["repeat_y_start"] ?? -1, 0.375, accuracy: 0.001)
+        XCTAssertEqual(nine.numbers["repeat_y_end"] ?? -1, 0.75, accuracy: 0.001)
+        XCTAssertEqual(nine.numbers["scale"], 1)
+        let nineURL = try XCTUnwrap(ThemeManager.shared.ownedURL(nine.reference))
+        let stripped = try XCTUnwrap(UIImage(contentsOfFile: nineURL.path)?.cgImage)
+        XCTAssertEqual(stripped.width, 32); XCTAssertEqual(stripped.height, 24)
+        let source = try XCTUnwrap(UIImage(data: data)?.cgImage)
+        let content = try XCTUnwrap(source.cropping(to: CGRect(x: 1, y: 1, width: 32, height: 24)))
+        XCTAssertEqual(try pixels(UIImage(cgImage: stripped)), try pixels(UIImage(cgImage: content)))
+
+        // The same bytes imported as an ordinary PNG retain all border pixels.
+        let plain = try OperitResourceImporter.importData(data, filename: "asymmetric.png", key: "bubble_user_image_uri")
+        references.insert(plain.reference)
+        XCTAssertFalse(plain.ninePatch)
+        XCTAssertTrue(plain.numbers.isEmpty)
+        let plainURL = try XCTUnwrap(ThemeManager.shared.ownedURL(plain.reference))
+        let unstripped = try XCTUnwrap(UIImage(contentsOfFile: plainURL.path)?.cgImage)
+        XCTAssertEqual(unstripped.width, 34); XCTAssertEqual(unstripped.height, 26)
+        XCTAssertEqual(try pixels(UIImage(cgImage: unstripped)), try pixels(UIImage(cgImage: source)))
     }
 
     func testOwnedVideoReallyDecodesFrameAndPersistsReference() async throws {
