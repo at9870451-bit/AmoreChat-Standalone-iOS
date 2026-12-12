@@ -40,33 +40,6 @@ final class ColorFieldFocusTests: XCTestCase {
         (view as? UITextField).map { [$0] } ?? view.subviews.flatMap { fields(in: $0) }
     }
 
-    // SwiftUI Button need not have a UIButton backing view. Traverse its public
-    // accessibility container and activate the actual shipping button action.
-    private func element(_ identifier: String, in root: NSObject) -> NSObject? {
-        var visited = Set<ObjectIdentifier>()
-        func search(_ node: NSObject, depth: Int) -> NSObject? {
-            guard depth < 50, visited.insert(ObjectIdentifier(node)).inserted else { return nil }
-            if (node as? UIAccessibilityIdentification)?.accessibilityIdentifier == identifier { return node }
-            if let view = node as? UIView {
-                for child in view.subviews {
-                    if let result = search(child, depth: depth + 1) { return result }
-                }
-            }
-            for child in node.accessibilityElements ?? [] {
-                if let object = child as? NSObject, let result = search(object, depth: depth + 1) { return result }
-            }
-            let count = node.accessibilityElementCount()
-            if count > 0, count < 1_000 {
-                for index in 0..<count {
-                    if let child = node.accessibilityElement(at: index) as? NSObject,
-                       let result = search(child, depth: depth + 1) { return result }
-                }
-            }
-            return nil
-        }
-        return search(root, depth: 0)
-    }
-
     private func settle(_ host: UIViewController, passes: Int = 8) async throws {
         for _ in 0..<passes {
             host.view.setNeedsLayout(); host.view.layoutIfNeeded()
@@ -79,9 +52,13 @@ final class ColorFieldFocusTests: XCTestCase {
         let model = Model()
         let baseline = model.draft.document
         let host = UIHostingController(rootView: Canvas(model: model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.windowLevel = .normal + 1
         window.rootViewController = host; window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil }
+        defer { window.isHidden = true; window.rootViewController = nil; previousKey?.makeKey() }
         try await settle(host)
 
         for attempt in 0..<(repeatConfirmation ? 2 : 1) {
@@ -94,12 +71,12 @@ final class ColorFieldFocusTests: XCTestCase {
             field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
             field.insertText(typed)
             try await settle(host)
-            XCTAssertEqual(field.text, typed, "Typing must reach the real field before activating confirm")
+            XCTAssertEqual(field.text, typed, "Typing must reach the real field before native submit")
 
             let writesBefore = model.writes
-            let confirm = try XCTUnwrap(element("operit.hex.apply." + Self.colorKey, in: host.view),
-                                        "The shipping confirmation button must be exposed to accessibility")
-            XCTAssertTrue(confirm.accessibilityActivate(), "Invoke the real SwiftUI Button action")
+            let delegate = try XCTUnwrap(field.delegate, "The real SwiftUI text field must own its native delegate")
+            let accepted = delegate.textFieldShouldReturn?(field)
+            XCTAssertNotNil(accepted, "Invoke the real text field's Done/submit callback")
             try await settle(host, passes: 20)
             XCTAssertFalse(field.isFirstResponder, "The original UIKit responder must resign")
             XCTAssertFalse(fields(in: host.view).contains(where: { $0.isFirstResponder }),
@@ -116,21 +93,21 @@ final class ColorFieldFocusTests: XCTestCase {
         }
     }
 
-    func testConfirmReleasesNativeResponderAfterDraftAndPreviewRefresh() async throws {
+    func testDoneReleasesNativeResponderAfterDraftAndPreviewRefresh() async throws {
         // The second confirmation writes an identical value: dismissal must also
         // work when the color onChange callback has no new value to deliver.
         try await checkConfirmation("#336699", expected: "#336699FF", valid: true, repeatConfirmation: true)
     }
 
-    func testInvalidHEXReleasesNativeResponderWithoutChangingDraftOrText() async throws {
+    func testInvalidHEXDoneReleasesNativeResponderWithoutChangingDraftOrText() async throws {
         try await checkConfirmation("#12GG56", expected: "#12GG56", valid: false)
     }
 
-    func testEightDigitHEXKeepsTypedValueAfterConfirm() async throws {
+    func testEightDigitHEXKeepsTypedValueAfterDone() async throws {
         try await checkConfirmation("#33669980", expected: "#33669980", valid: true)
     }
 
-    func testShortHEXExpandsAndReleasesNativeResponder() async throws {
+    func testShortHEXDoneExpandsAndReleasesNativeResponder() async throws {
         try await checkConfirmation("#369", expected: "#336699FF", valid: true)
     }
 }

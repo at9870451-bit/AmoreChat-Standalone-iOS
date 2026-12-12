@@ -172,7 +172,9 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         color("#3A7")
         let picker = app.descendants(matching: .any).matching(identifier: "operit.color.custom_primary_color").firstMatch
         reveal(picker)
-        picker.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+        picker.tap()
+        let panelDone = app.buttons["operit.color.done"].firstMatch
+        XCTAssertTrue(panelDone.waitForExistence(timeout: 8), "The color button must present the actual native editor")
         // The system picker offers Grid/Spectrum/Sliders, unlike the shipping editor.
         let slidersTab = app.buttons.matching(NSPredicate(format: "label IN %@", ["滑块", "滑杆", "Sliders"])).firstMatch
         let segmentedTab = app.segmentedControls.buttons.matching(NSPredicate(format: "label IN %@", ["滑块", "滑杆", "Sliders"])).firstMatch
@@ -212,8 +214,8 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
             }
         }
         record(changedSystemSlider && changedHueSlider ? "native-color-rgb-and-hsv-adjusted" : "native-color-notfull-rgb-hsv-structure")
-        let close = try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "完成", "Close", "Done"])).allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "operit.theme.close" }, "System color panel must expose a close button")
-        close.tap()
+        panelDone.tap()
+        waitGone(panelDone)
         XCTAssertTrue(app.buttons["operit.theme.menu"].isHittable)
         guard changedSystemSlider else {
             throw XCTSkip("notfull: native ColorPicker opened/closed with structure attached; no stable RGB/HSV channel. Recent-color selection remains unverified on this runtime.")
