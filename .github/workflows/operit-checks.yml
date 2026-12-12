@@ -5,7 +5,7 @@ on:
       suites:
         description: JSON test-suite array
         required: true
-        default: '["core","theme-basic-background","theme-chat","theme-input-interface"]'
+        default: '["core","theme-basic-background","theme-chat","theme-input-interface","theme-utility"]'
         type: string
 permissions:
   contents: read
@@ -44,6 +44,11 @@ jobs:
             theme-basic-background) ARGS=(-only-testing:$U/testBasicModesColorsAndAllGlobalFontChoices -only-testing:$U/testImageBackgroundSavedResourceRecropBlurOpacityAndRemove -only-testing:$U/testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove) ;;
             theme-chat) ARGS=(-only-testing:$U/testChatDisplayFlagsReallyHideAndRestoreReasoningBody -only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape -only-testing:$U/testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop) ;;
             theme-input-interface) ARGS=(-only-testing:$U/testEveryInputLayoutFloatingTransparencyAndExclusiveGlass -only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
+            theme-utility)
+              python3 -c 'import struct,zlib,os; w=h=96; chunk=lambda k,d:struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d)&0xffffffff); raw=b"".join(b"\x00"+bytes([40,130,220,255])*w for y in range(h)); open(os.environ["RUNNER_TEMP"]+"/theme-synthetic.png","wb").write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">2I5B",w,h,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))'
+              xcrun simctl addmedia "$SIMULATOR_ID" "$RUNNER_TEMP/theme-synthetic.png"
+              export TEST_RUNNER_THEME_UTILITY_SYNTHETIC_PHOTO=1
+              ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests -only-testing:AmoreChatStandaloneTests/ThemeVideoPlaybackTests) ;;
             *) echo 'Unknown suite'; exit 2 ;;
           esac
           xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/OperitChecks" CODE_SIGNING_ALLOWED=NO "${ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/OperitChecks.xcresult" test 2>&1 | tee operit-checks.log
