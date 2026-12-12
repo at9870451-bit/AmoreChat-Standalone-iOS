@@ -92,11 +92,16 @@ final class DrawerBackgroundUITests: XCTestCase {
         let close = app.buttons["root.sidebar.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 5), "Left-edge pan must open the actual drawer")
         let search = app.buttons["sidebar.search"], settings = app.buttons["sidebar.settings"]
-        wait("Drawer controls remain visible and enabled") { search.isHittable && settings.exists && settings.isEnabled && close.isHittable }
+        // Transformed SwiftUI controls can have invalid AX activation points on
+        // iOS 26. Wait for their real frames, then prove actions with screen taps.
+        wait("Drawer controls settle inside the screen") {
+            [search, settings, close].allSatisfy { self.visibleAndEnabled($0) }
+                && close.frame.minX > screen.midX
+        }
         assertBelowStatus(search, status: statusFrame)
         assertBelowStatus(settings, status: statusFrame)
         let session = app.buttons["sidebar.session.55555555-5555-4555-8555-555555555555"]
-        XCTAssertTrue(session.exists && session.isHittable, "Only the synthetic session is shown")
+        XCTAssertTrue(visibleAndEnabled(session), "Only the synthetic session is shown on screen")
 
         // Measure the actual preview hit target, never reproduce sidebarWidth,
         // progress, scaleEffect, previewTop or any production layout formula.
@@ -111,9 +116,17 @@ final class DrawerBackgroundUITests: XCTestCase {
         assertSamePalette(closedTop, openTop, name: "status background survives opening")
         assertSamePalette(closedBlank, openBlank, name: "preview keeps the original theme colors")
 
+        // Prove the visible search action with a real screen tap. AX hittability
+        // can throw for transformed controls even when touch dispatch succeeds.
+        tapVisible(search)
+        let searchBack = app.buttons["history.search.back"]
+        XCTAssertTrue(searchBack.waitForExistence(timeout: 5), "Drawer search opens the real search page")
+        tapVisible(searchBack)
+        wait("Search returns to the open drawer") { self.visibleAndEnabled(search) && self.visibleAndEnabled(close) }
+
         // Existing tap-to-close path, followed by a real keyboard/send round trip.
-        close.tap()
-        wait("Drawer closes and restores header interaction") { !close.exists && header.isHittable }
+        tapVisible(close)
+        wait("Drawer closes and restores header interaction") { !close.exists && self.visibleAndEnabled(header) }
         assertBelowStatus(header, status: statusFrame)
         assertBelowStatus(title, status: statusFrame)
         let reclosed = try capture("drawer-background-\(appearance)-reclosed")
@@ -139,6 +152,24 @@ final class DrawerBackgroundUITests: XCTestCase {
         XCTAssertTrue(response.waitForExistence(timeout: 8), "Sending after close must reach the local backend")
         XCTAssertNotEqual(field.value as? String, prompt, "The sent draft must clear")
         XCTAssertFalse(app.staticTexts["message.failureReason"].exists)
+    }
+
+    private func visibleAndEnabled(_ element: XCUIElement) -> Bool {
+        guard element.exists, element.isEnabled else { return false }
+        let frame = element.frame
+        return frame.width > 1 && frame.height > 1
+            && frame.midX.isFinite && frame.midY.isFinite
+            && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+    private func tapVisible(_ element: XCUIElement,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        guard visibleAndEnabled(element) else {
+            XCTFail("Control has no enabled on-screen touch target: \(element.identifier)", file: file, line: line)
+            return
+        }
+        let frame = element.frame, screen = app.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - screen.minX, dy: frame.midY - screen.minY)).tap()
     }
 
     private func assertBelowStatus(_ element: XCUIElement, status: CGRect,
