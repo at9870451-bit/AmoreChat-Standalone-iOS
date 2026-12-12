@@ -55,29 +55,35 @@ struct OperitColorField: View {
     let key: String
     @Binding var values: OperitThemeValues
     @State private var hex = ""
+    @State private var showNativeColor = false
     @FocusState private var hexFocused: Bool
     @AppStorage("operit.recentColors.v1") private var recent = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ColorPicker(title, selection: Binding(get: { ThemeColor.parse(values.hex(key), fallback: .accentColor) }, set: {
-                let color = $0.hexString; values.setHex(color, key); hex = color
-                var colors = recent.split(separator: ",").map(String.init).filter { $0 != color }
-                colors.insert(color, at: 0); recent = colors.prefix(14).joined(separator: ",")
-            }), supportsOpacity: true).accessibilityIdentifier("operit.color." + key)
+            Button {
+                dismissHexKeyboard(); showNativeColor = true
+            } label: {
+                HStack {
+                    Text(title).foregroundStyle(.primary)
+                    Spacer()
+                    Circle().fill(ThemeColor.parse(values.hex(key), fallback: .accentColor))
+                        .frame(width: 28, height: 28)
+                        .overlay { Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 1) }
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("operit.color." + key)
+                .accessibilityLabel(title).accessibilityValue(values.hex(key) ?? "自动")
+                .sheet(isPresented: $showNativeColor) {
+                    OperitNativeColorPicker(title: title, selection: Binding(get: {
+                        ThemeColor.parse(values.hex(key), fallback: .accentColor)
+                    }, set: { color in rememberColor(color.hexString) }), onDone: { showNativeColor = false })
+                }
             HStack {
                 TextField("#RRGGBB / #RRGGBBAA", text: $hex).textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .focused($hexFocused)
+                    .submitLabel(.done).onSubmit(confirmHex)
                     .font(.system(.footnote, design: .monospaced))
                     .accessibilityIdentifier("operit.hex." + key)
-                Button("确认") {
-                    dismissHexKeyboard()
-                    if ThemeProtocol.validColor(hex) { values.setHex(hex, key) }
-                    else if hex.count == 4, hex.first == "#" {
-                        let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()
-                        if ThemeProtocol.validColor(expanded) { values.setHex(expanded, key); hex = expanded }
-                    }
-                    dismissHexKeyboard()
-                }.font(.footnote).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                Button("确认", action: confirmHex).font(.footnote).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .accessibilityIdentifier("operit.hex.apply." + key)
                 Button("自动") { values.ints.removeValue(forKey: key); hex = ""; dismissHexKeyboard() }.font(.footnote)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -95,6 +101,20 @@ struct OperitColorField: View {
             }
         }.onAppear { hex = values.hex(key) ?? "" }
             .onChange(of: values.ints[key]) { _, _ in hex = values.hex(key) ?? "" }
+    }
+    private func rememberColor(_ color: String) {
+        values.setHex(color, key); hex = color
+        var colors = recent.split(separator: ",").map(String.init).filter { $0 != color }
+        colors.insert(color, at: 0); recent = colors.prefix(14).joined(separator: ",")
+    }
+    private func confirmHex() {
+        dismissHexKeyboard()
+        if ThemeProtocol.validColor(hex) { values.setHex(hex, key) }
+        else if hex.count == 4, hex.first == "#" {
+            let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()
+            if ThemeProtocol.validColor(expanded) { values.setHex(expanded, key); hex = expanded }
+        }
+        dismissHexKeyboard()
     }
     private func dismissHexKeyboard() {
         hexFocused = false
