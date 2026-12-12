@@ -38,7 +38,7 @@ final class AgentComposerLayoutTests: XCTestCase {
             .environment(\.colorScheme, .light)
         }
     }
-    private struct Mounted {
+    @MainActor private struct Mounted {
         let host: UIHostingController<Canvas>
         let window: UIWindow
         let measured: Measurements

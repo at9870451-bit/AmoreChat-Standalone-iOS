@@ -345,9 +345,11 @@ struct ComposerView: View {
                 trailingActions
             }
             .frame(minHeight: 44)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer.agent.toolbar")
             .modifier(ComposerLayoutProbe(id: "toolbar", onChange: onLayoutChange))
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer.agent.layout")
     }
 
@@ -394,6 +396,7 @@ struct ComposerView: View {
             VStack(alignment: .leading, spacing: 0) { modeChips }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(elementID("modes"))
         .modifier(ComposerLayoutProbe(id: "modes", onChange: onLayoutChange))
     }
