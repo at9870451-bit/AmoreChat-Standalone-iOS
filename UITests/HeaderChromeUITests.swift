@@ -19,7 +19,7 @@ final class HeaderChromeUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             XCTContext.runActivity(named: "Header chrome – \(appearance)") { _ in
                 app = XCUIApplication()
-                app.launchArguments = ["--isolated-ui-test", "--message-layout-ui-test",
+                app.launchArguments = ["--isolated-ui-test", "--header-glass-ui-test",
                                        "-standalone.appearance", appearance,
                                        "-standalone.appLanguage", "zh-Hans",
                                        "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

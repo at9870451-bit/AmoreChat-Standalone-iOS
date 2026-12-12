@@ -18,8 +18,10 @@ struct ChatHeaderView: View {
         let config = themeConfig ?? ThemeManager.shared.config
         let nav = config.navigation
         let o = config.operit
-        let customBar = o?.booleans["use_custom_app_bar_color"] == true && o?.bool("toolbar_transparent") != true && o?.bool("chat_header_transparent") != true && o?.hex("custom_app_bar_color") != nil
-        let bg: Color = customBar ? ThemeComposerAppearance.color(nav?.bg, .clear) : .clear
+        // A theme may tint the two glass controls, never paint a full-width bar.
+        let glassTint = o?.booleans["use_custom_app_bar_color"] == true
+            && o?.bool("toolbar_transparent") != true && o?.bool("chat_header_transparent") != true
+            ? o?.hex("custom_app_bar_color") : nil
         let fg = ThemeComposerAppearance.color(nav?.fg, ChatTheme.text)
         let tint = ThemeComposerAppearance.color(config.icons?.tint, fg)
         let title = o?.string("custom_chat_title").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -35,7 +37,8 @@ struct ChatHeaderView: View {
             }
             .buttonStyle(ChatHeaderBareButtonStyle())
             .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
-            .background { if o?.bool("navigation_drawer_button_liquid_glass") == true { OperitGlass(water: false, radius: 22) } }
+            .fixedSize()
+            .background { ChatHeaderGlassSurface(tint: glassTint) }
             .accessibilityLabel("打开历史对话")
             .accessibilityIdentifier("root.sidebar.open")
             if !controller.storedMessages.isEmpty || !title.isEmpty {
@@ -51,7 +54,7 @@ struct ChatHeaderView: View {
             } else {
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 1) {
+            HStack(spacing: 0) {
                 Button {
                     readerMuted.toggle()
                     if readerMuted { reader.stop() }
@@ -85,17 +88,51 @@ struct ChatHeaderView: View {
                 .accessibilityIdentifier("root.chat.new")
             }
             .buttonStyle(ChatHeaderBareButtonStyle())
+            .fixedSize()
+            .background { ChatHeaderGlassSurface(tint: glassTint) }
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background { if customBar { bg } }
+        // Intentionally no full-width background. Wallpaper/content stays visible
+        // around and between the two independently clipped glass controls.
     }
 }
 
-/// Returning only the label prevents iOS 26 automatic control chrome from
-/// inserting a glass capsule, shadow or lower highlight behind header glyphs.
+/// One clipped glass surface per control group. There is no additional backing
+/// rectangle, opaque theme fill, or shadow extending across the header.
+private struct ChatHeaderGlassSurface: View {
+    var tint: String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reducedTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        ZStack {
+            if reducedTransparency {
+                // Respect the system preference without introducing a solid bar.
+                shape.fill(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+            } else {
+                shape.fill(.ultraThinMaterial).opacity(0.84)
+                shape.fill(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.055 : 0.15), .clear],
+                                          startPoint: .top, endPoint: .bottom))
+            }
+            if let tint, ThemeProtocol.validColor(tint) {
+                shape.fill(ThemeColor.parse(tint, fallback: .clear).opacity(0.08))
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.42), lineWidth: 0.65)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Suppress automatic iOS button/menu chrome; the group supplies its single
+/// glass surface explicitly, so individual controls cannot add a second layer.
 private struct ChatHeaderBareButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.65 : 1)

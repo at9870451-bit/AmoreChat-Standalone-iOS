@@ -59,10 +59,13 @@ final class HeaderTransparencyTests: XCTestCase {
         config.navigation = ThemeConfig.Navigation(bg: "#19E083", blur: 20)
         // Exercise the actual old opt-in, not merely use_custom_colors. Both
         // transparency switches are false so they cannot mask a full-bar fill.
-        config.operit = OperitThemeValues(strings: ["custom_app_bar_color": "#19E083"], booleans: [
+        var values = OperitThemeValues(booleans: [
             "use_custom_colors": true, "use_custom_app_bar_color": true,
             "toolbar_transparent": false, "chat_header_transparent": false
         ])
+        values.setHex("#19E083", "custom_app_bar_color")
+        XCTAssertEqual(values.hex("custom_app_bar_color"), "#19E083FF")
+        config.operit = values
         try await verifyGlass(config: config, name: "explicit toolbar color")
     }
 

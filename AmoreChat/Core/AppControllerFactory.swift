@@ -12,6 +12,11 @@ import UIKit
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ChatUITest-\(UUID().uuidString)", isDirectory: true)
             let archive = ChatArchive(root: root)
+            if HeaderChromeUITestFixture.enabled {
+                do { try HeaderChromeUITestFixture.seed(root: root) }
+                catch { fatalError("Unable to seed isolated header fixture: \(error)") }
+                return ChatController(archive: archive, backend: UITestReplyBackend(), injectedModelName: "顶栏验收")
+            }
             if DrawerBackgroundUITestFixture.enabled {
                 do { try DrawerBackgroundUITestFixture.seed(root: root) }
                 catch { fatalError("Unable to seed isolated drawer wallpaper fixture: \(error)") }
