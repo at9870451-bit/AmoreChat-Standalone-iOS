@@ -26,6 +26,11 @@ struct AmoreChatStandaloneApp: App {
                     // call, so the first frame already matches the user's theme.
                     theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
                     #if DEBUG
+                    if DrawerBackgroundUITestFixture.enabled {
+                        do { try await DrawerBackgroundUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated drawer wallpaper fixture: \(error)") }
+                        return
+                    }
                     if ThemeCoverageUITestFixture.enabled {
                         do { try await ThemeCoverageUITestFixture.applyTheme() }
                         catch { fatalError("Unable to apply isolated theme coverage fixture: \(error)") }
@@ -132,12 +137,13 @@ struct RootView: View {
         GeometryReader { safeGeometry in
             GeometryReader { canvasGeometry in
                 drawerCanvas(size: canvasGeometry.size,
-                             topInset: safeGeometry.safeAreaInsets.top,
-                             bottomInset: max(0, canvasGeometry.size.height - safeGeometry.size.height))
+                             topInset: max(0, safeGeometry.safeAreaInsets.top),
+                             bottomInset: max(0, canvasGeometry.size.height - safeGeometry.size.height
+                                              - max(0, safeGeometry.safeAreaInsets.top)))
             }
-            // Measure the actual container through its bottom edge. The keyboard still
-            // participates in layout; only the home-indicator container inset is ignored.
-            .ignoresSafeArea(.container, edges: .bottom)
+            // Both canvases start at the physical screen top. Only their content
+            // consumes the status-bar inset; the keyboard still constrains the bottom.
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
@@ -253,14 +259,13 @@ struct RootView: View {
         }
     }
 
-    /// Both panels and the final corner clip use this one measured canvas.
-    /// Its bottom is the physical screen bottom (or keyboard top), never a guessed offset.
+    /// Both panels share one edge-to-edge drawing canvas. Their controls are
+    /// inset once, while wallpaper extends behind the status bar and card corners.
     private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
         let sidebarWidth = min(340, size.width * 0.783)
         let fullHeight = size.height
         let progress = sidebarDrag.progress(isOpen: sidebarOpen, width: sidebarWidth)
         let exposed = progress > 0.001 || sidebarOpen || sidebarDrag.isActive
-        let previewTop = min(36, topInset * 0.60) * progress
         let previewBottomGap = max(20, bottomInset * 0.68) * progress
         let panelShape = RoundedRectangle(cornerRadius: 38 * progress, style: .continuous)
         let panEnabled = !settingsOpen && !modelSettingsOpen && !historySearchOpen
@@ -270,6 +275,7 @@ struct RootView: View {
                 .ignoresSafeArea().frame(width: size.width, height: fullHeight)
             Group {
                 SidebarView(controller: controller,
+                            topSafeAreaInset: topInset,
                             bottomSafeAreaInset: bottomInset,
                             onClose: { setSidebar(false) },
                             onSettings: { setSidebar(false); settingsOpen = true },
@@ -326,18 +332,20 @@ struct RootView: View {
                              bottomSafeAreaInset: bottomInset)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
-            // The conversation keeps its screen-wide layout; only its leading slice is
-            // visible after translation, matching the reference rather than reflowing text.
+            // Keep content below the status bar without clipping its wallpaper at
+            // that inset. The same chat wallpaper stays inside the moving card.
+            .padding(.top, topInset)
             .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
                 ZStack {
                     ThemeCanvas()
-                    ChatTheme.drawerPreview.opacity(progress)
                     ThemeAmbientOverlay()
                 }
             }
             .overlay(alignment: .top) {
-                if ThemeManager.shared.config.operit?.bool("chat_header_overlay_mode") == true { header }
+                if ThemeManager.shared.config.operit?.bool("chat_header_overlay_mode") == true {
+                    header.padding(.top, topInset)
+                }
             }
             .overlay { ThemeFestivalSplash() }
             // Render at the same size throughout the drag; animate the drawing
@@ -350,8 +358,8 @@ struct RootView: View {
             }
             .allowsHitTesting(!exposed)
             .accessibilityHidden(exposed)
-            .scaleEffect(x: 1, y: max(0.75, (fullHeight - previewTop - previewBottomGap) / max(1, fullHeight)), anchor: .top)
-            .offset(x: sidebarWidth * progress, y: previewTop)
+            .scaleEffect(x: 1, y: max(0.75, (fullHeight - previewBottomGap) / max(1, fullHeight)), anchor: .top)
+            .offset(x: sidebarWidth * progress)
             .zIndex(1)
             if exposed {
                 Button { setSidebar(false) } label: {

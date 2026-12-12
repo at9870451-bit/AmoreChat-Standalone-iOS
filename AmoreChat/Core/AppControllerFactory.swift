@@ -12,6 +12,11 @@ import UIKit
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ChatUITest-\(UUID().uuidString)", isDirectory: true)
             let archive = ChatArchive(root: root)
+            if DrawerBackgroundUITestFixture.enabled {
+                do { try DrawerBackgroundUITestFixture.seed(root: root) }
+                catch { fatalError("Unable to seed isolated drawer wallpaper fixture: \(error)") }
+                return ChatController(archive: archive, backend: UITestReplyBackend(), injectedModelName: "抽屉背景验收")
+            }
             if ThemeCoverageUITestFixture.enabled {
                 do { try ThemeCoverageUITestFixture.seed(root: root) }
                 catch { fatalError("Unable to seed isolated theme coverage fixture: \(error)") }

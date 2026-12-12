@@ -4,6 +4,7 @@ import UIKit
 /// Every row is backed by ChatController's persisted sessions, never a mock timeline.
 @MainActor struct SidebarView: View {
     @Bindable var controller: ChatController
+    var topSafeAreaInset: CGFloat = 0
     var bottomSafeAreaInset: CGFloat = 0
     let onClose: () -> Void
     let onSettings: () -> Void
@@ -41,6 +42,7 @@ import UIKit
             profileFooter
                 .padding(.bottom, max(0, bottomSafeAreaInset))
         }
+        .padding(.top, max(0, topSafeAreaInset))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(ThemeComposerAppearance.color(ThemeManager.shared.config.operit?.bool("use_custom_navigation_drawer_accent_color") == true ? ThemeManager.shared.config.operit?.hex("custom_navigation_drawer_accent_color") : ThemeManager.shared.config.navigation?.drawer?.fg, ChatTheme.text))
         .background { ThemeCanvas(page: "sidebar").ignoresSafeArea(.container, edges: .bottom) }
