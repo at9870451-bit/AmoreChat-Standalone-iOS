@@ -107,9 +107,14 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
     }
     private func cancelJSON() {
-        let text = app.textViews["operit.theme.json.text"]
-        app.buttons["operit.theme.json.cancel"].tap(); waitGone(text)
-        XCTAssertTrue(app.buttons["operit.theme.menu"].isHittable)
+        let bar = app.navigationBars["JSON 高级编辑"]
+        let cancel = bar.buttons.matching(identifier: "operit.theme.json.cancel").firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5)); cancel.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                                 object: app.buttons["operit.theme.menu"])
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+        XCTAssertFalse(app.textViews["operit.theme.json.text"].isHittable,
+                       "A dismissed JSON editor must not intercept the theme controls")
     }
     private func readDocument() throws -> [String: Any] {
         let field = openJSON(); let document = try object(in: field); cancelJSON(); return document

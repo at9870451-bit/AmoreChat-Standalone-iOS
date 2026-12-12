@@ -56,7 +56,7 @@ struct OperitColorField: View {
     @Binding var values: OperitThemeValues
     @State private var hex = ""
     @State private var showNativeColor = false
-    @FocusState private var hexFocused: Bool
+    @State private var hexFocused = false
     @AppStorage("operit.recentColors.v1") private var recent = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -78,11 +78,8 @@ struct OperitColorField: View {
                     }, set: { color in rememberColor(color.hexString) }), onDone: { showNativeColor = false })
                 }
             HStack {
-                TextField("#RRGGBB / #RRGGBBAA", text: $hex).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .focused($hexFocused)
-                    .submitLabel(.done).onSubmit(confirmHex)
-                    .font(.system(.footnote, design: .monospaced))
-                    .accessibilityIdentifier("operit.hex." + key)
+                OperitHEXInput(text: $hex, isEditing: $hexFocused,
+                               identifier: "operit.hex." + key, onSubmit: confirmHex)
                 Button("确认", action: confirmHex).font(.footnote).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .accessibilityIdentifier("operit.hex.apply." + key)
                 Button("自动") { values.ints.removeValue(forKey: key); hex = ""; dismissHexKeyboard() }.font(.footnote)
