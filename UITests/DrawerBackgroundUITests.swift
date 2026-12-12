@@ -171,6 +171,15 @@ final class DrawerBackgroundUITests: XCTestCase {
         func distance(_ other: RGB) -> Int {
             max(abs(r - other.r), max(abs(g - other.g), abs(b - other.b)))
         }
+        func distanceFromSegment(_ start: RGB, _ end: RGB) -> Double {
+            let dr = Double(end.r - start.r), dg = Double(end.g - start.g), db = Double(end.b - start.b)
+            let lengthSquared = dr * dr + dg * dg + db * db
+            guard lengthSquared > 0 else { return Double(distance(start)) }
+            let projection = (Double(r - start.r) * dr + Double(g - start.g) * dg + Double(b - start.b) * db) / lengthSquared
+            let t = min(1, max(0, projection))
+            return max(abs(Double(r - start.r) - t * dr),
+                       max(abs(Double(g - start.g) - t * dg), abs(Double(b - start.b) - t * db)))
+        }
         static func mean(_ pixels: [RGB]) -> RGB {
             let count = max(1, pixels.count)
             return RGB(r: pixels.reduce(0) { $0 + $1.r } / count,
@@ -186,11 +195,15 @@ final class DrawerBackgroundUITests: XCTestCase {
         let pixels = try raster.pixels(in: points, screen: screen)
         let tealPixels = pixels.filter { $0.distance(teal) <= 50 }
         let orangePixels = pixels.filter { $0.distance(orange) <= 50 }
+        // Scaling the moving card interpolates stripe edges. Every such pixel
+        // must stay on the known two-color segment, not just be nonblack.
+        let wallpaperPixels = pixels.filter { $0.distanceFromSegment(teal, orange) <= 16 }
         let blackPixels = pixels.filter { max($0.r, max($0.g, $0.b)) < 40 }
         let count = Double(pixels.count)
         XCTAssertGreaterThan(count, 0, file: file, line: line)
         let report = "\(name): pointRect=\(points), PNG=\(raster.image.width)x\(raster.image.height), "
             + "teal=\(tealPixels.count)/\(pixels.count), orange=\(orangePixels.count)/\(pixels.count), "
+            + "wallpaperIncludingInterpolation=\(wallpaperPixels.count)/\(pixels.count), "
             + "black=\(blackPixels.count)/\(pixels.count), mean=\(RGB.mean(pixels))"
         let detail = XCTAttachment(string: report)
         detail.name = name + "-pixels"; detail.lifetime = .keepAlways; add(detail)
@@ -198,7 +211,7 @@ final class DrawerBackgroundUITests: XCTestCase {
         // cannot pass by merely being nonblack. BOTH known image colors must survive.
         XCTAssertGreaterThanOrEqual(Double(tealPixels.count) / count, 0.18, report, file: file, line: line)
         XCTAssertGreaterThanOrEqual(Double(orangePixels.count) / count, 0.18, report, file: file, line: line)
-        XCTAssertGreaterThanOrEqual(Double(tealPixels.count + orangePixels.count) / count, 0.85,
+        XCTAssertGreaterThanOrEqual(Double(wallpaperPixels.count) / count, 0.98,
                                    report, file: file, line: line)
         XCTAssertLessThan(Double(blackPixels.count) / count, 0.03, report, file: file, line: line)
         return Palette(teal: RGB.mean(tealPixels), orange: RGB.mean(orangePixels))
@@ -265,5 +278,12 @@ final class DrawerBackgroundUITests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 2, height: 2)
         XCTAssertEqual(try raster.pixels(in: CGRect(x: 0, y: 0, width: 2, height: 1), screen: screen), [teal, teal])
         XCTAssertEqual(try raster.pixels(in: CGRect(x: 0, y: 1, width: 2, height: 1), screen: screen), [orange, orange])
+        // Calibrate interpolation independently: a blended stripe edge is valid,
+        // while the former dark cover and plain white/gray canvases must fail.
+        XCTAssertLessThan(RGB(r: 140, g: 190, b: 125).distanceFromSegment(teal, orange), 1)
+        for solid in [RGB(r: 0, g: 0, b: 0), RGB(r: 30, g: 30, b: 30),
+                      RGB(r: 128, g: 128, b: 128), RGB(r: 255, g: 255, b: 255)] {
+            XCTAssertGreaterThan(solid.distanceFromSegment(teal, orange), 16)
+        }
     }
 }
