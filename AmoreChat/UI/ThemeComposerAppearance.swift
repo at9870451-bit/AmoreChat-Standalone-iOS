@@ -108,7 +108,17 @@ struct ThemeComposerAppearance {
 /// Only explicit Operit input choices may change native geometry or control order.
 struct ThemeComposerPresentation {
     var values: OperitThemeValues?
-    var attachmentFirst: Bool { values?.explicitInputStyle == "agent" }
+    enum Layout: Equatable { case original, classic, agent }
+    var layout: Layout {
+        switch values?.explicitInputStyle {
+        case "agent": .agent
+        case "classic": .classic
+        default: .original
+        }
+    }
+    // Retained for compatibility with existing presentation tests. Layout is now
+    // selected as a whole, rather than by exchanging two toolbar controls.
+    var attachmentFirst: Bool { layout == .agent }
     var horizontalInset: CGFloat {
         guard let floating = values?.explicitInputFloating else { return 12 }
         return floating ? 14 : 0

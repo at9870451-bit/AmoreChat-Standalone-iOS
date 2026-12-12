@@ -26,17 +26,40 @@ struct OperitThemePreview: View {
                 if let o = c.operit, o.messageShowsAvatar(user: false) { OperitAvatar(values: o, user: false) }
                 RichTextView(source: "这是 AI 回复，字体、气泡和背景会实时合成。", isPlainText: false, assistantBubble: c.assistantBubble, operit: c.operit)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("输入消息…").font(OperitRuntime.font(14, values: c.operit)).foregroundStyle(.secondary)
-                    .frame(minHeight: input.textHeight, alignment: .topLeading)
-                HStack(spacing: 7) {
-                    if presentation.attachmentFirst { Image(systemName: "plus.circle") }
-                    Text("深度思考").font(.caption)
-                    Text("智能搜索").font(.caption)
-                    Spacer(minLength: 0)
-                    if !presentation.attachmentFirst { Image(systemName: "plus.circle") }
-                    Image(systemName: "mic")
-                }.frame(minHeight: 44)
+            Group {
+                switch presentation.layout {
+                case .original:
+                    VStack(alignment: .leading, spacing: 4) {
+                        previewEntry(input, values: c.operit)
+                        HStack(spacing: 7) {
+                            previewModes
+                            Spacer(minLength: 0)
+                            previewAttachment
+                            previewSend
+                        }.frame(minHeight: 44)
+                    }
+                case .classic:
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            previewEntry(input, values: c.operit).frame(maxWidth: .infinity)
+                            previewAttachment
+                            previewSend
+                        }
+                        previewModes.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                case .agent:
+                    VStack(alignment: .leading, spacing: 8) {
+                        previewEntry(input, values: c.operit).frame(maxWidth: .infinity, alignment: .leading)
+                        previewModes.frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 0) {
+                            Label("选择模型", systemImage: "chevron.down")
+                                .font(.subheadline).lineLimit(1).frame(minHeight: 44)
+                            Spacer(minLength: 0)
+                            previewAttachment
+                            previewSend
+                        }.frame(minHeight: 44)
+                    }
+                }
             }
             .padding(.horizontal, min(32, input.horizontal))
             .padding(.top, min(24, CGFloat(input.paddingY ?? 13)))
@@ -53,6 +76,29 @@ struct OperitThemePreview: View {
             .overlay { RoundedRectangle(cornerRadius: 20).stroke(.secondary.opacity(0.15)) }
             .environment(\.colorScheme, c.operit?.appearance == .dark ? .dark : .light)
             .accessibilityIdentifier("operit.theme.preview")
+    }
+
+    private func previewEntry(_ input: ThemeComposerAppearance, values: OperitThemeValues?) -> some View {
+        Text("输入消息…").font(OperitRuntime.font(14, values: values)).foregroundStyle(.secondary)
+            .frame(minHeight: input.textHeight, alignment: .topLeading)
+    }
+    private var previewModes: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) {
+                Text("深度思考").fixedSize()
+                Text("智能搜索").fixedSize()
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("深度思考").frame(minHeight: 44)
+                Text("智能搜索").frame(minHeight: 44)
+            }
+        }.font(.caption).frame(minHeight: 44)
+    }
+    private var previewAttachment: some View {
+        Image(systemName: "plus.circle").frame(width: 44, height: 44)
+    }
+    private var previewSend: some View {
+        Image(systemName: "mic").frame(width: 44, height: 44)
     }
 }
 
