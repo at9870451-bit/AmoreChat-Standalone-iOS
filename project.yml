@@ -23,8 +23,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.5.51"
-        CURRENT_PROJECT_VERSION: "63"
+        MARKETING_VERSION: "0.5.52"
+        CURRENT_PROJECT_VERSION: "64"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
     info:
