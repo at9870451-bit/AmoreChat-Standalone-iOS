@@ -129,7 +129,7 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         let field = app.textFields["operit.hex.custom_primary_color"]
         reveal(field); replace(field, with: raw)
         app.buttons["operit.hex.apply.custom_primary_color"].tap()
-        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        waitGone(app.keyboards.firstMatch)
     }
     private func background() -> XCUIElement {
         app.buttons["operit.theme.tab.background"].tap()
@@ -320,13 +320,19 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         record("synthetic-photo-native-picker-actual-structure")
-        // Native PHPicker exposes photo thumbnails as images on supported runtimes.
-        // The opt-in certifies the library is fresh and has only our generated PNG.
-        let thumbnails = app.images.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", "照片", "Photo", "图像")).allElementsBoundByIndex.filter { $0.isHittable }
-        guard thumbnails.count == 1 else {
-            cancel.tap(); waitGone(cancel)
-            throw XCTSkip("notfull: expected one native photo thumbnail, saw \(thumbnails.count). Accessibility structure attached; no guessed thumbnail or user file was selected.")
-        }
+        // The hosted simulator also contains old Apple sample photos. Match the
+        // synthetic photo imported today, using the real Photos grid identifier.
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MMMM d"
+        let day = formatter.string(from: Date())
+        let images = app.images.matching(identifier: "PXGGridLayout-Info")
+            .matching(NSPredicate(format: "label CONTAINS %@", day))
+        let photo = images.firstMatch
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: photo)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 15), .completed)
+        let thumbnails = images.allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertEqual(thumbnails.count, 1, "Select only the uniquely dated synthetic photo, not a sample image")
+        guard thumbnails.count == 1 else { cancel.tap(); return }
         thumbnails[0].tap()
         let crop = app.navigationBars["裁剪背景"]
         if !crop.waitForExistence(timeout: 5) {
