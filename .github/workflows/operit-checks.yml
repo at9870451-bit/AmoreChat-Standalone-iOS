@@ -41,6 +41,7 @@ jobs:
           U=AmoreChatStandaloneUITests/ThemeCenterCoverageUITests
           case "$SUITE" in
             core) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/OperitThemeUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests) ;;
+            model-drawer) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/SidebarInteractionUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
             theme-basic-background) ARGS=(-only-testing:$U/testBasicModesColorsAndAllGlobalFontChoices -only-testing:$U/testImageBackgroundSavedResourceRecropBlurOpacityAndRemove -only-testing:$U/testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove) ;;
             theme-chat) ARGS=(-only-testing:$U/testChatDisplayFlagsReallyHideAndRestoreReasoningBody -only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape -only-testing:$U/testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop) ;;
             theme-input-interface) ARGS=(-only-testing:$U/testEveryInputLayoutFloatingTransparencyAndExclusiveGlass -only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;

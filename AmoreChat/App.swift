@@ -95,6 +95,8 @@ struct RootView: View {
     @Bindable var speech: SpeechInput
     @Bindable var reader: SpeechReader
     @State private var sidebarOpen = false
+    @State private var sidebarDrag = SidebarDragState()
+    @State private var composerHeight: CGFloat = 150
     @State private var settingsOpen = false
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
@@ -235,7 +237,7 @@ struct RootView: View {
             HistorySearchView(sessions: controller.sessions, onClose: { historySearchOpen = false }) { sessionID, messageID in
                 guard !controller.isGenerating && !controller.isImporting else { return }
                 controller.open(sessionID)
-                sidebarOpen = false
+                setSidebar(false)
                 historySearchOpen = false
                 if let messageID { historyJump = HistoryJump(sessionID: sessionID, messageID: messageID) }
                 else { historyJump = nil }
@@ -256,16 +258,17 @@ struct RootView: View {
     private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
         let sidebarWidth = min(340, size.width * 0.783)
         let fullHeight = size.height
-        let previewTop = sidebarOpen ? min(36, topInset * 0.60) : 0
-        let previewBottomGap = sidebarOpen ? max(20, bottomInset * 0.68) : 0
-        let previewContentInset: CGFloat = sidebarOpen ? previewTop + 18 : 0
-        let previewWidth = sidebarOpen ? size.width - sidebarWidth : size.width
-        let panelHeight = fullHeight - previewBottomGap + previewTop
-        let panelShape = RoundedRectangle(cornerRadius: sidebarOpen ? 38 : 0, style: .continuous)
+        let progress = sidebarDrag.progress(isOpen: sidebarOpen, width: sidebarWidth)
+        let exposed = progress > 0.001 || sidebarOpen || sidebarDrag.isActive
+        let previewTop = min(36, topInset * 0.60) * progress
+        let previewBottomGap = max(20, bottomInset * 0.68) * progress
+        let panelShape = RoundedRectangle(cornerRadius: 38 * progress, style: .continuous)
+        let panEnabled = !settingsOpen && !modelSettingsOpen && !historySearchOpen
+            && !marketOpen && !personaOpen && !worldBookOpen && scenePhase == .active
         return ZStack(alignment: .topLeading) {
             ThemeCanvas(page: "chat", preview: ThemeManager.shared.config)
                 .ignoresSafeArea().frame(width: size.width, height: fullHeight)
-            if sidebarOpen {
+            Group {
                 SidebarView(controller: controller,
                             bottomSafeAreaInset: bottomInset,
                             onClose: { setSidebar(false) },
@@ -277,7 +280,9 @@ struct RootView: View {
                                 historySearchOpen = true
                             })
                     .frame(width: sidebarWidth, height: fullHeight, alignment: .topLeading)
-                    .transition(.move(edge: .leading))
+                    .offset(x: -sidebarWidth * (1 - progress))
+                    .allowsHitTesting(sidebarOpen && !sidebarDrag.isActive)
+                    .accessibilityHidden(!sidebarOpen || sidebarDrag.isActive)
                     .zIndex(0)
             }
             VStack(spacing: 0) {
@@ -309,7 +314,7 @@ struct RootView: View {
                         else { reader.read(text, voiceID: readerVoiceID) }
                     }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
                                    forceBottomSignal: forceBottomSignal, jump: historyJump,
-                                   isInteractionSuspended: sidebarOpen || settingsOpen || modelSettingsOpen || historySearchOpen)
+                                   isInteractionSuspended: exposed || settingsOpen || modelSettingsOpen || historySearchOpen)
                 }
                 ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
                              onInputFocus: { forceBottomSignal &+= 1 },
@@ -318,16 +323,16 @@ struct RootView: View {
                              speechPartial: speech.transcript, speechFinishing: speech.isFinishing,
                              speechPermissionPending: speech.requestingPermission,
                              dismissKeyboardSignal: keyboardDismissSignal,
-                             bottomSafeAreaInset: sidebarOpen ? 32 : bottomInset)
+                             bottomSafeAreaInset: bottomInset)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
             // The conversation keeps its screen-wide layout; only its leading slice is
             // visible after translation, matching the reference rather than reflowing text.
-            .frame(width: size.width, height: panelHeight - previewContentInset, alignment: .top)
-            .padding(.top, previewContentInset)
+            .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
                 ZStack {
-                    if sidebarOpen { ChatTheme.drawerPreview }
-                    else { ThemeCanvas() }
+                    ThemeCanvas()
+                    ChatTheme.drawerPreview.opacity(progress)
                     ThemeAmbientOverlay()
                 }
             }
@@ -335,39 +340,57 @@ struct RootView: View {
                 if ThemeManager.shared.config.operit?.bool("chat_header_overlay_mode") == true { header }
             }
             .overlay { ThemeFestivalSplash() }
+            // Render at the same size throughout the drag; animate the drawing
+            // transform instead of relaying out the text and keyboard on release.
             .clipShape(panelShape)
             .overlay {
                 panelShape
-                    .strokeBorder(ChatTheme.line.opacity(sidebarOpen ? 0.42 : 0), lineWidth: 0.5)
+                    .strokeBorder(ChatTheme.line.opacity(0.42 * progress), lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
-            .allowsHitTesting(!sidebarOpen)
-            .accessibilityHidden(sidebarOpen)
-            .offset(x: sidebarOpen ? sidebarWidth : 0, y: -previewTop)
+            .allowsHitTesting(!exposed)
+            .accessibilityHidden(exposed)
+            .scaleEffect(x: 1, y: max(0.75, (fullHeight - previewTop - previewBottomGap) / max(1, fullHeight)), anchor: .top)
+            .offset(x: sidebarWidth * progress, y: previewTop)
             .zIndex(1)
-            if sidebarOpen {
+            if exposed {
                 Button { setSidebar(false) } label: {
                     Color.clear
-                        .frame(width: previewWidth, height: fullHeight)
+                        .frame(width: max(0, size.width - sidebarWidth * progress), height: fullHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("关闭侧边栏")
                 .accessibilityIdentifier("root.sidebar.close")
-                .offset(x: sidebarWidth)
+                .offset(x: sidebarWidth * progress)
+                .allowsHitTesting(sidebarOpen && !sidebarDrag.isActive)
+                .accessibilityHidden(!sidebarOpen || sidebarDrag.isActive)
                 .zIndex(2)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .simultaneousGesture(DragGesture(minimumDistance: 28)
-            .onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                if value.translation.width > 80 && value.startLocation.x < 32 {
-                    setSidebar(true)
-                } else if value.translation.width < -72 && sidebarOpen {
-                    setSidebar(false)
-                }
-            })
+        .clipped()
+        .background {
+            SidebarPanGesture(isOpen: sidebarOpen, enabled: panEnabled,
+                              openingRegionHeight: max(0, fullHeight - composerHeight),
+                onChange: { start, translation in
+                    let began = sidebarDrag.update(start: start, translation: translation,
+                        isOpen: sidebarOpen, enabled: panEnabled,
+                        openingRegionHeight: max(0, fullHeight - composerHeight))
+                    if began && !sidebarOpen {
+                        keyboardDismissSignal &+= 1
+                        cancelSpeech()
+                    }
+                }, onEnd: { _, projected, cancelled in
+                    let destination = cancelled ? sidebarOpen : sidebarDrag.destination(
+                        isOpen: sidebarOpen, width: sidebarWidth, predictedTranslation: projected.width)
+                    setSidebar(destination)
+                })
+        }
+        .onChange(of: size.width) { _, _ in setSidebar(sidebarOpen) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { setSidebar(sidebarOpen) }
+        }
     }
 
     private func prepareSpeech() {
@@ -407,12 +430,15 @@ struct RootView: View {
     }
 
     private func setSidebar(_ open: Bool) {
-        guard open != sidebarOpen else { return }
-        if open {
+        guard open != sidebarOpen || sidebarDrag.isActive else { sidebarDrag.reset(); return }
+        if open && !sidebarOpen && !sidebarDrag.isActive {
             keyboardDismissSignal &+= 1
             cancelSpeech()
         }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.27)) { sidebarOpen = open }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+            sidebarOpen = open
+            sidebarDrag.reset()
+        }
     }
 
     private var header: some View {
