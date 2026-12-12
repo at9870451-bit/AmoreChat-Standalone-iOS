@@ -93,7 +93,7 @@ final class MessageRecoveryActionTests: XCTestCase {
         let histories = await backend.histories, options = await backend.options
         XCTAssertEqual(histories[2].map(\.content), ["first user", "previous context", "second user", "prefix", "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。"])
         XCTAssertTrue(options[2].deepThinking); XCTAssertTrue(options[2].webSearch)
-        XCTAssertEqual(controller.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(controller.messages.last?.thinkingRequested, true)
         await backend.emit(.reasoning(" new thought"), at: 2)
         await backend.emit(.sources([oldSource, newSource]), at: 2)
         await backend.emit(.text(" middle"), at: 2)
@@ -113,7 +113,7 @@ final class MessageRecoveryActionTests: XCTestCase {
         XCTAssertEqual(reply.content, "prefix middle end")
         XCTAssertEqual(reply.reasoning, "old thought new thought")
         XCTAssertEqual(reply.sources, [oldSource, newSource])
-        XCTAssertEqual(reply.thinkingRequested, old.thinkingRequested)
+        XCTAssertEqual(reply.thinkingRequested, true)
         XCTAssertEqual(reply.status, .complete); XCTAssertNil(reply.failureReason)
         XCTAssertEqual(controller.completedReplyText, reply.content)
         XCTAssertEqual(controller.messages.count, 4)

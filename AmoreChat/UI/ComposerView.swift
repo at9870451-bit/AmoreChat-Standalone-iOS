@@ -19,6 +19,8 @@ struct ComposerView: View {
     var bottomSafeAreaInset: CGFloat = 0
     /// Presentation injection for isolated native-layout tests and previews.
     var themeConfig: ThemeConfig? = nil
+    /// Reports actual rendered bounds; no layout formula is duplicated by tests.
+    var onLayoutChange: ((String, CGRect) -> Void)? = nil
     private var config: ThemeConfig { themeConfig ?? ThemeManager.shared.config }
     private var presentation: ThemeComposerPresentation { ThemeComposerPresentation(values: config.operit) }
 
@@ -32,6 +34,7 @@ struct ComposerView: View {
     @State private var showingCamera = false
     @State private var showingFileImporter = false
     @State private var showingImportFolder = false
+    @State private var showingModelSettings = false
     @State private var confirmPaidSearch = false
     @State private var acceptedSearchContext: SearchConsentContext?
     @State private var pendingSearchContext: SearchConsentContext?
@@ -119,7 +122,8 @@ struct ComposerView: View {
                     }
                 }
                 .accessibilityLabel("消息")
-                .accessibilityIdentifier("composer.message")
+                .accessibilityIdentifier(elementID("message"))
+                .modifier(ComposerLayoutProbe(id: "message", onChange: onLayoutChange))
                 .accessibilityHint(controller.backendReady
                     ? "输入消息，或添加附件后发送"
                     : "草稿会保存；接入后端前无法发送")
@@ -160,35 +164,15 @@ struct ComposerView: View {
                     .accessibilityIdentifier("composer.mode.notice")
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                if !controller.attachments.isEmpty {
-                    attachmentPreviews
-                    if !voiceMode && !speechInputActive && !hasText && !controller.isGenerating {
-                        attachmentPrompts
-                    }
+            Group {
+                switch presentation.layout {
+                case .original:
+                    originalLayout
+                case .classic:
+                    classicLayout
+                case .agent:
+                    agentLayout
                 }
-
-                HStack(alignment: .top, spacing: 4) {
-                    if voiceMode || speechInputActive {
-                        voicePad
-                    } else {
-                        messageEntry
-                            .padding(.horizontal, appearance.original?.decoration == nil ? 0 : 10)
-                    }
-                }
-
-                HStack(spacing: 0) {
-                    if presentation.attachmentFirst {
-                        attachmentAction
-                        modeButtons
-                    } else {
-                        modeButtons
-                        attachmentAction
-                    }
-            if showVoice { voiceAction }
-            if controller.isGenerating { stopAction }
-            else if showSend { sendAction }
-                }.frame(minHeight: 44)
             }
             .padding(.horizontal, min(32, appearance.horizontal))
             .padding(.top, min(24, CGFloat(appearance.paddingY ?? 13)))
@@ -291,11 +275,147 @@ struct ComposerView: View {
         .sheet(isPresented: $showingImportFolder) {
             ImportFolderView(zipOnly: false) { url in importDocument(PickedDocument(url)) }
         }
+        .sheet(isPresented: $showingModelSettings) {
+            NavigationStack { ModelSettingsView(controller: controller) }
+        }
+        .modifier(ComposerLayoutProbe(id: "composer", onChange: onLayoutChange))
+    }
+
+    @ViewBuilder private var pendingAttachments: some View {
+        if !controller.attachments.isEmpty {
+            attachmentPreviews
+            if !voiceMode && !speechInputActive && !hasText && !controller.isGenerating {
+                attachmentPrompts
+            }
+        }
+    }
+
+    @ViewBuilder private var entry: some View {
+        if voiceMode || speechInputActive {
+            voicePad
+        } else {
+            messageEntry
+                .padding(.horizontal, appearance.original?.decoration == nil ? 0 : 10)
+        }
+    }
+
+    // Keep the native/default positions byte-for-byte equivalent in structure.
+    private var originalLayout: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            pendingAttachments
+            HStack(alignment: .top, spacing: 4) { entry }
+            HStack(spacing: 0) {
+                modeButtons
+                attachmentAction
+                trailingActions
+            }.frame(minHeight: 44)
+        }
+    }
+
+    private var classicLayout: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            pendingAttachments
+            HStack(alignment: .center, spacing: 4) {
+                entry.frame(maxWidth: .infinity)
+                attachmentAction
+                trailingActions
+            }
+            expandedModeButtons
+        }
+        .accessibilityIdentifier("composer.classic.layout")
+    }
+
+    // Upstream AgentChatInputSection: attachments, full-width editor, then a
+    // model/settings + attachment + send toolbar. iOS exposes its two existing
+    // mode actions on a separate full-width row so neither can collapse to zero.
+    private var agentLayout: some View {
+        ComposerAgentLayout {
+            ViewThatFits(in: .vertical) {
+                agentDraft
+                ScrollView(.vertical) { agentDraft }
+                    .scrollIndicators(.hidden)
+                    .frame(minHeight: 44)
+            }
+            .modifier(ComposerLayoutProbe(id: "editor", onChange: onLayoutChange))
+            expandedModeButtons
+            HStack(spacing: 0) {
+                modelSettingsAction
+                Spacer(minLength: 0)
+                attachmentAction
+                trailingActions
+            }
+            .frame(minHeight: 44)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer.agent.toolbar")
+            .modifier(ComposerLayoutProbe(id: "toolbar", onChange: onLayoutChange))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer.agent.layout")
+    }
+
+    private var agentDraft: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            pendingAttachments
+            entry.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .modifier(ComposerLayoutProbe(id: "draft", onChange: onLayoutChange))
+    }
+
+    @ViewBuilder private var trailingActions: some View {
+        if showVoice { voiceAction }
+        if controller.isGenerating { stopAction }
+        else if showSend { sendAction }
+    }
+
+    private var modelSettingsAction: some View {
+        Button {
+            messageFocused = false
+            attachmentsOpen = false
+            showingModelSettings = true
+        } label: {
+            HStack(spacing: 4) {
+                Text(controller.selectedModelName ?? "选择模型")
+                    .font(.subheadline).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down").font(.caption)
+            }
+            .foregroundStyle(inputText)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 72, maxWidth: 220, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isGenerating || controller.isLoading || controller.isImporting)
+        .accessibilityLabel("模型设置：\(controller.selectedModelName ?? "尚未选择模型")")
+        .accessibilityIdentifier("composer.agent.model")
+        .modifier(ComposerLayoutProbe(id: "model", onChange: onLayoutChange))
+    }
+
+    private var expandedModeButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) { modeChips }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) { modeChips }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(elementID("modes"))
+        .modifier(ComposerLayoutProbe(id: "modes", onChange: onLayoutChange))
+    }
+
+    private func elementID(_ name: String) -> String {
+        presentation.layout == .agent ? "composer.agent.\(name)" : "composer.\(name)"
     }
 
     private var modeButtons: some View {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 7) {
+        ScrollView(.horizontal) {
+            HStack(spacing: 7) { modeChips }
+        }
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("composer.modes")
+        .modifier(ComposerLayoutProbe(id: "modes", onChange: onLayoutChange))
+    }
+
+    @ViewBuilder private var modeChips: some View {
                             modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled,
                                      supported: controller.supportsThinking) {
                                 modeNotice = nil
@@ -322,12 +442,6 @@ struct ComposerView: View {
                                     modeNotice = "此模型不支持网页搜索。请选择 OpenRouter 或已声明网页搜索协议的兼容接口。"
                                 }
                             }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("composer.modes")
-
     }
     private var attachmentAction: some View {
 
@@ -343,7 +457,8 @@ struct ComposerView: View {
                     .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 27))
                     .disabled(controller.isGenerating || controller.isImporting || speechInputActive || controller.isAttachingFile)
                     .accessibilityLabel(attachmentsOpen ? "收起附件选项" : "添加附件")
-                    .accessibilityIdentifier("composer.attach.toggle")
+                    .accessibilityIdentifier(elementID("attach.toggle"))
+                    .modifier(ComposerLayoutProbe(id: "attach.toggle", onChange: onLayoutChange))
 
     }
 
@@ -377,7 +492,8 @@ struct ComposerView: View {
                     onSpeechStop()
                 }
             }
-            .accessibilityIdentifier("composer.speech.hold")
+            .accessibilityIdentifier(elementID("speech.hold"))
+            .modifier(ComposerLayoutProbe(id: "speech.hold", onChange: onLayoutChange))
             .accessibilityHint("按住实时听写，松开后填入草稿")
             .accessibilityAction(named: Text(speechInputActive ? "结束听写" : "开始听写")) {
                 if speechInputActive { onSpeechStop() }
@@ -391,7 +507,8 @@ struct ComposerView: View {
         }
         .buttonStyle(sendStyle(size: 14))
         .accessibilityLabel("停止生成")
-        .accessibilityIdentifier("composer.stop")
+        .accessibilityIdentifier(elementID("stop"))
+        .modifier(ComposerLayoutProbe(id: "stop", onChange: onLayoutChange))
     }
 
     private func sendMessage() {
@@ -412,7 +529,8 @@ struct ComposerView: View {
         .buttonStyle(sendStyle(size: 17))
         .disabled(!canSend)
         .accessibilityLabel("发送消息")
-        .accessibilityIdentifier("composer.send")
+        .accessibilityIdentifier(elementID("send"))
+        .modifier(ComposerLayoutProbe(id: "send", onChange: onLayoutChange))
         .accessibilityHint(!controller.backendReady ? "尚未配置模型，暂不能发送" : "发送消息和附件")
     }
 
@@ -437,7 +555,8 @@ struct ComposerView: View {
             baseBackground: ThemeComposerAppearance.color(appearance.original?.voiceBg, .clear), baseIconSize: 25))
         .disabled(speechFinishing || controller.isLoading || controller.isGenerating || controller.isImporting)
         .accessibilityLabel(speechFinishing ? "正在整理语音" : (speechInputActive ? "结束语音输入" : (showsKeyboard ? "切换键盘" : "语音输入")))
-        .accessibilityIdentifier(showsKeyboard ? "composer.keyboard" : "composer.speech")
+        .accessibilityIdentifier(elementID(showsKeyboard ? "keyboard" : "speech"))
+        .modifier(ComposerLayoutProbe(id: showsKeyboard ? "keyboard" : "speech", onChange: onLayoutChange))
     }
 
     private func sendStyle(size: CGFloat) -> ThemeComposerButtonStyle {
@@ -455,7 +574,8 @@ struct ComposerView: View {
                         controller.removeAttachment(attachment.id)
                     }
                     .disabled(controller.isGenerating)
-                    .accessibilityIdentifier("composer.attachment.card")
+                    .accessibilityIdentifier(elementID("attachment.card"))
+                    .modifier(ComposerLayoutProbe(id: "attachment.card", onChange: onLayoutChange))
                 }
             }
         }
@@ -575,7 +695,8 @@ struct ComposerView: View {
         .opacity(supported ? 1 : ThemeProtocol.clamped(token?.disabled?.alpha, 0...1, fallback: 0.42))
         .disabled(modesLocked || !supported)
         .accessibilityLabel(title)
-        .accessibilityIdentifier("composer.mode.\(id)")
+        .accessibilityIdentifier(elementID("mode.\(id)"))
+        .modifier(ComposerLayoutProbe(id: "mode.\(id)", onChange: onLayoutChange))
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
         .accessibilityValue(isOn ? "已开启" : "已关闭")
         .accessibilityHint(!supported ? "当前模型不支持此模式" :
@@ -598,6 +719,45 @@ struct ComposerView: View {
         .foregroundStyle(ChatTheme.danger)
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
+    }
+}
+
+/// A zero-size observation layer, only installed by native layout tests.
+private struct ComposerLayoutProbe: ViewModifier {
+    let id: String
+    let onChange: ((String, CGRect) -> Void)?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let onChange {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onChange(id, $0) }
+        } else { content }
+    }
+}
+
+/// The action rows keep their intrinsic 44pt targets. Only the draft region
+/// yields height to the keyboard; ViewThatFits scrolls its actual contents.
+private struct ComposerAgentLayout: Layout {
+    private let spacing: CGFloat = 8
+    private func sizes(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGSize] {
+        let width = proposal.width ?? 320
+        var result = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        if let height = proposal.height, height.isFinite, result.count == 3 {
+            result[0].height = min(result[0].height, max(44, height - result[1].height - result[2].height - spacing * 2))
+        }
+        return result
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let items = sizes(proposal, subviews)
+        return CGSize(width: proposal.width ?? items.map(\.width).max() ?? 0,
+                      height: items.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, items.count - 1)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let items = sizes(ProposedViewSize(width: bounds.width, height: bounds.height), subviews)
+        var y = bounds.minY
+        for (view, size) in zip(subviews, items) {
+            view.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: bounds.width, height: size.height))
+            y += size.height + spacing
+        }
     }
 }
 

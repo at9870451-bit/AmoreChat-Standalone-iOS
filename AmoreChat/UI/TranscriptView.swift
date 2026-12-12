@@ -293,9 +293,6 @@ private struct MessageRow: View, Equatable {
         let text: String
         let title: String
     }
-    @State private var reasoningOpen = false
-    @ScaledMetric(relativeTo: .subheadline) private var reasoningLabelSize: CGFloat = 15.5
-    @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @Environment(MessageFeedbackStore.self) private var feedback
     private var isUser: Bool { message.role == .user }
     private var userBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.userBubble }
@@ -305,16 +302,8 @@ private struct MessageRow: View, Equatable {
                             wide: operit?.bool("bubble_wide_layout_enabled") == true)
     }
     private var bodyColumnWidth: CGFloat { avatarLayout.bodyMaximumWidth(in: transcriptWidth) }
-    private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
     private var vote: Int { feedback.value(for: message.id) }
 
-    private var thinkingTitle: Text {
-        if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
-        if let duration = message.reasoningDuration, duration.isFinite, duration > 0 {
-            return Text("已思考（用时 \(Int(min(86_400, max(1, duration.rounded())))) 秒）")
-        }
-        return Text("已思考")
-    }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
@@ -324,52 +313,8 @@ private struct MessageRow: View, Equatable {
             }
             MessageAvatarRow(layout: avatarLayout, columnWidth: transcriptWidth) {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
-                if !isUser, operit?.bool("show_thinking_process") != false, message.thinkingRequested != false,
-                   let reasoning = message.reasoning, !reasoning.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button { reasoningOpen.toggle() } label: {
-                            HStack(spacing: 8) {
-                                if message.thinkingRequested == true && !isThinking {
-                                    DeepThinkingGlyph()
-                                }
-                                if isThinking {
-                                    ThinkingDots()
-                                } else {
-                                    thinkingTitle
-                                }
-                                Image(systemName: reasoningOpen ? "chevron.down" : "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(ChatTheme.muted)
-                            .font(.system(size: reasoningLabelSize, weight: .regular))
-                            .frame(minHeight: 37, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("message.reasoning")
-                        .accessibilityValue(reasoningOpen ? "已展开" : "已折叠")
-                        if reasoningOpen {
-                            HStack(alignment: .top, spacing: 11) {
-                                RichTextView(source: reasoning, isReasoning: true, isStreaming: isThinking)
-                                    .equatable()
-                                    .foregroundStyle(ChatTheme.muted)
-                                    .padding(.leading, 14)
-                                    .overlay(alignment: .leading) {
-                                        ChatTheme.line.frame(width: 1)
-                                    }
-                            }
-                            .accessibilityIdentifier("message.reasoning.content")
-                            .padding(.bottom, 7)
-                        }
-                    }
-                    .onAppear { reasoningOpen = isThinking || !autoFoldReasoning }
-                    .onChange(of: isThinking) { wasThinking, active in
-                        if active { reasoningOpen = true }
-                        else if wasThinking && autoFoldReasoning { reasoningOpen = false }
-                    }
-                    .onChange(of: autoFoldReasoning) { _, fold in
-                        if !isThinking { reasoningOpen = !fold }
-                    }
+                if MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
+                    MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
                 }
                 if !message.content.isEmpty {
                     Group {
@@ -384,8 +329,8 @@ private struct MessageRow: View, Equatable {
                                 .equatable()
                         }
                     }
-                } else if message.status == .streaming &&
-                    (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
+                } else if message.status == .streaming && !MessageThinkingPresentation(
+                    message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
                     if operit?.bool("show_chat_floating_dots_animation") != false { ThinkingDots().frame(minHeight: 37, alignment: .leading) }
                     else { Text("正在生成…").font(.footnote).foregroundStyle(ChatTheme.muted).frame(minHeight: 37) }
                 }

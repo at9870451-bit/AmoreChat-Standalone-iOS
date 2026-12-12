@@ -1,39 +1,53 @@
-name: Operit native appearance and summary checks
+name: iOS thinking, composer and theme coverage
 on:
   workflow_dispatch:
+    inputs:
+      suites:
+        description: JSON test-suite array
+        required: true
+        default: '["core","theme-basic-background","theme-chat","theme-input-interface"]'
+        type: string
 permissions:
   contents: read
 jobs:
   native:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        suite: ${{ fromJSON(inputs.suites) }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
+      - name: Select Xcode and generate project
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer || true
           xcodebuild -version
-      - name: Generate native project
-        run: |
-          brew install xcodegen
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate --spec project.yml
       - name: Boot available iPhone simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$DEVICE" -b
           echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
-      - name: Test Operit appearance, summary and native regressions
+      - name: Test real native views and theme controls
+        shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/OperitChecks" CODE_SIGNING_ALLOWED=NO \
-            -only-testing:AmoreChatStandaloneTests \
-            -only-testing:AmoreChatStandaloneUITests/OperitThemeUITests \
-            -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests \
-            -resultBundlePath "$RUNNER_TEMP/OperitChecks.xcresult" test 2>&1 | tee operit-checks.log
-      - name: Export results
+          U=AmoreChatStandaloneUITests/ThemeCenterCoverageUITests
+          case "$SUITE" in
+            core) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/OperitThemeUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests) ;;
+            theme-basic-background) ARGS=(-only-testing:$U/testBasicModesColorsAndAllGlobalFontChoices -only-testing:$U/testImageBackgroundSavedResourceRecropBlurOpacityAndRemove -only-testing:$U/testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove) ;;
+            theme-chat) ARGS=(-only-testing:$U/testChatDisplayFlagsReallyHideAndRestoreReasoningBody -only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape -only-testing:$U/testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop) ;;
+            theme-input-interface) ARGS=(-only-testing:$U/testEveryInputLayoutFloatingTransparencyAndExclusiveGlass -only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
+            *) echo 'Unknown suite'; exit 2 ;;
+          esac
+          xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/OperitChecks" CODE_SIGNING_ALLOWED=NO "${ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/OperitChecks.xcresult" test 2>&1 | tee operit-checks.log
+      - name: Export results and actual screenshots
         if: always()
         run: |
           if [ -d "$RUNNER_TEMP/OperitChecks.xcresult" ]; then
@@ -45,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: operit-native-checks
+          name: ios-theme-checks-${{ matrix.suite }}
           path: |
             operit-checks.log
             operit-checks-summary.json

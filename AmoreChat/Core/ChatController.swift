@@ -634,8 +634,10 @@ import CryptoKit
         reply.status = .streaming
         reply.failureReason = nil
         reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
-        // This is still the same reply. Keep its original thinkingRequested flag,
-        // even if today's request options differ; do not rewrite earlier provenance.
+        // The merged reply records whether any segment explicitly opted into thinking.
+        // Turning it off for this request must retain earlier reasoning and consent.
+        if options.deepThinking { reply.thinkingRequested = true }
+        reply.syncCurrentVersion()
         sessions[index].messages[sessions[index].messages.count - 1] = reply
         sessions[index].updatedAt = .now
         localEditRevision &+= 1
@@ -764,11 +766,13 @@ import CryptoKit
         if let oldReply {
             let previous = oldReply.versions ?? [ChatMessageVersion(
                 content: oldReply.content, reasoning: oldReply.reasoning,
+                thinkingRequested: oldReply.thinkingRequested,
                 reasoningDuration: oldReply.reasoningDuration, sources: oldReply.sources,
                 status: oldReply.status, failureReason: oldReply.failureReason,
                 createdAt: oldReply.createdAt)]
             reply.versions = previous + [ChatMessageVersion(
-                content: "", reasoning: nil, status: .streaming, createdAt: .now)]
+                content: "", reasoning: nil, thinkingRequested: options.deepThinking,
+                status: .streaming, createdAt: .now)]
             reply.versionIndex = reply.versions!.count - 1
         }
         sessions[sessionIndex].messages.append(reply)
@@ -791,14 +795,16 @@ import CryptoKit
         var old = sessions[index].messages[sessions[index].messages.count - 1]
         old.syncCurrentVersion()
         let previous = old.versions ?? [ChatMessageVersion(
-            content: old.content, reasoning: old.reasoning, reasoningDuration: old.reasoningDuration,
-            sources: old.sources, status: old.status, failureReason: old.failureReason,
+            content: old.content, reasoning: old.reasoning, thinkingRequested: old.thinkingRequested,
+            reasoningDuration: old.reasoningDuration, sources: old.sources,
+            status: old.status, failureReason: old.failureReason,
             createdAt: old.createdAt)]
         var reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
                                 createdAt: old.createdAt, status: .streaming)
         reply.versions = previous + [ChatMessageVersion(
-            content: "", reasoning: nil, status: .streaming, createdAt: old.createdAt)]
+            content: "", reasoning: nil, thinkingRequested: options.deepThinking,
+            status: .streaming, createdAt: old.createdAt)]
         reply.versionIndex = reply.versions!.count - 1
         sessions[index].messages[sessions[index].messages.count - 1] = reply
         sessions[index].updatedAt = .now

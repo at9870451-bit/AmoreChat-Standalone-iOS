@@ -47,6 +47,7 @@ import SwiftUI
                     Text("应用进入后台或开启减少动态效果后暂停视频。视频不应用图片模糊。").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     Button("重新裁剪已选图片") { onResource("crop:background_image_uri", false) }
+                        .accessibilityIdentifier("operit.resource.crop.background_image_uri")
                     toggle("背景模糊", "use_background_blur")
                     if values.bool("use_background_blur") { slider("模糊半径", "background_blur_radius", 1...30, step: 1) }
                 }
@@ -57,9 +58,9 @@ import SwiftUI
     private var input: some View {
         OperitSection("输入栏") {
             Picker("交互布局", selection: Binding(get: { values.explicitInputStyle ?? "original" }, set: { values.strings["input_style"] = $0 })) {
-                Text("原版布局").tag("original")
-                Text("经典").tag("classic")
-                Text("智能体").tag("agent")
+                Text("原版布局").tag("original").accessibilityIdentifier("operit.option.input_style.original")
+                Text("经典").tag("classic").accessibilityIdentifier("operit.option.input_style.classic")
+                Text("智能体").tag("agent").accessibilityIdentifier("operit.option.input_style.agent")
             }.accessibilityIdentifier("operit.input_style")
             toggle("透明输入栏", "chat_input_transparent")
             Toggle("浮动输入栏", isOn: Binding(get: { values.explicitInputFloating ?? true }, set: { values.setToggle("chat_input_floating", $0) }))

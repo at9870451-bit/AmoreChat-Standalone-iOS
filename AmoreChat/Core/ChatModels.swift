@@ -92,6 +92,8 @@ struct SkillInjectionReceipt: Codable, Identifiable, Sendable, Equatable {
 struct ChatMessageVersion: Codable, Sendable, Equatable {
     var content: String
     var reasoning: String?
+    /// nil preserves legacy inference from this version's own reasoning.
+    var thinkingRequested: Bool? = nil
     var reasoningDuration: TimeInterval? = nil
     var sources: [WebSource]? = nil
     var status: MessageStatus
@@ -104,6 +106,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     let role: ChatRole
     var content: String
     var reasoning: String?
+    /// true if any segment of this reply explicitly opted into thinking.
     /// nil identifies legacy/imported messages; infer only from their own nonempty reasoning.
     var thinkingRequested: Bool? = nil
     var reasoningDuration: TimeInterval? = nil
@@ -142,7 +145,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
         guard var versions, !versions.isEmpty else { return }
         let index = min(max(versionIndex ?? versions.count - 1, 0), versions.count - 1)
         versions[index] = ChatMessageVersion(content: content, reasoning: reasoning,
-                                             reasoningDuration: reasoningDuration,
+                                             thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                              sources: sources, status: status,
                                              failureReason: failureReason, createdAt: createdAt)
         self.versions = versions
@@ -152,11 +155,11 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     /// Append a snapshot of the current fields as a new selected version.
     mutating func pushCurrentVersion() {
         var versions = versions ?? [ChatMessageVersion(content: content, reasoning: reasoning,
-                                                        reasoningDuration: reasoningDuration,
+                                                        thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                                         sources: sources, status: status,
                                                         failureReason: failureReason, createdAt: createdAt)]
         versions.append(ChatMessageVersion(content: content, reasoning: reasoning,
-                                           reasoningDuration: reasoningDuration,
+                                           thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                            sources: sources, status: status,
                                            failureReason: failureReason, createdAt: createdAt))
         self.versions = versions
@@ -170,6 +173,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
         let version = versions[index]
         content = version.content
         reasoning = version.reasoning
+        thinkingRequested = version.thinkingRequested
         reasoningDuration = version.reasoningDuration
         sources = version.sources
         status = version.status

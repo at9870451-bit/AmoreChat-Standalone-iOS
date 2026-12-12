@@ -16,11 +16,21 @@ struct AmoreChatStandaloneApp: App {
                 .environment(controller)
                 .environment(localProfile)
                 .environment(theme)
+                .overlay {
+                    #if DEBUG
+                    if ThemeCoverageUITestFixture.enabled { ThemeCoverageUITestControls() }
+                    #endif
+                }
                 .task {
                     // Theme tokens are cached locally and applied before any network
                     // call, so the first frame already matches the user's theme.
                     theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
                     #if DEBUG
+                    if ThemeCoverageUITestFixture.enabled {
+                        do { try await ThemeCoverageUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated theme coverage fixture: \(error)") }
+                        return
+                    }
                     if ProcessInfo.processInfo.arguments.contains("--isolated-ui-test") && ProcessInfo.processInfo.arguments.contains("--message-layout-ui-test") {
                         await MessageLayoutUITestFixture.applyTheme()
                         return

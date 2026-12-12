@@ -37,6 +37,7 @@ struct OperitChatFields: View {
                     OperitSlider(title: "方形圆角", key: "avatar_corner_radius", range: 0...16, step: 1, values: $values)
                 }
                 TextField("自定义聊天标题", text: Binding(get: { values.string("custom_chat_title") }, set: { values.strings["custom_chat_title"] = $0 }))
+                    .accessibilityIdentifier("operit.custom_chat_title")
                 Text("全局用户名和头像仍可在侧栏个人资料中独立编辑；局部头像优先。人设选择与主题目标一致。").font(.footnote).foregroundStyle(.secondary)
             }
             OperitSection("显示选项") {
@@ -63,6 +64,7 @@ struct OperitChatFields: View {
         return VStack(alignment: .leading, spacing: 12) {
             OperitResourceField(title: "图片（支持 .9.png）", key: prefix + "uri", values: $values, onResource: onResource)
             OperitImageGuide(values: values, side: side).frame(height: 130)
+                .accessibilityIdentifier("operit.image.guide." + side)
             ForEach([("left", "左"), ("top", "上"), ("right", "右"), ("bottom", "下")], id: \.0) { entry in
                 OperitSlider(title: "裁剪" + entry.1, key: prefix + "crop_" + entry.0, range: 0...0.45, step: 0.01, values: $values)
             }
