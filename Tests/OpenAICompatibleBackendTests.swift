@@ -15,12 +15,24 @@ private final class StreamingURLProtocol: URLProtocol {
     static var transportError: URLError?
     static var deferErrorUntilChunk = false
     static var failAfterChunk: (() -> Void)?
-    private var stopped = false
+    private let stopLock = NSLock()
+    private var didStop = false
+    private var requestStopExpectation: XCTestExpectation?
+    private var stopped: Bool {
+        stopLock.lock()
+        defer { stopLock.unlock() }
+        return didStop
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        stopLock.lock()
+        guard !didStop else { stopLock.unlock(); return }
+        // Keep late cancellation callbacks attached to the request that started them.
+        requestStopExpectation = Self.stopExpectation
+        stopLock.unlock()
         Self.capturedRequest = request
         let response = HTTPURLResponse(url: request.url!, statusCode: Self.status,
                                        httpVersion: "HTTP/1.1", headerFields: ["Content-Type": Self.contentType])!
@@ -49,8 +61,14 @@ private final class StreamingURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {
-        stopped = true
-        Self.stopExpectation?.fulfill()
+        stopLock.lock()
+        guard !didStop else { stopLock.unlock(); return }
+        didStop = true
+        let expectation = requestStopExpectation
+        requestStopExpectation = nil
+        stopLock.unlock()
+        // URLSession can stop a protocol repeatedly, even after the next test starts.
+        expectation?.fulfill()
     }
 }
 
@@ -526,6 +544,25 @@ final class OpenAICompatibleBackendTests: XCTestCase {
             if hasStop { XCTAssertNil(result.error) }
             else { XCTAssertEqual(failureReason(result.error), .interrupted) }
         }
+    }
+
+    func testProtocolStopNotificationIsExactlyOnceAndBoundToItsRequest() {
+        StreamingURLProtocol.holdOpen = true
+        let firstStopped = expectation(description: "First request stopped once")
+        let secondStopped = expectation(description: "Second request stopped once")
+        firstStopped.assertForOverFulfill = true
+        secondStopped.assertForOverFulfill = true
+        let request = URLRequest(url: URL(string: "https://fixture.invalid/stream")!)
+        StreamingURLProtocol.stopExpectation = firstStopped
+        let first = StreamingURLProtocol(request: request, cachedResponse: nil, client: nil)
+        first.startLoading()
+        StreamingURLProtocol.stopExpectation = secondStopped
+        let second = StreamingURLProtocol(request: request, cachedResponse: nil, client: nil)
+        second.startLoading()
+        // A late stop for the first request must not fulfill the second's expectation.
+        DispatchQueue.concurrentPerform(iterations: 16) { _ in first.stopLoading() }
+        DispatchQueue.concurrentPerform(iterations: 16) { _ in second.stopLoading() }
+        wait(for: [firstStopped, secondStopped], timeout: 1)
     }
 
     func testClientTimeoutUsesFixedLocalCopyAndClassification() async throws {

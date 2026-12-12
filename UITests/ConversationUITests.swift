@@ -52,11 +52,11 @@ final class ConversationUITests: XCTestCase {
         let stop = app.buttons["composer.stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         let plus = app.buttons["composer.attach.toggle"]
-        XCTAssertTrue(plus.exists && speech.exists)
+        XCTAssertTrue(plus.exists)
         XCTAssertEqual(plus.frame.midY, stop.frame.midY, accuracy: 3)
-        XCTAssertEqual(speech.frame.midY, stop.frame.midY, accuracy: 3)
-        XCTAssertLessThan(plus.frame.midX, speech.frame.midX)
-        XCTAssertLessThan(speech.frame.midX, stop.frame.midX)
+        XCTAssertLessThan(plus.frame.midX, stop.frame.midX)
+        // The shipping composer hides voice while generating, then restores it.
+        XCTAssertFalse(speech.exists)
         XCTAssertFalse(app.buttons["composer.send"].exists)
         capture(app, "09-stop-and-voice")
         stop.tap()

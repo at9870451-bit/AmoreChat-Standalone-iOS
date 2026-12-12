@@ -54,6 +54,7 @@ struct OperitColorField: View {
     let key: String
     @Binding var values: OperitThemeValues
     @State private var hex = ""
+    @FocusState private var hexFocused: Bool
     @AppStorage("operit.recentColors.v1") private var recent = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -64,6 +65,7 @@ struct OperitColorField: View {
             }), supportsOpacity: true).accessibilityIdentifier("operit.color." + key)
             HStack {
                 TextField("#RRGGBB / #RRGGBBAA", text: $hex).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .focused($hexFocused)
                     .font(.system(.footnote, design: .monospaced))
                     .accessibilityIdentifier("operit.hex." + key)
                 Button("确认") {
@@ -72,8 +74,9 @@ struct OperitColorField: View {
                         let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()
                         if ThemeProtocol.validColor(expanded) { values.setHex(expanded, key); hex = expanded }
                     }
+                    hexFocused = false
                 }.font(.footnote).accessibilityIdentifier("operit.hex.apply." + key)
-                Button("自动") { values.ints.removeValue(forKey: key); hex = "" }.font(.footnote)
+                Button("自动") { values.ints.removeValue(forKey: key); hex = ""; hexFocused = false }.font(.footnote)
                     .accessibilityIdentifier("operit.hex.auto." + key)
             }
             if !recent.isEmpty {

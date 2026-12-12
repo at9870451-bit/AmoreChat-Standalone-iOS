@@ -33,6 +33,7 @@ import UniformTypeIdentifiers
     @State private var json = false
     @State private var licenses = false
     @State private var saving = false
+    @State private var saveGeneration = 0
     @State private var message = ""
     @State private var staged = Set<String>()
     @State private var ticket: ImportTicket?
@@ -56,7 +57,10 @@ import UniformTypeIdentifiers
                             OperitThemePreview(document: draft.document)
                             OperitThemeFields(tab: tab, values: values, onResource: beginImport)
                         }.padding(16)
-                    }.onChange(of: tab) { _, _ in proxy.scrollTo("start", anchor: .top) }
+                    }
+                    .accessibilityIdentifier("operit.theme.content")
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: tab) { _, _ in proxy.scrollTo("start", anchor: .top) }
                 }
                 if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary).padding(.horizontal) }
                 HStack {
@@ -65,7 +69,9 @@ import UniformTypeIdentifiers
                     Button("保存草稿") {
                         message = manager.saveTargetDraft(draft.document, target: targetID, scope: scope) ? "草稿已保存在本机，尚未应用" : (manager.lastError ?? "保存失败")
                     }.accessibilityIdentifier("operit.theme.draft")
-                    Button("保存并应用") { Task { _ = await save() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("operit.theme.apply")
+                    Button("保存并应用") { Task { _ = await save() } }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("operit.theme.apply")
+                        .accessibilityValue(saving ? "保存中" : "完成\(saveGeneration)")
                 }.font(.subheadline).padding(12).background(.regularMaterial).disabled(saving || scope != manager.resourceScope)
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -176,11 +182,11 @@ import UniformTypeIdentifiers
     }
     private func save() async -> Bool {
         guard !saving else { return false }
-        saving = true; defer { saving = false }
+        saving = true; message = ""; defer { saving = false }
         let captured = session, original = draft.document
         let ok = await manager.applyTarget(original, target: targetID, scope: scope)
         guard session == captured else { return false }
-        if ok { draft.saved(); manager.discardStaged(staged); staged = []; message = "主题已保存并应用" }
+        if ok { draft.saved(); manager.discardStaged(staged); staged = []; saveGeneration += 1; message = "主题已保存并应用" }
         else { message = manager.lastError ?? "保存失败，草稿仍在本页" }
         return ok
     }
