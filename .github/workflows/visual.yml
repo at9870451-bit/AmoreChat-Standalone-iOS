@@ -44,13 +44,18 @@ jobs:
             theme-basic-background) ARGS=(-only-testing:$U/testBasicModesColorsAndAllGlobalFontChoices -only-testing:$U/testImageBackgroundSavedResourceRecropBlurOpacityAndRemove -only-testing:$U/testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove) ;;
             theme-chat) ARGS=(-only-testing:$U/testChatDisplayFlagsReallyHideAndRestoreReasoningBody -only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape -only-testing:$U/testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop) ;;
             theme-input-interface) ARGS=(-only-testing:$U/testEveryInputLayoutFloatingTransparencyAndExclusiveGlass -only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
+            theme-color-focus) ARGS=(-only-testing:AmoreChatStandaloneTests/ColorFieldFocusTests) ;;
             theme-fix-bubbles) ARGS=(-only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape) ;;
             theme-fix-interface) ARGS=(-only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
-            theme-utility|theme-fix-utilities)
+            theme-utility|theme-fix-utilities|theme-fix-colors|theme-fix-photo)
               python3 -c 'import struct,zlib,os; w=h=96; chunk=lambda k,d:struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d)&0xffffffff); raw=b"".join(b"\x00"+bytes([40,130,220,255])*w for y in range(h)); open(os.environ["RUNNER_TEMP"]+"/theme-synthetic.png","wb").write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">2I5B",w,h,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))'
               xcrun simctl addmedia "$SIMULATOR_ID" "$RUNNER_TEMP/theme-synthetic.png"
               export TEST_RUNNER_THEME_UTILITY_SYNTHETIC_PHOTO=1
-              if [ "$SUITE" = theme-fix-utilities ]; then
+              if [ "$SUITE" = theme-fix-colors ]; then
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testPrimaryInvalidShortHEXNativeSlidersAndRecentColors)
+              elif [ "$SUITE" = theme-fix-photo ]; then
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testSyntheticPhotoImportThroughNativePickerCropAndSave)
+              elif [ "$SUITE" = theme-fix-utilities ]; then
                 ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testPrimaryInvalidShortHEXNativeSlidersAndRecentColors -only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testSyntheticPhotoImportThroughNativePickerCropAndSave)
               else
                 ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests -only-testing:AmoreChatStandaloneTests/ThemeVideoPlaybackTests)
