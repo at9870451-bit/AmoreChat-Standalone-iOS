@@ -81,9 +81,13 @@ import UniformTypeIdentifiers
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("云主题与收藏", systemImage: "cloud") { navigate(.gallery) }
+                            .accessibilityIdentifier("operit.theme.menu.gallery")
                         Button("JSON 高级编辑", systemImage: "curlybraces") { json = true }
+                            .accessibilityIdentifier("operit.theme.menu.json")
                         Button("开源许可与来源", systemImage: "doc.text") { licenses = true }
+                            .accessibilityIdentifier("operit.theme.menu.license")
                     } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityIdentifier("operit.theme.menu")
                 }
             }
             .interactiveDismissDisabled(draft.dirty || saving)
@@ -243,16 +247,19 @@ private struct OperitJSONEditor: View {
         NavigationStack {
             VStack {
                 TextEditor(text: $text).font(.system(.footnote, design: .monospaced))
-                if !error.isEmpty { Text(error).foregroundStyle(.red).font(.footnote) }
+                    .accessibilityIdentifier("operit.theme.json.text")
+                if !error.isEmpty { Text(error).foregroundStyle(.red).font(.footnote).accessibilityIdentifier("operit.theme.json.error") }
             }.padding().navigationTitle("JSON 高级编辑")
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }.accessibilityIdentifier("operit.theme.json.cancel")
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("更新草稿") {
                             guard let data = text.data(using: .utf8), data.count <= 262_144,
                                   let parsed = ThemeJSONValue.parse(data), ThemeProtocol.decode(parsed) != nil else { error = "请输入有效的主题 JSON 对象（≤256 KiB）"; return }
                             document = parsed; dismiss()
-                        }
+                        }.accessibilityIdentifier("operit.theme.json.update")
                     }
                 }
                 .onAppear {
