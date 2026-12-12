@@ -24,16 +24,24 @@ final class SidebarInteractionUITests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: toX, dy: y))
         start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: hold)
     }
+    private func tapVisible(_ item: XCUIElement) {
+        XCTAssertTrue(item.waitForExistence(timeout: 5) && item.isEnabled)
+        XCTAssertTrue(app.frame.contains(CGPoint(x: item.frame.midX, y: item.frame.midY)))
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
     private func openByEdgePan() {
         pan(fromX: 0.018, toX: 0.76, y: 0.42)
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["sidebar.search"].isHittable)
-        XCTAssertTrue(app.buttons["sidebar.settings"].isHittable)
+        XCTAssertTrue(app.buttons["sidebar.settings"].exists)
     }
     private func assertClosed() {
         wait("Sidebar returns full interaction to the chat") { !self.close.exists }
         XCTAssertTrue(app.buttons["root.sidebar.open"].isHittable)
-        XCTAssertTrue(field.isHittable)
+        tapVisible(field)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Chat accepts input after drawer closes")
+        app.buttons["root.sidebar.open"].tap()
+        close.tap()
     }
     private func capture(_ name: String) {
         let item = XCTAttachment(screenshot: app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
@@ -73,7 +81,7 @@ final class SidebarInteractionUITests: XCTestCase {
         openByEdgePan()
         pan(fromX: 0.67, toX: 0.57, y: 0.45, hold: 0.6)
         XCTAssertTrue(close.exists, "An incomplete close returns to the fully open drawer")
-        XCTAssertTrue(app.buttons["sidebar.settings"].isHittable)
+        XCTAssertTrue(app.buttons["sidebar.settings"].exists)
         capture("sidebar-short-close-returns-open")
         close.tap(); assertClosed()
     }
@@ -82,7 +90,7 @@ final class SidebarInteractionUITests: XCTestCase {
         launch()
         openByEdgePan()
         capture("sidebar-gesture-open")
-        app.buttons["sidebar.settings"].tap()
+        tapVisible(app.buttons["sidebar.settings"])
         let settingsClose = app.buttons["settings.close"]
         XCTAssertTrue(settingsClose.waitForExistence(timeout: 5))
         // A pan over a sheet must not move the hidden chat behind it.

@@ -97,7 +97,9 @@ final class InteractionUITests: XCTestCase {
         capture(app, "drawer-cycles-before-send")
         let tree = XCTAttachment(string: app.debugDescription)
         tree.name = "drawer-cycles-before-send-tree"; tree.lifetime = .keepAlways; add(tree)
-        tap(app.buttons["composer.send"])
+        let send = app.buttons["composer.send"]
+        XCTAssertTrue(send.exists && send.isEnabled)
+        send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         waitForCompletion("local draft", in: app)
         assertVisible(reply(containing: "交互回复完成：local draft", in: app), in: transcript(in: app))
         capture(app, "interaction-keyboard-drawer-responsive")

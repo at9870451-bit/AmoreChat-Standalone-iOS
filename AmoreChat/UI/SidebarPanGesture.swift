@@ -42,6 +42,8 @@ struct SidebarPanGesture: UIViewRepresentable {
             let value = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
             value.maximumNumberOfTouches = 1
             value.cancelsTouchesInView = true
+            value.delaysTouchesBegan = false
+            value.delaysTouchesEnded = false
             value.delegate = self
             return value
         }()
@@ -65,8 +67,11 @@ struct SidebarPanGesture: UIViewRepresentable {
             return start.x <= 32 && start.y < parent.openingRegionHeight && velocity.x > 0
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard parent.enabled else { return false }
+            guard parent.enabled, let anchor else { return false }
+            let point = touch.location(in: anchor)
+            guard anchor.bounds.contains(point) else { return false }
             if !parent.isOpen {
+                guard point.x <= 32, point.y < parent.openingRegionHeight else { return false }
                 var view = touch.view
                 while let current = view {
                     if current is UITextField || current is UITextView || current is UIControl { return false }
