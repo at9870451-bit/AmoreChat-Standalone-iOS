@@ -1,5 +1,6 @@
 // Operit native editor controls; LGPL-3.0-only; a3613c86176c555dce34e0274c997e3ffdc4ad3e.
 import SwiftUI
+import UIKit
 
 struct OperitSection<Content: View>: View {
     let title: String
@@ -74,9 +75,11 @@ struct OperitColorField: View {
                         let expanded = "#" + hex.dropFirst().map { String(repeating: String($0), count: 2) }.joined()
                         if ThemeProtocol.validColor(expanded) { values.setHex(expanded, key); hex = expanded }
                     }
-                    hexFocused = false
-                }.font(.footnote).accessibilityIdentifier("operit.hex.apply." + key)
-                Button("自动") { values.ints.removeValue(forKey: key); hex = ""; hexFocused = false }.font(.footnote)
+                    dismissHexKeyboard()
+                }.font(.footnote).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    .accessibilityIdentifier("operit.hex.apply." + key)
+                Button("自动") { values.ints.removeValue(forKey: key); hex = ""; dismissHexKeyboard() }.font(.footnote)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .accessibilityIdentifier("operit.hex.auto." + key)
             }
             if !recent.isEmpty {
@@ -91,6 +94,14 @@ struct OperitColorField: View {
             }
         }.onAppear { hex = values.hex(key) ?? "" }
             .onChange(of: values.ints[key]) { _, _ in hex = values.hex(key) ?? "" }
+    }
+    private func dismissHexKeyboard() {
+        hexFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        // A color mutation can rebuild the preview in the same transaction.
+        DispatchQueue.main.async {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
     }
 }
 struct OperitResourceField: View {

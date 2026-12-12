@@ -88,6 +88,11 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         let item = app.sliders["operit.slider." + key]; reveal(item)
         let before = String(describing: item.value)
         item.adjust(toNormalizedSliderPosition: position)
+        // Nine-patch imports can already equal the first requested step. Exercise
+        // the opposite side as well rather than mistaking an unchanged step for a bug.
+        if String(describing: item.value) == before {
+            item.adjust(toNormalizedSliderPosition: position < 0.5 ? 0.9 : 0.1)
+        }
         XCTAssertNotEqual(String(describing: item.value), before, key)
     }
     private func replace(_ field: XCUIElement, _ text: String) {
@@ -102,7 +107,8 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         app.buttons["operit.hex.apply." + key].tap()
         let expected = hex.count == 7 ? hex + "FF" : hex
         XCTAssertEqual(field.value as? String, expected, key)
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "Color confirmation releases its keyboard")
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Color confirmation releases its keyboard")
     }
     private func screenshot(_ name: String) {
         let item = XCTAttachment(screenshot: app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
