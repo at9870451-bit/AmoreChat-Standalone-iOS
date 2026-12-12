@@ -35,7 +35,9 @@ import CryptoKit
             persist()
         }
     }
-    private(set) var thinkingEnabled = false
+    // Keep explicit intent across model/capability outages; only expose an effective opt-in.
+    private var thinkingPreference = false
+    var thinkingEnabled: Bool { thinkingPreference && supportsThinking }
     private(set) var webSearchEnabled = false
     var isGenerating = false
     var isLoading = true
@@ -181,13 +183,11 @@ import CryptoKit
         if changed {
             cancelContextSummary()
             modeConfigurationID = UUID()
-            thinkingEnabled = false
             webSearchEnabled = false
         }
         modeProfile = profile
         modeCredentialDigest = credentialDigest
         modeWasReady = backendReady
-        if !supportsThinking { thinkingEnabled = false }
         if !supportsWebSearch { webSearchEnabled = false }
         errorText = routeMissing ? "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。" : nil
     }
@@ -207,7 +207,7 @@ import CryptoKit
     @discardableResult
     func setThinking(_ enabled: Bool) -> Bool {
         guard !isLoading, !isImporting, !enabled || supportsThinking else { return false }
-        thinkingEnabled = enabled
+        thinkingPreference = enabled
         return true
     }
 
