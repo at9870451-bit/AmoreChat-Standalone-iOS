@@ -101,7 +101,19 @@ final class InteractionUITests: XCTestCase {
         XCTAssertTrue(send.exists && send.isEnabled)
         send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         waitForCompletion("local draft", in: app)
-        assertVisible(reply(containing: "交互回复完成：local draft", in: app), in: transcript(in: app))
+        capture(app, "drawer-cycles-after-send")
+        let completedTree = XCTAttachment(string: app.debugDescription)
+        completedTree.name = "drawer-cycles-after-send-tree"; completedTree.lifetime = .keepAlways; add(completedTree)
+        // Stream completion can replace the SwiftUI row's AX element. Requery
+        // both actual elements during layout settling instead of retaining the
+        // wrapper selected before its final text/layout transaction.
+        waitUntil("Completed reply stays in the actual transcript viewport", timeout: 10) {
+            let answer = self.reply(containing: "交互回复完成：local draft", in: app)
+            let canvas = self.transcript(in: app)
+            guard answer.exists, canvas.exists else { return false }
+            let intersection = answer.frame.intersection(canvas.frame)
+            return !intersection.isNull && intersection.width > 8 && intersection.height > 8
+        }
         capture(app, "interaction-keyboard-drawer-responsive")
     }
 
