@@ -141,7 +141,19 @@ final class DrawerBackgroundUITests: XCTestCase {
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "Composer accepts focus after closing")
         let prompt = "drawer \(appearance)"
-        field.typeText(prompt)
+        // Each injected key must reach the actual SwiftUI binding before the
+        // next key is sent; do not mistake a queued AX value for lost input.
+        var typed = ""
+        for character in prompt {
+            field.typeText(String(character))
+            typed.append(character)
+            let expected = typed
+            wait("Composer publishes the typed prefix: \(expected)") {
+                let current = self.app.descendants(matching: .any)
+                    .matching(identifier: "composer.message").firstMatch
+                return current.value as? String == expected
+            }
+        }
         XCTAssertEqual(field.value as? String, prompt)
         let send = app.buttons["composer.send"]
         XCTAssertTrue(send.waitForExistence(timeout: 4) && send.isEnabled)
