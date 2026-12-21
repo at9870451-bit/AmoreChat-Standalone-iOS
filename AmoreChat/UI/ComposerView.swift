@@ -43,7 +43,7 @@ struct ComposerView: View {
     private var searchContext: SearchConsentContext {
         SearchConsentContext(accountID: account.user?.id, configurationID: controller.modeConfigurationID)
     }
-    @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 16.5
+    @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 15
     @ScaledMetric(relativeTo: .subheadline) private var chipSize: CGFloat = 13.5
 
     private var hasText: Bool { !controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -98,7 +98,9 @@ struct ComposerView: View {
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
                 .foregroundStyle(inputText)
-                .frame(minHeight: appearance.textHeight, alignment: .topLeading)
+                // Gemini-style single-line bar: keep one compact row until the
+                // text actually needs more, then grow upward from the same baseline.
+                .frame(minHeight: min(appearance.textHeight, 36), alignment: .topLeading)
                 // Text entry stays transparent unless the user explicitly chooses
                 // a separate inner surface in the local theme editor.
                 .background {
@@ -121,7 +123,7 @@ struct ComposerView: View {
             }
             .padding(.leading, appearance.widgetInset(for: "leading"))
             .padding(.trailing, appearance.widgetInset(for: "trailing"))
-            .frame(minHeight: appearance.textHeight, alignment: .top)
+            .frame(minHeight: min(appearance.textHeight, 36), alignment: .top)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
@@ -159,10 +161,10 @@ struct ComposerView: View {
                     }
                 }
 
-                HStack(alignment: .bottom, spacing: 6) {
+                HStack(alignment: .center, spacing: 4) {
                     toolsToggle
 
-                    HStack(alignment: .top, spacing: 4) {
+                    HStack(alignment: .center, spacing: 4) {
                         if voiceMode || speechInputActive {
                             voicePad
                         } else {
@@ -175,7 +177,7 @@ struct ComposerView: View {
                     if controller.isGenerating { stopAction }
                     else if showSend { sendAction }
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 40)
 
                 if attachmentsOpen {
                     HStack(spacing: 7) {
@@ -356,7 +358,7 @@ struct ComposerView: View {
             Image(systemName: ThemeComposerButtonStyle.symbol(control("attach")?.glyph,
                                                               fallback: attachmentsOpen ? "xmark" : "plus"))
         }
-        .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 25))
+        .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 19))
         .disabled(controller.isGenerating || controller.isImporting || speechInputActive || controller.isAttachingFile)
         .accessibilityLabel(attachmentsOpen ? "收起功能" : "展开功能")
         .accessibilityIdentifier("composer.attach.toggle")
@@ -386,7 +388,7 @@ struct ComposerView: View {
         Button(action: sendMessage) {
             Image(systemName: ThemeComposerButtonStyle.symbol(control("send")?.glyph, fallback: "arrow.up"))
         }
-        .buttonStyle(sendStyle(size: 17))
+        .buttonStyle(sendStyle(size: 15))
         .disabled(!canSend)
         .accessibilityLabel("发送消息")
         .accessibilityIdentifier("composer.send")
@@ -411,7 +413,7 @@ struct ComposerView: View {
         }
         .buttonStyle(ThemeComposerButtonStyle(token: control("voice"),
             baseTint: ThemeComposerAppearance.color(appearance.original?.voiceFg, speechInputActive ? ChatTheme.accent : inputText),
-            baseBackground: ThemeComposerAppearance.color(appearance.original?.voiceBg, .clear), baseIconSize: 25))
+            baseBackground: ThemeComposerAppearance.color(appearance.original?.voiceBg, .clear), baseIconSize: 20))
         .disabled(speechFinishing || controller.isLoading || controller.isGenerating || controller.isImporting)
         .accessibilityLabel(speechFinishing ? "正在整理语音" : (speechInputActive ? "结束语音输入" : (showsKeyboard ? "切换键盘" : "语音输入")))
         .accessibilityIdentifier(showsKeyboard ? "composer.keyboard" : "composer.speech")
