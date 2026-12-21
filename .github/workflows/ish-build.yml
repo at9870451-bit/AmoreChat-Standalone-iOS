@@ -1,0 +1,48 @@
+name: Build iSH runtime
+
+# Builds the iSH (Alpine Linux) static libraries and the Alpine rootfs for
+# AmoreChat, and uploads them as an artifact. Run manually; the result is
+# committed into deps/ by a follow-up step, so this is not part of CI.
+on:
+  workflow_dispatch:
+
+jobs:
+  ish:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Build iSH static libraries
+        run: ./deps/build_ish.sh
+
+      - name: Prepare Alpine rootfs
+        run: ./deps/prepare_alpine_rootfs.sh
+
+      - name: Verify artefacts
+        run: |
+          set -euo pipefail
+          ls -la deps/libs deps/include deps/resources
+          test -f deps/libs/libish.a
+          test -f deps/libs/libfakefs.a
+          test -f deps/resources/alpine-rootfs.zip
+          du -sh deps/libs deps/include deps/resources
+
+      - name: Upload iSH runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: ish-runtime
+          path: |
+            deps/libs
+            deps/include
+            deps/resources
+          if-no-files-found: error
+          retention-days: 14

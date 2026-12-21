@@ -7,3 +7,8 @@ DerivedData/
 *.ipa
 *.p12
 *.mobileprovision
+deps/libs/
+deps/include/
+deps/resources/
+deps/ish/build-ios/
+deps/ish/deps/linux/
