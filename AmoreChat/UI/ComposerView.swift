@@ -565,12 +565,12 @@ private struct ModePressStyle: ButtonStyle {
 
 /// Dynamic colors keep the dark reference while remaining readable in light mode.
 private enum ComposerColors {
-    private static var manager: ThemeManager { ThemeManager.shared }
+    @MainActor private static var manager: ThemeManager { ThemeManager.shared }
 
-    static var actionBlue: Color { manager.inputCaretColor ?? Color(red: 0.23, green: 0.39, blue: 0.84) }
-    static var text: Color { manager.inputColor(manager.input?.fg, fallback: Color(uiColor: .label)) }
+    @MainActor static var actionBlue: Color { manager.inputCaretColor ?? Color(red: 0.23, green: 0.39, blue: 0.84) }
+    @MainActor static var text: Color { manager.inputColor(manager.input?.fg, fallback: Color(uiColor: .label)) }
     static var secondary = Color(uiColor: .secondaryLabel)
-    static var card: Color {
+    @MainActor static var card: Color {
         let base = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.155, green: 0.155, blue: 0.16, alpha: 1)
@@ -580,7 +580,7 @@ private enum ComposerColors {
         let alpha = manager.inputAlpha
         return alpha >= 0.999 ? themed : themed.opacity(alpha)
     }
-    static var cardBorder: Color {
+    @MainActor static var cardBorder: Color {
         let base = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(white: 0.30, alpha: 1)
