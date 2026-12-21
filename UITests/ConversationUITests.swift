@@ -16,9 +16,6 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["composer.speech.hold"].waitForExistence(timeout: 8))
         capture(app, "06-voice-mode")
         app.buttons["composer.keyboard"].tap()
-        let tools = app.buttons["composer.attach.toggle"]
-        XCTAssertTrue(tools.waitForExistence(timeout: 8))
-        tools.tap()
         // Thinking defaults to off. Unsolicited backend reasoning is deliberately
         // hidden unless this request opted in; exercise the real mode control.
         let thinkingMode = app.buttons["composer.mode.thinking"]
