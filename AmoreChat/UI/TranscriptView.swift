@@ -53,7 +53,8 @@ struct TranscriptView: View {
                         ForEach(storedMessages[window]) { message in
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
-                                        onReadAloud: onReadAloud)
+                                        onReadAloud: onReadAloud,
+                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)))
                                 .id(message.id)
                         }
                         if window.upperBound < storedMessages.count {
@@ -231,6 +232,7 @@ private struct MessageHost: View {
     let stored: ChatMessage
     let isLast: Bool
     let onReadAloud: (String) -> Void
+    let transcriptWidth: CGFloat
 
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
@@ -250,7 +252,7 @@ private struct MessageHost: View {
                    canEdit: message.role == .user && controller.messageActionsAvailable,
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
-                           || !message.attachments.isEmpty))
+                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth)
             .equatable()
     }
 }
@@ -262,6 +264,7 @@ private struct MessageRow: View, Equatable {
             && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
+            && lhs.transcriptWidth == rhs.transcriptWidth
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
@@ -277,6 +280,7 @@ private struct MessageRow: View, Equatable {
     let canContinue: Bool
     let canEdit: Bool
     let canReexecute: Bool
+    let transcriptWidth: CGFloat
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -359,15 +363,14 @@ private struct MessageRow: View, Equatable {
                 if !message.content.isEmpty {
                     Group {
                         if isUser {
-                            UserMessageBubble(source: message.content)
+                            UserMessageBubble(source: message.content,
+                                maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
+                                bubble: userBubble)
                                 .equatable()
-                                .modifier(ThemedMessageBubbleStyle(bubble: userBubble, isUser: true))
                         } else {
-                            RichTextView(source: message.content, isStreaming: message.status == .streaming)
+                            RichTextView(source: message.content, isStreaming: message.status == .streaming,
+                                         assistantBubble: assistantBubble)
                                 .equatable()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("message.assistant.content")
-                                .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
                         }
                     }
                 } else if message.status == .streaming &&
@@ -426,9 +429,8 @@ private struct MessageRow: View, Equatable {
                     .buttonStyle(.plain)
                 }
             }
-            .frame(maxWidth: 590, alignment: isUser ? .trailing : .leading)
+            .frame(maxWidth: isUser ? 590 : .infinity, alignment: isUser ? .trailing : .leading)
             .contextMenu { messageActions }
-            if !isUser { Spacer(minLength: 12) }
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)

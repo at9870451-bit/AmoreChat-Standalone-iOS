@@ -25,12 +25,12 @@
     }
   },
   "user_bubble": {
-    "bg": "#C62B3A",
-    "fg": "#FFFFFF",
+    "bg": "#1F684B",
+    "fg": "#FFFDF4",
     "radius": 20,
     "alpha": 1,
     "borderWidth": 1,
-    "borderColor": "#F2D9A0",
+    "borderColor": "#E6D79A",
     "fontSize": 16.5,
     "fontWeight": "regular",
     "paddingX": 13,
@@ -40,12 +40,12 @@
     "shadowColor": "#00000062"
   },
   "assistant_bubble": {
-    "bg": "#12352F",
-    "fg": "#E9F5EE",
+    "bg": "#F1F6EF",
+    "fg": "#163D35",
     "radius": 20,
     "alpha": 1,
     "borderWidth": 1,
-    "borderColor": "#2E7D5B",
+    "borderColor": "#BFDACB",
     "fontSize": 16.5,
     "fontWeight": "regular",
     "paddingX": 13,
@@ -291,8 +291,8 @@
         "borderColor": "#F2D9A0"
       }
     },
-    "innerBg": "#0C2127",
-    "innerAlpha": 0.4,
+    "innerBg": "#0E3030",
+    "innerAlpha": 0,
     "shadow": 6,
     "shadowColor": "#00000077",
     "bottomInset": 10,
@@ -301,7 +301,8 @@
     "glassAlpha": 0.98,
     "height": 72,
     "fontWeight": "regular",
-    "lineSpacing": 3
+    "lineSpacing": 3,
+    "decoration": "christmas"
   },
   "buttons": {
     "primaryBg": "#C62B3A",
@@ -323,7 +324,6 @@
     "bg": "#0C2127",
     "fg": "#F3FAF5",
     "blur": 14,
-    "divider": "#569888",
     "titleSize": 17,
     "drawer": {
       "bg": "#0E3030",

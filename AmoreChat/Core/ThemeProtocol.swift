@@ -97,7 +97,59 @@ enum ThemeProtocol {
         }
         let safe = normalize(.object(raw))
         guard let bytes = safe.encoded() else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Theme is not encodable")) }
-        return (try JSONDecoder().decode(ThemeConfig.self, from: bytes), safe)
+        let render = sanitized(safe)
+        return (try JSONDecoder().decode(ThemeConfig.self, from: render.encoded() ?? bytes), safe)
+    }
+
+    private static let objectFields: Set<String> = ["background", "userBubble", "assistantBubble", "inputBar", "glassEffect",
+        "buttons", "icons", "navigation", "cards", "typography", "animations", "assets", "perPage", "labels", "states",
+        "navigation", "drawer", "bottom", "actionBar", "avatar", "floating", "default", "focus", "typing", "expanded", "sending",
+        "recording", "call", "keyboard", "attach", "send", "voice", "thinking", "search", "image", "file", "pressed", "disabled",
+        "chat", "sidebar", "settings", "snow", "fireworks", "splash"]
+    private static let colorFields: Set<String> = ["bg", "fg", "borderColor", "shadowColor", "color", "tint", "primaryBg", "primaryFg",
+        "sendBg", "sendFg", "voiceBg", "voiceFg", "placeholder", "caret", "innerBg", "onBg", "onFg", "icon", "onIcon", "divider", "muted"]
+    private static let numbers: [String: ClosedRange<Double>] = {
+        var r: [String: ClosedRange<Double>] = [:]
+        for k in ["alpha","overlayAlpha","innerAlpha","pressedAlpha","disabledAlpha","glassAlpha","cropX","cropY"] { r[k] = 0...1 }
+        for k in ["radius","paddingX","paddingY","bottomInset","gap","blur","shadow","lineSpacing"] { r[k] = 0...64 }
+        for k in ["fontSize","titleSize","bodySize","captionSize"] { r[k] = 10...36 }
+        r["borderWidth"] = 0...8; r["maxWidthRatio"] = 0.35...1; r["angle"] = 0...360; r["scale"] = 1...3
+        r["height"] = 32...220; r["size"] = 10...56; r["iconSize"] = 10...32; r["minSize"] = 36...64
+        r["lineHeight"] = 1...2.5; r["speed"] = 0.25...3; r["density"] = 1...48
+        return r
+    }()
+
+    private static func sanitized(_ value: ThemeJSONValue, level: Int = 0, parent: String = "") -> ThemeJSONValue {
+        guard level < 12, let root = value.dictionary else { return value }
+        var valid: [String:ThemeJSONValue] = [:]
+        for (key, entry) in root {
+            if key == "imageUrl" || (parent == "assets" && ["background","preview","splash"].contains(key)) {
+                if case let .string(raw) = entry, imageURL(raw) != nil { valid[key] = entry }
+            } else if objectFields.contains(key) {
+                if entry.dictionary != nil { valid[key] = sanitized(entry, level: level+1, parent: key) }
+            } else if colorFields.contains(key) {
+                if case let .string(raw) = entry, validColor(raw) { valid[key] = entry }
+            } else if key == "colors" {
+                if case let .array(items) = entry, (2...8).contains(items.count), items.allSatisfy({ if case let .string(raw) = $0 { return validColor(raw) }; return false }) { valid[key] = entry }
+            } else if let range = numbers[key] {
+                let v: Double?
+                switch entry { case let .number(n): v = n; case let .integer(n): v = Double(n); default: v = nil }
+                if let v, v.isFinite && range.contains(v) { valid[key] = entry }
+            } else if key == "enabled" {
+                if case .bool = entry { valid[key] = entry }
+            } else if ["type","fit","fontWeight","fontFamily","glyph","alignment","festival","themeName","themeCategory","themeStartTime","themeEndTime"].contains(key) {
+                if case .string = entry { valid[key] = entry }
+            } else { valid[key] = entry }
+        }
+        return .object(valid)
+    }
+
+    static func wire(_ source: ThemeJSONValue) -> ThemeJSONValue {
+        guard var root = source.dictionary else { return source }
+        for (snake, camel) in aliases where ["schema", "theme", "user_bubble", "assistant_bubble", "input_bar", "glass_effect"].contains(where: { snake.hasPrefix($0) }) {
+            if let value = root.removeValue(forKey: camel) { root[snake] = value }
+        }
+        return .object(root)
     }
 
     static func decode(_ source: ThemeJSONValue) -> (ThemeConfig, ThemeJSONValue)? {
@@ -118,6 +170,20 @@ enum ThemeProtocol {
             }
         }
         return .object(result)
+    }
+
+    static func available(_ start: String?, _ end: String?, now: Date = Date()) -> Bool {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func parse(_ raw: String) -> Date? {
+            parser.formatOptions.insert(.withFractionalSeconds)
+            if let date = parser.date(from: raw) { return date }
+            parser.formatOptions.remove(.withFractionalSeconds)
+            return parser.date(from: raw)
+        }
+        if let start, let date = parse(start), date > now { return false }
+        if let end, let date = parse(end), date <= now { return false }
+        return true
     }
 
     static func validColor(_ value: String?) -> Bool {
@@ -147,6 +213,84 @@ enum ThemeProtocol {
         }
         if raw.hasPrefix("/theme-presets/"), let url = BackendConfig.absoluteURL(raw),
            url.scheme?.lowercased() == "https", url.host?.lowercased() == BackendConfig.baseURL.host?.lowercased() { return url }
+        if raw.hasPrefix("amoretheme://local/"),
+           let url = URL(string: raw), url.host == "local", url.user == nil, url.password == nil,
+           url.query == nil, url.fragment == nil, url.pathComponents.count == 2,
+           localImageFilename(raw) != nil { return url }
         return nil
+    }
+
+    static func localImageFilename(_ raw: String) -> String? {
+        let prefix = "amoretheme://local/"
+        guard raw.hasPrefix(prefix) else { return nil }
+        let filename = String(raw.dropFirst(prefix.count))
+        guard filename.count == 40, filename.hasSuffix(".jpg") else { return nil }
+        let value = String(filename.dropLast(4))
+        guard let uuid = UUID(uuidString: value), uuid.uuidString.lowercased() == value else { return nil }
+        return filename
+    }
+
+    static func localImageReferences(in document: ThemeJSONValue) -> [String]? {
+        var refs: [String] = []
+        func walk(_ value: ThemeJSONValue) -> Bool {
+            switch value {
+            case .object(let values):
+                for item in values.values where !walk(item) { return false }
+            case .array(let values):
+                for item in values where !walk(item) { return false }
+            case .string(let raw) where raw.hasPrefix("amoretheme://local/"):
+                guard localImageFilename(raw) != nil else { return false }
+                refs.append(raw)
+            default: break
+            }
+            return true
+        }
+        return walk(document) ? refs : nil
+    }
+
+    static func remoteImageFields(in document: ThemeJSONValue) -> [([String], URL)] {
+        var found: [([String], URL)] = []
+        func walk(_ value: ThemeJSONValue, path: [String], parent: String?) {
+            if let object = value.dictionary {
+                for (key, child) in object {
+                    let imageKey = key == "imageUrl" || (parent == "assets" && ["background", "preview", "splash"].contains(key))
+                    if imageKey, case .string(let raw) = child,
+                       let url = imageURL(raw), url.scheme?.lowercased() == "https" {
+                        found.append((path + [key], url))
+                    } else { walk(child, path: path + [key], parent: key) }
+                }
+            } else if case .array(let values) = value {
+                for (i, child) in values.enumerated() { walk(child, path: path + [String(i)], parent: parent) }
+            }
+        }
+        walk(document, path: [], parent: nil)
+        return found
+    }
+
+}
+
+
+
+
+
+extension ThemeProtocol {
+    private static func replacing(_ value: ThemeJSONValue, at path: ArraySlice<String>,
+                                  with replacement: ThemeJSONValue) -> ThemeJSONValue {
+        guard let key = path.first else { return replacement }
+        if let object = value.dictionary {
+            var updated = object
+            if let old = object[key] { updated[key] = replacing(old, at: path.dropFirst(), with: replacement) }
+            return .object(updated)
+        }
+        if case let .array(values) = value, let index = Int(key), values.indices.contains(index) {
+            var updated = values
+            updated[index] = replacing(updated[index], at: path.dropFirst(), with: replacement)
+            return .array(updated)
+        }
+        return value
+    }
+
+    static func replacingImageReference(in document: ThemeJSONValue, path: [String], reference: String) -> ThemeJSONValue {
+        replacing(document, at: path[...], with: .string(reference))
     }
 }

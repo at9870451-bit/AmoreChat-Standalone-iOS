@@ -13,6 +13,7 @@ struct AmoreChatStandaloneApp: App {
     var body: some Scene {
         WindowGroup {
             BackendGateView(auth: auth, controller: controller, speech: speech, reader: reader)
+                .environment(controller)
                 .environment(localProfile)
                 .environment(theme)
                 .task {
@@ -44,7 +45,6 @@ struct BackendGateView: View {
         // Local chat, imports, settings and BYOK never depend on a CDN or an
         // account check. Server credentials remain optional and server-validated.
         RootView(controller: controller, speech: speech, reader: reader)
-        .overlay { ThemeAmbientOverlay() }
         .environment(auth)
         .task(id: scenePhase) {
             // A BGAppRefresh-only launch must not restore accounts or start auth
@@ -58,6 +58,14 @@ struct BackendGateView: View {
         }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
+            if scenePhase == .active && !auth.isTestMode { await ThemeManager.shared.start() }
+        }
+        .task(id: scenePhase == .active && !auth.isTestMode ? auth.sessionRevision : nil) {
+            guard scenePhase == .active, !auth.isTestMode else { return }
+            while !Task.isCancelled {
+                await ThemeManager.shared.start()
+                try? await Task.sleep(for: .seconds(90))
+            }
         }
         .fullScreenCover(isPresented: avatarSetupPresented) {
             AvatarSetupView(isInitialSetup: true)
@@ -236,8 +244,8 @@ struct RootView: View {
         let panelHeight = fullHeight - previewBottomGap + previewTop
         let panelShape = RoundedRectangle(cornerRadius: sidebarOpen ? 38 : 0, style: .continuous)
         return ZStack(alignment: .topLeading) {
-            ChatTheme.canvas.ignoresSafeArea()
-                .frame(width: size.width, height: fullHeight)
+            ThemeCanvas(page: "chat", preview: ThemeManager.shared.config)
+                .ignoresSafeArea().frame(width: size.width, height: fullHeight)
             if sidebarOpen {
                 SidebarView(controller: controller,
                             bottomSafeAreaInset: bottomInset,
@@ -297,7 +305,14 @@ struct RootView: View {
             // visible after translation, matching the reference rather than reflowing text.
             .frame(width: size.width, height: panelHeight - previewContentInset, alignment: .top)
             .padding(.top, previewContentInset)
-            .background(sidebarOpen ? ChatTheme.drawerPreview : ChatTheme.canvas)
+            .background {
+                ZStack {
+                    if sidebarOpen { ChatTheme.drawerPreview }
+                    else { ThemeCanvas() }
+                    ThemeAmbientOverlay()
+                }
+            }
+            .overlay { ThemeFestivalSplash() }
             .clipShape(panelShape)
             .overlay {
                 panelShape

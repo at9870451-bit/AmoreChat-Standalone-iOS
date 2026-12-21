@@ -63,6 +63,15 @@ actor ChatArchive {
             .appendingPathExtension(safeExtension.isEmpty ? "bin" : safeExtension)
         let byteCount = try LocalDocumentImport.copy(source, to: destination, maxBytes: maxBytes)
         let mime = UTType(filenameExtension: safeExtension)?.preferredMIMEType ?? "application/octet-stream"
+        if preferredName == nil && (safeExtension == "zip" || mime == "application/zip") {
+            do {
+                try ZIPAttachmentText.extract(from: destination, to: ZIPAttachmentText.sidecar(for: destination))
+                return ChatAttachment(id: id, name: displayName, localURL: destination, type: "application/zip", byteCount: byteCount)
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw error
+            }
+        }
         let sendable = Self.sendableTextExtensions.contains(safeExtension) ||
             ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
              "application/pdf"].contains(mime)
@@ -100,6 +109,9 @@ actor ChatArchive {
     func removeMedia(_ attachment: ChatAttachment) {
         let own = mediaURL.standardizedFileURL.path + "/"
         guard attachment.localURL.standardizedFileURL.path.hasPrefix(own) else { return }
+        if attachment.type == "application/zip" {
+            try? FileManager.default.removeItem(at: ZIPAttachmentText.sidecar(for: attachment.localURL))
+        }
         try? FileManager.default.removeItem(at: attachment.localURL)
     }
 }

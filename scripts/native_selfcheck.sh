@@ -30,9 +30,11 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/ChatModels.swift"
   "$ROOT/AmoreChat/Core/WebSource.swift"
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift"
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift"
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift"
+  "$ROOT/AmoreChat/Core/MarkdownHistoryImport.swift"
   "$ROOT/scripts/native_selfcheck.swift"
 )
 xcrun --sdk macosx swiftc \
@@ -42,6 +44,14 @@ xcrun --sdk macosx swiftc \
   -module-name AmoreChatNativeSelfCheck \
   "${SOURCES[@]}" -o "$WORK/native-selfcheck"
 "$WORK/native-selfcheck" "$WORK/synthetic.zip" "$WORK"
+
+# File-backed ZIP request encoding: no UIKit, network, credentials or archive-sized JSON object.
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/Core/ZIPWireBody.swift" \
+  "$ROOT/scripts/native_zipwire_selfcheck.swift" -o "$WORK/native-zipwire-selfcheck"
+"$WORK/native-zipwire-selfcheck"
 
 # Compile the production auth state machine and bounded HTTP client. URLProtocol
 # intercepts every request; in-memory persistence contains synthetic values only.
@@ -54,6 +64,8 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
   "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
   "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
   "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
@@ -65,6 +77,28 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
   "$ROOT/scripts/native_auth_selfcheck.swift" -o "$WORK/native-auth-selfcheck"
 "$WORK/native-auth-selfcheck"
+
+# Host-side Theme Studio wire/asset validation with the same production sources.
+xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  -module-name AmoreChatThemeSelfCheck \
+  "$ROOT/AmoreChat/Core/BackendPublicConfig.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
+  "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
+  "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ThemeModel.swift" \
+  "$ROOT/AmoreChat/Core/ThemeProtocol.swift" \
+  "$ROOT/AmoreChat/Core/BackendAuthStore.swift" \
+  "$ROOT/AmoreChat/Core/AuthSessionPersistence.swift" \
+  "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
+  "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
+  "$ROOT/AmoreChat/Core/ChatModels.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
+  "$ROOT/AmoreChat/Core/ServerChatAuthorization.swift" \
+  "$ROOT/scripts/native_theme_selfcheck.swift" -o "$WORK/native-theme-selfcheck"
+"$WORK/native-theme-selfcheck" "$ROOT"
 
 # Pure Foundation window budgets: no UIKit layout or simulator is involved.
 xcrun --sdk macosx swiftc -O -D VISIBLE_MESSAGE_SYNTHETIC \
@@ -83,6 +117,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \
@@ -144,6 +179,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
+  "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \

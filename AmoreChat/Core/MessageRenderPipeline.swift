@@ -114,6 +114,8 @@ actor MessageRenderPipeline {
                 index += 1
                 if line.isEmpty {
                     append(line, kind: 1) { .blank }
+                } else if let styled = MathMarkup.styledInline(line) {
+                    append(line, kind: 0) { .text(styled) }
                 } else if MathMarkup.containsInlineMath(line) {
                     append(line, kind: 4) { .formula(source: line, display: false, html: MathMarkup.html(line, display: false)) }
                 } else {

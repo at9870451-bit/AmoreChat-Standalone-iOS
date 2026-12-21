@@ -163,9 +163,6 @@ extension ChatArchive {
         -> (sessions: [ChatSession], added: Int, duplicates: Int) {
         let known = Set(existing.map(\.id))
         let additions = result.sessions.filter { !known.contains($0.id) }
-        guard existing.count + additions.count <= 10_000 else {
-            throw DeepSeekImportError.unsafeArchive("合并后的会话过多")
-        }
         guard !additions.isEmpty else { return (existing, 0, result.sessions.count) }
         var copied = [ChatAttachment](), replacements = [URL: ChatAttachment]()
         do {

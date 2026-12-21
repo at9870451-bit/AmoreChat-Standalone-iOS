@@ -66,7 +66,11 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(ChatTheme.settingsBackground.ignoresSafeArea())
+        .background {
+                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                    ThemeCanvas(page: "settings").ignoresSafeArea()
+                } else { ChatTheme.settingsBackground.ignoresSafeArea() }
+            }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $page) { page in
             NavigationStack {
@@ -213,7 +217,11 @@ struct SettingsView: View {
                 }
                 .padding(16)
             }
-            .background(ChatTheme.settingsBackground.ignoresSafeArea())
+            .background {
+                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                    ThemeCanvas(page: "settings").ignoresSafeArea()
+                } else { ChatTheme.settingsBackground.ignoresSafeArea() }
+            }
         case .backgroundRefresh: BackgroundRefreshSettingsView()
         case .updates: UpdateCheckPage(version: version)
         case .agreement: ServiceDisclosuresView()

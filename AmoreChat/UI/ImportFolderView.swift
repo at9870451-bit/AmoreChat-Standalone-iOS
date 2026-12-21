@@ -2,8 +2,20 @@ import SwiftUI
 
 /// A fallback for a provider that lists a file but does not return its URL to the picker.
 struct ImportFolderView: View {
-    let zipOnly: Bool
-    let onSelection: (URL) -> Void
+    private let historyOnly: Bool
+    private let onSelection: (URL) -> Void
+    @Environment(ChatController.self) private var controller
+    @State private var markdownURL: URL?
+
+    init(historyOnly: Bool, onSelection: @escaping (URL) -> Void) {
+        self.historyOnly = historyOnly
+        self.onSelection = onSelection
+    }
+
+    // Keep the existing generic attachment-folder call site source-compatible.
+    init(zipOnly: Bool, onSelection: @escaping (URL) -> Void) {
+        self.init(historyOnly: zipOnly, onSelection: onSelection)
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var files: [URL] = []
@@ -16,16 +28,20 @@ struct ImportFolderView: View {
                     Text("在系统「文件」中，将文件复制到「我的 iPhone → AmoreChat → Imports」。返回此页后，点右上角刷新并选择文件。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section(zipOnly ? "ZIP 文件" : "可导入文件") {
+                Section(historyOnly ? "聊天记录（ZIP / Markdown）" : "可导入文件") {
                     if files.isEmpty && error == nil {
                         Text("导入文件夹为空").foregroundStyle(.secondary)
                     }
                     ForEach(files, id: \.self) { url in
                         Button {
-                            dismiss()
-                            onSelection(url)
+                            if !historyOnly && MarkdownHistoryImport.accepts(url) {
+                                markdownURL = url // Preview first; do not attach to the draft or send.
+                            } else {
+                                dismiss()
+                                onSelection(url)
+                            }
                         } label: {
-                            Label(url.lastPathComponent, systemImage: zipOnly ? "archivebox" : "doc")
+                            Label(url.lastPathComponent, systemImage: url.pathExtension.lowercased() == "zip" ? "archivebox" : "doc")
                         }
                         .accessibilityIdentifier("import.folder.file.\(url.lastPathComponent)")
                     }
@@ -40,6 +56,11 @@ struct ImportFolderView: View {
                     Button("刷新", action: reload).accessibilityIdentifier("import.folder.refresh")
                 }
             }
+            .navigationDestination(item: $markdownURL) { url in
+                DeepSeekImportView(initialDocument: url) { result in
+                    try await controller.importDeepSeek(result)
+                }
+            }
             .task { reload() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { reload() }
@@ -49,7 +70,7 @@ struct ImportFolderView: View {
 
     private func reload() {
         do {
-            files = try ImportFolder.files(zipOnly: zipOnly)
+            files = try ImportFolder.files(historyOnly: historyOnly)
             error = nil
         } catch {
             files = []

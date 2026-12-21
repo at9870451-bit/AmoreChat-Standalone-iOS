@@ -17,13 +17,13 @@ enum ImportFolder {
         return folder
     }
 
-    static func files(zipOnly: Bool, in documents: URL? = nil) throws -> [URL] {
+    static func files(historyOnly: Bool, in documents: URL? = nil) throws -> [URL] {
         let folder = try directory(in: documents)
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         let candidates = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
                                                                      options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants])
         return candidates.filter { url in
-            guard !zipOnly || url.pathExtension.lowercased() == "zip",
+            guard !historyOnly || url.pathExtension.lowercased() == "zip" || MarkdownHistoryImport.accepts(url),
                   let values = try? url.resourceValues(forKeys: keys) else { return false }
             return values.isRegularFile == true && values.isSymbolicLink != true
         }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
