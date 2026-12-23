@@ -22,14 +22,24 @@ enum BackendConfig {
 
     static var fallbackBaseURL: URL { URL(string: "https://www.daykai.asia")! }
 
+    /// Extra HTTPS origins tried in order when the preferred host is unhealthy,
+    /// so a network that blocks one domain can still reach the service.
+    static var alternateBaseURLs: [URL] {
+        [fallbackBaseURL, URL(string: "https://api.daykai.asia")!]
+    }
+
+    static var candidateBaseURLs: [URL] {
+        var seen = Set<String>()
+        return ([preferredBaseURL] + alternateBaseURLs).filter { seen.insert($0.absoluteString).inserted }
+    }
+
     static var baseURL: URL {
         originLock.lock(); defer { originLock.unlock() }
         return selectedOrigin
     }
 
     static func prepareOrigin() async {
-        let selected = await BackendOriginResolver.shared.resolve(preferred: preferredBaseURL,
-                                                                   fallback: fallbackBaseURL)
+        let selected = await BackendOriginResolver.shared.resolve(candidates: candidateBaseURLs)
         commitOrigin(selected)
     }
 
@@ -49,8 +59,13 @@ enum BackendConfig {
         return URL(string: path, relativeTo: baseURL)?.absoluteURL
     }
 
-    static func origin(preferred: URL, fallback: URL, primaryHealthValid: Bool) -> URL {
-        primaryHealthValid ? preferred : fallback
+    /// First healthy candidate in order; when none answers the health probe,
+    /// the preferred host stays selected so the normal error path runs unchanged.
+    static func origin(candidates: [URL], healthy: [Bool]) -> URL {
+        for (index, candidate) in candidates.enumerated() where index < healthy.count && healthy[index] {
+            return candidate
+        }
+        return candidates.first ?? URL(string: "https://ww.uc0.cn")!
     }
 }
 
@@ -60,11 +75,17 @@ actor BackendOriginResolver {
     static let shared = BackendOriginResolver()
     private var resolution: Task<URL, Never>?
 
-    func resolve(preferred: URL, fallback: URL) async -> URL {
+    func resolve(candidates: [URL]) async -> URL {
         if let resolution { return await resolution.value }
         let task = Task {
-            let valid = await Self.healthIsValid(preferred)
-            return BackendConfig.origin(preferred: preferred, fallback: fallback, primaryHealthValid: valid)
+            var healthy = [Bool](repeating: false, count: candidates.count)
+            await withTaskGroup(of: (Int, Bool).self) { group in
+                for (index, candidate) in candidates.enumerated() {
+                    group.addTask { (index, await Self.healthIsValid(candidate)) }
+                }
+                for await (index, valid) in group where valid { healthy[index] = true }
+            }
+            return BackendConfig.origin(candidates: candidates, healthy: healthy)
         }
         resolution = task
         return await task.value

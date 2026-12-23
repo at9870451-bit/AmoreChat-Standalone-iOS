@@ -144,7 +144,7 @@ private struct MiniAppWebView: UIViewRepresentable {
         content.addUserScript(WKUserScript(source: MiniAppBridgeScript.source,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
-        content.add(context.coordinator, contentWorld: .page, name: MiniAppBridgeScript.handlerName)
+        content.addScriptMessageHandler(MiniAppReplyProxy(owner: context.coordinator), contentWorld: .page, name: MiniAppBridgeScript.handlerName)
         configuration.userContentController = content
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
@@ -162,6 +162,22 @@ private struct MiniAppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: MiniAppWebCoordinator) {
         coordinator.close()
+    }
+}
+
+/// Weak proxy registered with `addScriptMessageHandler`: WKUserContentController
+/// retains registered handlers, so the proxy must not strongly hold the coordinator.
+private final class MiniAppReplyProxy: NSObject, WKScriptMessageHandlerWithReply {
+    weak var owner: MiniAppWebCoordinator?
+    init(owner: MiniAppWebCoordinator) { self.owner = owner }
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let owner else { replyHandler(nil, "已关闭"); return }
+        // WebKit delivers script messages on the main thread.
+        MainActor.assumeIsolated {
+            owner.userContentController(userContentController, didReceive: message, replyHandler: replyHandler)
+        }
     }
 }
 
