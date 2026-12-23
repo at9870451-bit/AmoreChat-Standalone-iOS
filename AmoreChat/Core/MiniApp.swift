@@ -13,11 +13,12 @@ struct MiniAppDraft: Equatable, Sendable {
     /// otherwise the whole manifest.
     let seedStateText: String?
 
-    /// Stable content fingerprint (FNV-1a, deterministic across launches), used
-    /// together with the message UUID as the app's on-disk identity.
+    /// Stable content fingerprint (FNV-1a, deterministic across launches) of
+    /// the whole draft (HTML plus JSON manifest), used together with the
+    /// message UUID as the app's on-disk identity.
     var fingerprint: String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in html.utf8 {
+        for byte in (html + "\u{1F}" + (manifestText ?? "")).utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01b3
         }
