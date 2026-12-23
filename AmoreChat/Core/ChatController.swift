@@ -595,6 +595,21 @@ import CryptoKit
         startResponse(in: id, reply: reply, options: options)
     }
 
+    /// One-off request from a mini-app's `PolarisRoom.chat` bridge. It never
+    /// touches sessions, drafts, transcript or the visible conversation's state.
+    func miniAppReply(history: [ChatMessage]) async throws -> String {
+        guard backendReady else { throw BackendUnavailable() }
+        guard !history.isEmpty else { return "" }
+        let requestBackend = backend
+        let options = ChatOptions(deepThinking: false, webSearch: false)
+        let stream = try await requestBackend.stream(messages: history, options: options)
+        var answer = ""
+        for try await chunk in stream {
+            if case .text(let delta) = chunk { answer += delta }
+        }
+        return answer
+    }
+
     func canContinueResponse(_ replyID: UUID) -> Bool {
         guard canStartMessageAction, let reply = storedMessages.last,
               reply.id == replyID, reply.role == .assistant, reply.status == .failed else { return false }

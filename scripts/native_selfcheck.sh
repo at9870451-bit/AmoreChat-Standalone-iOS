@@ -53,6 +53,17 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/scripts/native_zipwire_selfcheck.swift" -o "$WORK/native-zipwire-selfcheck"
 "$WORK/native-zipwire-selfcheck"
 
+# 小手机 mini-app protocol: HTML+JSON fence extraction, manifest/state seed,
+# deterministic fingerprint, built-in persona keyword, store round-trip and export.
+xcrun --sdk macosx swiftc -O \
+  -parse-as-library -swift-version 5 -sdk "$SDK" \
+  -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
+  "$ROOT/AmoreChat/Core/MiniApp.swift" \
+  "$ROOT/AmoreChat/Core/MiniAppStore.swift" \
+  "$ROOT/AmoreChat/Core/BuiltInPersona.swift" \
+  "$ROOT/scripts/native_miniapp_selfcheck.swift" -o "$WORK/native-miniapp-selfcheck"
+"$WORK/native-miniapp-selfcheck" "$WORK"
+
 # Compile the production auth state machine and bounded HTTP client. URLProtocol
 # intercepts every request; in-memory persistence contains synthetic values only.
 xcrun --sdk macosx swiftc \

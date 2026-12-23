@@ -22,6 +22,7 @@ struct TranscriptView: View {
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var scrollUpdate: Task<Void, Never>?
     @State private var scrollGeneration = 0
+    @State private var openedMiniApp: MiniAppLaunch?
     private struct ScrollTarget: Equatable {
         let sessionID: UUID?
         let jump: HistoryJump?
@@ -54,7 +55,8 @@ struct TranscriptView: View {
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
                                         onReadAloud: onReadAloud,
-                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)))
+                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)),
+                                        onOpenMiniApp: { openedMiniApp = $0 })
                                 .id(message.id)
                         }
                         if window.upperBound < storedMessages.count {
@@ -178,6 +180,9 @@ struct TranscriptView: View {
             .onDisappear(perform: cancelScroll)
         }
         .environment(feedback)
+        .fullScreenCover(item: $openedMiniApp) { launch in
+            MiniAppView(launch: launch, controller: controller)
+        }
     }
 
     private func visibleCost(_ message: ChatMessage) -> Int {
@@ -233,6 +238,7 @@ private struct MessageHost: View {
     let isLast: Bool
     let onReadAloud: (String) -> Void
     let transcriptWidth: CGFloat
+    let onOpenMiniApp: (MiniAppLaunch) -> Void
 
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
@@ -252,7 +258,8 @@ private struct MessageHost: View {
                    canEdit: message.role == .user && controller.messageActionsAvailable,
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
-                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth)
+                           || !message.attachments.isEmpty), transcriptWidth: transcriptWidth,
+                   onOpenMiniApp: onOpenMiniApp)
             .equatable()
     }
 }
@@ -281,6 +288,7 @@ private struct MessageRow: View, Equatable {
     let canEdit: Bool
     let canReexecute: Bool
     let transcriptWidth: CGFloat
+    let onOpenMiniApp: (MiniAppLaunch) -> Void
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -300,6 +308,12 @@ private struct MessageRow: View, Equatable {
     private var assistantBubble: ThemeConfig.Bubble? { ThemeManager.shared.config.assistantBubble }
     private var isThinking: Bool { message.status == .streaming && message.content.isEmpty }
     private var vote: Int { feedback.value(for: message.id) }
+
+    /// The assistant delivered an HTML document (+ JSON manifest) via the 小手机 protocol.
+    private var miniAppDraft: MiniAppDraft? {
+        guard !isUser, message.status == .complete, !message.content.isEmpty else { return nil }
+        return MiniAppExtractor.extract(from: message.content)
+    }
 
     private var thinkingTitle: Text {
         if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
@@ -377,6 +391,12 @@ private struct MessageRow: View, Equatable {
                     (message.thinkingRequested == false || message.reasoning?.isEmpty != false) {
                     ThinkingDots()
                         .frame(minHeight: 37, alignment: .leading)
+                }
+                if let draft = miniAppDraft {
+                    MiniAppCard(draft: draft) {
+                        onOpenMiniApp(MiniAppLaunch(id: message.id.uuidString + "-" + draft.fingerprint,
+                                                    draft: draft))
+                    }
                 }
                 ForEach(message.attachments) { item in
                     ShareLink(item: item.localURL) { AttachmentCard(attachment: item) }
