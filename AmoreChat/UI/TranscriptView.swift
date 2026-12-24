@@ -375,14 +375,18 @@ private struct MessageRow: View, Equatable {
                     }
                 }
                 if !message.content.isEmpty {
+                    let shownContent = miniAppDraft != nil
+                        ? MiniAppExtractor.visibleChatText(message.content) : message.content
                     Group {
                         if isUser {
                             UserMessageBubble(source: message.content,
                                 maximumWidth: transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78)),
                                 bubble: userBubble)
                                 .equatable()
+                        } else if shownContent.isEmpty {
+                            EmptyView()
                         } else {
-                            RichTextView(source: message.content, isStreaming: message.status == .streaming,
+                            RichTextView(source: shownContent, isStreaming: message.status == .streaming,
                                          assistantBubble: assistantBubble)
                                 .equatable()
                         }

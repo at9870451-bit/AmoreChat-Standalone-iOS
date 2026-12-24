@@ -64,6 +64,42 @@ enum MiniAppExtractor {
             seedStateText: manifest.seedStateText)
     }
 
+    /// Removes the generated HTML + JSON manifest fences from a mini-app reply
+    /// before rendering it in the main chat. The raw reply stays intact in
+    /// history, copy and sharing; only the app code is hidden behind the card.
+    static func visibleChatText(_ source: String) -> String {
+        let fences = fencedBlocks(source)
+        guard let htmlIndex = fences.lastIndex(where: { looksLikeHTML($0) || isHTMLFence($0) }) else {
+            return source
+        }
+        let jsonIndex = fences.lastIndex(where: isJSONFence)
+        var hidden: Set<Int> = [htmlIndex]
+        if let jsonIndex { hidden.insert(jsonIndex) }
+        var lines = source.components(separatedBy: "\n")
+        var ranges: [Range<Int>] = []
+        var index = 0
+        var fenceIndex = 0
+        while index < lines.count {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") else {
+                index += 1
+                continue
+            }
+            let marker = trimmed.first!
+            let fence = String(trimmed.prefix(while: { $0 == marker }))
+            var cursor = index + 1
+            while cursor < lines.count, !closesFence(lines[cursor], fence: fence) { cursor += 1 }
+            if hidden.contains(fenceIndex) {
+                ranges.append(index..<min(cursor + 1, lines.count))
+            }
+            fenceIndex += 1
+            index = cursor + 1
+        }
+        for range in ranges.reversed() { lines.removeSubrange(range) }
+        return lines.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Fenced blocks (``` or ~~~), matching the transcript renderer's fence rules:
     /// a closing fence is the same marker run with nothing but whitespace after it.
     static func fencedBlocks(_ source: String) -> [Fence] {

@@ -49,10 +49,22 @@ import Foundation
         let tilde = "~~~HTML\n<!doctype html><title>x</title>\n~~~"
         precondition(MiniAppExtractor.extract(from: tilde)?.html.contains("<!doctype html>") == true)
 
-        // The built-in persona carries the keyword and the output contract.
+        // The built-in persona carries the keyword, the output contract, the
+        // WeChat dark UI reference and the real-model chat requirement.
         precondition(BuiltInPersona.instruction.contains("小手机"))
         precondition(BuiltInPersona.instruction.contains("window.PolarisRoom"))
         precondition(BuiltInPersona.instruction.contains("whenReady()"))
+        precondition(BuiltInPersona.instruction.contains("微信"))
+        precondition(BuiltInPersona.instruction.contains("严禁写死回复"))
+
+        // Main chat hides the generated code fences behind the mini-app card.
+        let visible = MiniAppExtractor.visibleChatText(content)
+        precondition(!visible.contains("<!DOCTYPE html>"))
+        precondition(!visible.contains("\"wall\""))
+        precondition(!visible.contains("```"))
+        precondition(visible.contains("这是你的小手机"))
+        let plainCode = "```swift\nprint(1)\n```"
+        precondition(MiniAppExtractor.visibleChatText(plainCode) == plainCode)
 
         // Store: writes index.html/manifest.json once and round-trips state.json.
         let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("mini", isDirectory: true)
@@ -80,6 +92,6 @@ import Foundation
         let suffix = (name as NSString).deletingPathExtension + "-2." + (name as NSString).pathExtension
         precondition(second == suffix)
 
-        print("miniapp_selfcheck: fence extraction, manifest/state seed, fingerprint, built-in keyword, store round-trip and export passed")
+        print("miniapp_selfcheck: fence extraction, visible chat text, manifest/state seed, fingerprint, built-in keyword, store round-trip and export passed")
     }
 }

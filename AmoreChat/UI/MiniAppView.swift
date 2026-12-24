@@ -78,7 +78,7 @@ struct MiniAppView: View {
     @State private var failure: String?
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topLeading) {
             Group {
                 if let prepared {
                     MiniAppWebView(prepared: prepared, draft: launch.draft, appID: launch.id,
@@ -101,10 +101,10 @@ struct MiniAppView: View {
             .ignoresSafeArea()
 
             Button { dismiss() } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 17, weight: .semibold))
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 28, height: 28)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay { Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6) }
                     .contentShape(Circle())
@@ -112,8 +112,8 @@ struct MiniAppView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("返回聊天页面")
             .accessibilityIdentifier("miniapp.back")
-            .padding(.trailing, 12)
-            .padding(.top, 6)
+            .padding(.leading, 8)
+            .padding(.top, 4)
         }
         .background(Color.black)
         .task(id: launch.id) {

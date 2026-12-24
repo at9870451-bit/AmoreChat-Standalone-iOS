@@ -74,5 +74,32 @@ final class MiniAppTests: XCTestCase {
     func testBuiltInPersonaCarriesMiniAppKeyword() {
         XCTAssertTrue(BuiltInPersona.instruction.contains("小手机"))
         XCTAssertTrue(BuiltInPersona.instruction.contains("window.PolarisRoom"))
+        XCTAssertTrue(BuiltInPersona.instruction.contains("微信"))
+        XCTAssertTrue(BuiltInPersona.instruction.contains("严禁写死回复"))
+    }
+
+    func testVisibleChatTextHidesGeneratedCodeFences() throws {
+        let reply = """
+        已按深色微信界面生成小手机，点卡片打开即可聊天。
+
+        ```html
+        <!DOCTYPE html><html><body>wechat</body></html>
+        ```
+
+        ```json
+        {"name":"微信","state":{"chats":[]}}
+        ```
+        """
+        XCTAssertNotNil(MiniAppExtractor.extract(from: reply))
+        let visible = MiniAppExtractor.visibleChatText(reply)
+        XCTAssertFalse(visible.contains("<!DOCTYPE html>"))
+        XCTAssertFalse(visible.contains("```"))
+        XCTAssertFalse(visible.contains("\"name\":\"微信\""))
+        XCTAssertTrue(visible.contains("已按深色微信界面生成小手机"))
+
+        // Ordinary code blocks in non-mini-app replies must remain untouched.
+        let plain = "```swift\nprint(1)\n```"
+        XCTAssertEqual(MiniAppExtractor.visibleChatText(plain), plain)
+        XCTAssertEqual(MiniAppExtractor.visibleChatText("普通回复"), "普通回复")
     }
 }
