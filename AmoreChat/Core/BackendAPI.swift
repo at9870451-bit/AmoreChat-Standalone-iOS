@@ -42,12 +42,17 @@ enum BackendConfig {
         return trimmed.lowercased()
     }
 
+    private static func orderedUnique(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
+    }
+
     private static var cachedOrigins: [String] {
         get {
             guard let data = UserDefaults.standard.data(forKey: endpointsCacheKey),
                   let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else { return defaultOrigins }
             let valid = arr.compactMap(sanitizedEndpoint)
-            return valid.isEmpty ? defaultOrigins : Array(Set(valid))
+            return valid.isEmpty ? defaultOrigins : orderedUnique(valid)
         }
         set {
             if let data = try? JSONSerialization.data(withJSONObject: newValue) {
@@ -59,7 +64,7 @@ enum BackendConfig {
     /// Fetch the server-configured origin list; call once at startup and on foreground.
     static func refreshEndpoints() async {
         struct Payload: Decodable { let enabled: Bool?; let urls: [String] }
-        let candidates =Array(Set(cachedOrigins + defaultOrigins))
+        let candidates = orderedUnique(cachedOrigins + defaultOrigins)
         for origin in candidates.prefix(6) {
             guard let url = URL(string: origin + endpointsPath) else { continue }
             var request = URLRequest(url: url)
@@ -75,7 +80,7 @@ enum BackendConfig {
             }
             let valid = payload.urls.compactMap(sanitizedEndpoint)
             if !valid.isEmpty {
-                cachedOrigins = Array(Set(valid))
+                cachedOrigins = orderedUnique(valid)
                 return
             }
         }
