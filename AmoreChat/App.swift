@@ -51,6 +51,7 @@ struct BackendGateView: View {
             // rotation; the anonymous refresher owns that background opportunity.
             auth.setForegroundActive(scenePhase == .active)
             guard scenePhase == .active else { return }
+            await BackendConfig.refreshEndpoints()
             await auth.start()
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
