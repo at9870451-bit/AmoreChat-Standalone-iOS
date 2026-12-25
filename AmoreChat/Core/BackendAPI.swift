@@ -61,6 +61,16 @@ enum BackendConfig {
         }
     }
 
+    private static func fetchNoRedirect(_ request: URLRequest) async -> (Data, URLResponse)? {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: ModelNoRedirect.shared, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        return try? await session.data(for: request, delegate: ModelNoRedirect.shared)
+    }
+
     /// Fetch the server-configured origin list; call once at startup and on foreground.
     static func refreshEndpoints() async {
         struct Payload: Decodable { let enabled: Bool?; let urls: [String] }
@@ -70,7 +80,7 @@ enum BackendConfig {
             var request = URLRequest(url: url)
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-            guard let (data, response) = try? await URLSession.noRedirect.data(for: request),
+            guard let (data, response) = await fetchNoRedirect(request),
                   let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.url == url,
                   let payload = try? JSONDecoder().decode(Payload.self, from: data) else { continue }
@@ -91,7 +101,7 @@ enum BackendConfig {
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        guard let (data, response) = try? await URLSession.noRedirect.data(for: request),
+        guard let (data, response) = await fetchNoRedirect(request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url == url,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
