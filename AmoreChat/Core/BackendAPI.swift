@@ -20,7 +20,110 @@ enum BackendConfig {
         return url
     }
 
-    static var fallbackBaseURL: URL { URL(string: "https://www.daykai.asia")! }
+    // MARK: - Hot-update endpoints
+
+    private static let endpointsCacheKey = "amorechat.endpointOrigins.v1"
+    private static let endpointsPath = "/api/v1/public/endpoints"
+    private static let defaultOrigins: [String] = [
+        "https://ww.uc0.cn", "https://www.daykai.asia", "https://api.daykai.asia"
+    ]
+
+    static func sanitizedEndpoint(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty, trimmed.count <= 200,
+              !trimmed.unicodeScalars.contains(where: {
+                  CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+              }),
+              !trimmed.contains("\\"),
+              let u = URL(string: trimmed), u.scheme == "https", u.user == nil, u.password == nil,
+              (u.port == nil || u.port == 443), !(u.host?.isEmpty ?? true),
+              (u.path.isEmpty || u.path == "/"), u.query == nil, u.fragment == nil else { return nil }
+        return trimmed.lowercased()
+    }
+
+    private static func orderedUnique(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
+    }
+
+    private static var cachedOrigins: [String] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: endpointsCacheKey),
+                  let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else { return defaultOrigins }
+            let valid = arr.compactMap(sanitizedEndpoint)
+            return valid.isEmpty ? defaultOrigins : orderedUnique(valid)
+        }
+        set {
+            if let data = try? JSONSerialization.data(withJSONObject: newValue) {
+                UserDefaults.standard.set(data, forKey: endpointsCacheKey)
+            }
+        }
+    }
+
+    private static func fetchNoRedirect(_ request: URLRequest) async -> (Data, URLResponse)? {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: ModelNoRedirect.shared, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        return try? await session.data(for: request, delegate: ModelNoRedirect.shared)
+    }
+
+    /// Fetch the server-configured origin list; call once at startup and on foreground.
+    static func refreshEndpoints() async {
+        struct Payload: Decodable { let enabled: Bool?; let urls: [String] }
+        let candidates = orderedUnique(cachedOrigins + defaultOrigins)
+        for origin in candidates.prefix(6) {
+            guard let url = URL(string: origin + endpointsPath) else { continue }
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+            guard let (data, response) = await fetchNoRedirect(request),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url == url,
+                  let payload = try? JSONDecoder().decode(Payload.self, from: data) else { continue }
+            if payload.enabled == false {
+                cachedOrigins = defaultOrigins
+                return
+            }
+            let valid = payload.urls.compactMap(sanitizedEndpoint)
+            if !valid.isEmpty {
+                cachedOrigins = orderedUnique(valid)
+                return
+            }
+        }
+    }
+
+    private static func probeHealthy(_ origin: String) async -> Bool {
+        guard let url = URL(string: origin + "/api/v1/public/health") else { return false }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        guard let (data, response) = await fetchNoRedirect(request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url == url,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["status"] as? String == "ok" else { return false }
+        return true
+    }
+
+    static var fallbackBaseURL: URL {
+        URL(string: cachedOrigins.dropFirst().first ?? "https://www.daykai.asia")!
+    }
+
+    /// Extra HTTPS origins tried in order when the preferred host is unhealthy,
+    /// so a network that blocks one domain can still reach the service.
+    static var alternateBaseURLs: [URL] {
+        cachedOrigins.dropFirst().compactMap { URL(string: $0) }
+    }
+
+    static var candidateBaseURLs: [URL] {
+        var seen = Set<String>()
+        return (cachedOrigins.compactMap { URL(string: $0) } + defaultOrigins.compactMap { URL(string: $0) })
+            .filter { seen.insert($0.absoluteString).inserted }
+    }
 
     static var baseURL: URL {
         originLock.lock(); defer { originLock.unlock() }
@@ -28,14 +131,16 @@ enum BackendConfig {
     }
 
     static func prepareOrigin() async {
-        let selected = await BackendOriginResolver.shared.resolve(preferred: preferredBaseURL,
-                                                                   fallback: fallbackBaseURL)
+        let selected = await BackendOriginResolver.shared.resolve(candidates: candidateBaseURLs)
         commitOrigin(selected)
     }
 
     private static func commitOrigin(_ selected: URL) {
         originLock.lock(); defer { originLock.unlock() }
-        guard !didResolveOrigin else { return }
+        guard !didResolveOrigin, selected.scheme?.lowercased() == "https",
+              selected.user == nil, selected.password == nil,
+              (selected.port == nil || selected.port == 443),
+              sanitizedEndpoint(selected.absoluteString) != nil else { return }
         selectedOrigin = selected
         didResolveOrigin = true
     }
@@ -49,8 +154,17 @@ enum BackendConfig {
         return URL(string: path, relativeTo: baseURL)?.absoluteURL
     }
 
-    static func origin(preferred: URL, fallback: URL, primaryHealthValid: Bool) -> URL {
-        primaryHealthValid ? preferred : fallback
+    /// First healthy candidate in order; when none answers the health probe,
+    /// the preferred host stays selected so the normal error path runs unchanged.
+    static func origin(candidates: [URL], healthy: [Bool]) -> URL {
+        for (index, candidate) in candidates.enumerated() where index < healthy.count && healthy[index] {
+            if candidate.scheme?.lowercased() == "https", candidate.user == nil, candidate.password == nil,
+               (candidate.port == nil || candidate.port == 443),
+               sanitizedEndpoint(candidate.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) != nil {
+                return candidate
+            }
+        }
+        return URL(string: "https://ww.uc0.cn")!
     }
 }
 
@@ -60,11 +174,17 @@ actor BackendOriginResolver {
     static let shared = BackendOriginResolver()
     private var resolution: Task<URL, Never>?
 
-    func resolve(preferred: URL, fallback: URL) async -> URL {
+    func resolve(candidates: [URL]) async -> URL {
         if let resolution { return await resolution.value }
         let task = Task {
-            let valid = await Self.healthIsValid(preferred)
-            return BackendConfig.origin(preferred: preferred, fallback: fallback, primaryHealthValid: valid)
+            var healthy = [Bool](repeating: false, count: candidates.count)
+            await withTaskGroup(of: (Int, Bool).self) { group in
+                for (index, candidate) in candidates.enumerated() {
+                    group.addTask { (index, await Self.healthIsValid(candidate)) }
+                }
+                for await (index, valid) in group where valid { healthy[index] = true }
+            }
+            return BackendConfig.origin(candidates: candidates, healthy: healthy)
         }
         resolution = task
         return await task.value

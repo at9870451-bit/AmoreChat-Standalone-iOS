@@ -22,6 +22,7 @@ struct TranscriptView: View {
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var scrollUpdate: Task<Void, Never>?
     @State private var scrollGeneration = 0
+    @State private var openedMiniApp: MiniAppLaunch?
     private struct ScrollTarget: Equatable {
         let sessionID: UUID?
         let jump: HistoryJump?
@@ -54,7 +55,8 @@ struct TranscriptView: View {
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
                                         onReadAloud: onReadAloud,
-                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)))
+                                        transcriptWidth: max(180, min(780, viewport.size.width - 43)),
+                                        onOpenMiniApp: { openedMiniApp = $0 })
                                 .id(message.id)
                         }
                         if window.upperBound < storedMessages.count {
@@ -178,6 +180,9 @@ struct TranscriptView: View {
             .onDisappear(perform: cancelScroll)
         }
         .environment(feedback)
+        .fullScreenCover(item: $openedMiniApp) { launch in
+            MiniAppView(launch: launch, controller: controller)
+        }
     }
 
     private func visibleCost(_ message: ChatMessage) -> Int {
@@ -233,6 +238,7 @@ private struct MessageHost: View {
     let isLast: Bool
     let onReadAloud: (String) -> Void
     let transcriptWidth: CGFloat
+    let onOpenMiniApp: (MiniAppLaunch) -> Void
 
     var body: some View {
         let message = isLast ? (controller.activeStreamedReply ?? stored) : stored
@@ -253,7 +259,8 @@ private struct MessageHost: View {
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
                            || !message.attachments.isEmpty), transcriptWidth: transcriptWidth,
-                   operit: ThemeManager.shared.config.operit)
+                   operit: ThemeManager.shared.config.operit,
+                   onOpenMiniApp: onOpenMiniApp)
             .equatable()
     }
 }
@@ -283,6 +290,7 @@ private struct MessageRow: View, Equatable {
     let canReexecute: Bool
     let transcriptWidth: CGFloat
     var operit: OperitThemeValues? = nil
+    let onOpenMiniApp: (MiniAppLaunch) -> Void
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -304,6 +312,19 @@ private struct MessageRow: View, Equatable {
     private var bodyColumnWidth: CGFloat { avatarLayout.bodyMaximumWidth(in: transcriptWidth) }
     private var vote: Int { feedback.value(for: message.id) }
 
+    /// The assistant delivered an HTML document (+ JSON manifest) via the 小手机 protocol.
+    private var miniAppDraft: MiniAppDraft? {
+        guard !isUser, message.status == .complete, !message.content.isEmpty else { return nil }
+        return MiniAppExtractor.extract(from: message.content)
+    }
+
+    private var thinkingTitle: Text {
+        if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
+        if let duration = message.reasoningDuration, duration.isFinite, duration > 0 {
+            return Text("已思考（用时 \(Int(min(86_400, max(1, duration.rounded())))) 秒）")
+        }
+        return Text("已思考")
+    }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
@@ -317,14 +338,18 @@ private struct MessageRow: View, Equatable {
                     MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
                 }
                 if !message.content.isEmpty {
+                    let shownContent = miniAppDraft != nil
+                        ? MiniAppExtractor.visibleChatText(message.content) : message.content
                     Group {
                         if isUser {
                             UserMessageBubble(source: message.content,
                                 maximumWidth: min(bodyColumnWidth, transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78))),
                                 bubble: userBubble, operit: operit)
                                 .equatable()
+                        } else if shownContent.isEmpty {
+                            EmptyView()
                         } else {
-                            RichTextView(source: message.content, isStreaming: message.status == .streaming,
+                            RichTextView(source: shownContent, isStreaming: message.status == .streaming,
                                          assistantBubble: assistantBubble, operit: operit)
                                 .equatable()
                         }
@@ -335,6 +360,12 @@ private struct MessageRow: View, Equatable {
                     else { Text("正在生成…").font(.footnote).foregroundStyle(ChatTheme.muted).frame(minHeight: 37) }
                 }
                 if let operit { OperitMessageStatistics(message: message, values: operit) }
+                if let draft = miniAppDraft {
+                    MiniAppCard(draft: draft) {
+                        onOpenMiniApp(MiniAppLaunch(id: message.id.uuidString + "-" + draft.fingerprint,
+                                                    draft: draft))
+                    }
+                }
                 ForEach(message.attachments) { item in
                     ShareLink(item: item.localURL) { AttachmentCard(attachment: item) }
                         .buttonStyle(.plain)
