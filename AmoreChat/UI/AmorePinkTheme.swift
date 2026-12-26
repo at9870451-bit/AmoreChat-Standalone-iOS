@@ -4,7 +4,7 @@ import SwiftUI
 /// 仅当当前主题 category == "amore-pink" 时各页面套用贴纸/虚线样式；
 /// 颜色本身走 ThemePresets/amore-pink.json 的主题机制。
 enum AmorePink {
-    static var isActive: Bool { ThemeManager.shared.config.themeCategory == "amore-pink" }
+    @MainActor static var isActive: Bool { ThemeManager.shared.config.themeCategory == "amore-pink" }
 
     static let text = Color(red: 0x5B / 255, green: 0x23 / 255, blue: 0x33 / 255)
     static let muted = Color(red: 0xA0 / 255, green: 0x6A / 255, blue: 0x7A / 255)
