@@ -38,7 +38,13 @@ struct ChatHeaderView: View {
             .buttonStyle(ChatHeaderBareButtonStyle())
             .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
             .fixedSize()
-            .background { ChatHeaderGlassSurface(tint: glassTint) }
+            .background {
+                if AmorePink.isActive {
+                    Circle().fill(Color.white.opacity(0.96))
+                        .overlay(Circle().strokeBorder(AmorePink.dash, lineWidth: 1.5))
+                        .shadow(color: AmorePink.dash.opacity(0.25), radius: 8, y: 3)
+                } else { ChatHeaderGlassSurface(tint: glassTint) }
+            }
             .accessibilityLabel("打开历史对话")
             .accessibilityIdentifier("root.sidebar.open")
             if !controller.storedMessages.isEmpty || !title.isEmpty {
@@ -67,6 +73,10 @@ struct ChatHeaderView: View {
                 .buttonStyle(ChatHeaderBareButtonStyle())
                 .accessibilityLabel(readerMuted ? "开启朗读" : "静音朗读")
                 .accessibilityIdentifier("root.reader.mute")
+                if AmorePink.isActive {
+                    AmorePink.dash.opacity(0.6).frame(width: 1, height: 22)
+                        .accessibilityHidden(true)
+                }
                 Menu {
                     Button { controller.newChat() } label: { Label("新建对话", systemImage: "square.and.pencil") }
                         .buttonStyle(ChatHeaderBareButtonStyle())
@@ -89,9 +99,15 @@ struct ChatHeaderView: View {
             }
             .buttonStyle(ChatHeaderBareButtonStyle())
             .fixedSize()
-            .background { ChatHeaderGlassSurface(tint: glassTint) }
+            .background {
+                if AmorePink.isActive {
+                    Capsule().fill(Color.white.opacity(0.96))
+                        .overlay(Capsule().strokeBorder(AmorePink.dash, lineWidth: 1.5))
+                        .shadow(color: AmorePink.dash.opacity(0.25), radius: 8, y: 3)
+                } else { ChatHeaderGlassSurface(tint: glassTint) }
+            }
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(AmorePink.isActive ? AmorePink.primary : tint)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)

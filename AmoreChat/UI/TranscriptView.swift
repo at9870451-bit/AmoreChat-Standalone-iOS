@@ -106,12 +106,41 @@ struct TranscriptView: View {
 
                 if storedMessages.isEmpty {
                     VStack(spacing: 22) {
-                        WhaleMark(size: 34)
+                        if AmorePink.isActive {
+                            ZStack {
+                                AmoreSticker(name: "amore_girl_cloud", width: 250)
+                                AmoreSticker(name: "amore_bow_big", width: 84)
+                                    .offset(x: -118, y: -96)
+                                AmoreSticker(name: "amore_cat_face", width: 58)
+                                    .offset(x: 122, y: -84)
+                                AmoreSticker(name: "amore_strawberry", width: 46)
+                                    .offset(x: -132, y: 6)
+                                AmoreSticker(name: "amore_heart_blue", width: 30)
+                                    .offset(x: 74, y: -118)
+                                AmoreSticker(name: "amore_butterfly_pink", width: 40)
+                                    .offset(x: 134, y: 22)
+                                AmoreSticker(name: "amore_bow_blue", width: 40)
+                                    .offset(x: 128, y: -34)
+                                AmoreSticker(name: "amore_paw_chat", width: 34)
+                                    .offset(x: -128, y: -72)
+                            }
+                        } else {
+                            WhaleMark(size: 34)
+                        }
                         Text("你好，有什么我能帮你的吗？")
                             .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(ChatTheme.text)
+                            .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
                             .multilineTextAlignment(.center)
                             .accessibilityIdentifier("home.welcome")
+                        if AmorePink.isActive {
+                            HStack(spacing: 2) {
+                                AmoreSticker(name: "amore_bow_pink", width: 40)
+                                AmoreSticker(name: "amore_strawberry_input", width: 26)
+                                    .offset(y: 8)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 24)
+                        }
                     }
                     .padding(.horizontal, 23)
                     .allowsHitTesting(false)

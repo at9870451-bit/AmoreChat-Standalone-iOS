@@ -67,9 +67,16 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            .overlay(alignment: .topLeading) {
+                if AmorePink.isActive {
+                    AmoreSticker(name: "amore_cat_left", width: 52)
+                        .offset(x: -10, y: 330)
+                }
+            }
         }
         .background {
-                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                if AmorePink.isActive { AmorePinkBackground() }
+                else if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
                     ThemeCanvas(page: "settings").ignoresSafeArea()
                 } else { ChatTheme.settingsBackground.ignoresSafeArea() }
             }
@@ -97,34 +104,67 @@ struct SettingsView: View {
     private var header: some View {
         HStack {
             Spacer()
-            Text("设置").font(.headline.weight(.semibold))
+            if AmorePink.isActive { AmoreSticker(name: "amore_bow_pink", width: 54) }
+            Text("设置").font(AmorePink.isActive ? .system(size: 28, weight: .bold)
+                                                  : .headline.weight(.semibold))
+                .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+            if AmorePink.isActive { AmoreSticker(name: "amore_bow_blue", width: 38) }
             Spacer()
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .medium))
                     .frame(width: 42, height: 42)
                     .foregroundStyle(ChatTheme.text)
-                    .background(ChatTheme.surface, in: Circle())
-                    .overlay(Circle().strokeBorder(ChatTheme.line, lineWidth: 0.7))
+                    .background(AmorePink.isActive ? Color.white : ChatTheme.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        AmorePink.isActive ? AmorePink.dash : ChatTheme.line,
+                        style: StrokeStyle(lineWidth: AmorePink.isActive ? 1.5 : 0.7,
+                                           dash: AmorePink.isActive ? [7, 5] : [])))
             }
             .accessibilityLabel("关闭设置")
             .accessibilityIdentifier("settings.close")
         }
         .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
+        .overlay(alignment: .bottomTrailing) {
+            if AmorePink.isActive {
+                AmoreSticker(name: "amore_girl_settings", width: 130)
+                    .offset(x: 6, y: 34)
+            }
+        }
         .padding(.top, 10)
     }
 
-    private var separator: some View { ChatTheme.line.frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16) }
+    @ViewBuilder private var separator: some View {
+        if AmorePink.isActive {
+            AmorePinkDashedLine().padding(.leading, 76).padding(.trailing, 16)
+        } else {
+            ChatTheme.line.frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16)
+        }
+    }
 
+    @ViewBuilder
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0, content: content)
-            .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 24))
+        if AmorePink.isActive {
+            VStack(spacing: 0, content: content).amorePinkCard()
+        } else {
+            VStack(spacing: 0, content: content)
+                .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 24))
+        }
     }
 
     private func section<Content: View>(_ heading: LocalizedStringKey,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(heading).font(.footnote).foregroundStyle(ChatTheme.muted).padding(.leading, 16)
+            HStack(spacing: 6) {
+                if AmorePink.isActive {
+                    Image(systemName: "heart").font(.system(size: 13))
+                        .foregroundStyle(AmorePink.primary).accessibilityHidden(true)
+                }
+                Text(heading)
+                    .font(AmorePink.isActive ? .system(size: 16, weight: .semibold) : .footnote)
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+            }
+            .padding(.leading, 16)
             card(content)
         }
     }
@@ -139,16 +179,25 @@ struct SettingsView: View {
     private func rowLabel(_ title: LocalizedStringKey, symbol: String,
                           value: String? = nil, disclosure: String = "chevron.right") -> some View {
         HStack(spacing: 16) {
-            Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
-            Text(title).font(.body)
+            if AmorePink.isActive {
+                AmorePinkIconCircle(symbol: symbol, index: Self.iconIndex(symbol))
+            } else {
+                Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
+            }
+            Text(title).font(AmorePink.isActive ? .system(size: 17) : .body)
             Spacer(minLength: 4)
-            if let value { Text(value).foregroundStyle(ChatTheme.muted).lineLimit(1) }
+            if let value {
+                Text(value)
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .lineLimit(1)
+            }
             Image(systemName: disclosure).font(.subheadline.weight(.semibold))
-                .foregroundStyle(ChatTheme.muted).accessibilityHidden(true)
+                .foregroundStyle(AmorePink.isActive ? AmorePink.primary : ChatTheme.muted)
+                .accessibilityHidden(true)
         }
-        .foregroundStyle(ChatTheme.text)
+        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
         .padding(.horizontal, 16)
-        .frame(minHeight: 54)
+        .frame(minHeight: AmorePink.isActive ? 72 : 54)
         .contentShape(Rectangle())
     }
 
@@ -170,6 +219,14 @@ struct SettingsView: View {
         .accessibilityLabel("外观")
         .accessibilityValue(appearanceMode.displayName)
         .accessibilityIdentifier("settings.row.appearance")
+    }
+
+    private static func iconIndex(_ symbol: String) -> Int {
+        ["person.crop.circle": 0, "bolt.circle": 1, "externaldrive": 2,
+         "plus.circle": 0, "doc.text.magnifyingglass": 1,
+         "globe": 2, "moon.stars": 1, "textformat": 0, "paintpalette": 0,
+         "wand.and.stars": 2, "arrow.clockwise": 1, "speaker.wave.2": 0,
+         "info.circle": 2, "doc.text": 1, "questionmark.circle": 0][symbol] ?? 0
     }
 
     private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0" }
@@ -239,5 +296,21 @@ struct SettingsView: View {
 
     private var accountPage: some View {
         BackendAccountView(controller: controller)
+    }
+}
+
+
+/// 粉色虚线分隔线。
+private struct AmorePinkDashedLine: View {
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            path.move(to: CGPoint(x: 0, y: size.height / 2))
+            path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+            context.stroke(path, with: .color(AmorePink.dash),
+                           style: StrokeStyle(lineWidth: 1, dash: [7, 5]))
+        }
+        .frame(height: 1)
+        .accessibilityHidden(true)
     }
 }

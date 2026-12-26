@@ -28,7 +28,7 @@ final class ThemeManager {
     private var previewing = false
     private var automatic = false
     private var localOnly = true
-    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring"]
+    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink"]
     private var revision: UInt64 = 0
     private var localState = ThemeLocalState()
 
@@ -135,7 +135,14 @@ final class ThemeManager {
               let (decoded, safe) = ThemeProtocol.decode(document),
               ThemeProtocol.available(decoded.themeStartTime, decoded.themeEndTime),
               Self.localImagesExist(in: safe, store: store) else {
-            config = .default; sourceDocument = nil; appliedThemeId = nil; appliedThemeName = nil
+            // 粉色 Q 版为默认主题；用户在主题中心重置后不再自动套用。
+            if !UserDefaults.standard.bool(forKey: "standalone.theme.pinkDefaultOptOut"),
+               let (pink, pinkDoc) = preset(-3) {
+                config = pink.resolvingOperit(); sourceDocument = pinkDoc
+                appliedThemeId = -3; appliedThemeName = pink.themeName
+            } else {
+                config = .default; sourceDocument = nil; appliedThemeId = nil; appliedThemeName = nil
+            }
             previewing = false
             return
         }
@@ -296,6 +303,7 @@ final class ThemeManager {
     }
 
     private func clearPresentation() {
+        UserDefaults.standard.set(true, forKey: "standalone.theme.pinkDefaultOptOut")
         config = .default; sourceDocument = nil; previewing = false; automatic = false; localOnly = true
         appliedThemeId = nil; appliedThemeName = nil; localState.applied = nil
         persist()

@@ -201,6 +201,29 @@ struct ComposerView: View {
                 OperitGlass(water: presentation.waterGlass, radius: appearance.radius)
             } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
         }
+        .overlay {
+            if AmorePink.isActive {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(AmorePink.dash,
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if AmorePink.isActive {
+                AmoreSticker(name: "amore_bow_input", width: 76).offset(x: -6, y: -22)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if AmorePink.isActive {
+                AmoreSticker(name: "amore_strawberry_input", width: 44).offset(x: 4, y: -16)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if AmorePink.isActive {
+                AmoreSticker(name: "amore_cat_input", width: 46).offset(x: -8, y: 12)
+            }
+        }
         .padding(.horizontal, presentation.horizontalInset)
         .padding(.bottom, presentation.bottomInset(appearance: appearance, safeArea: bottomSafeAreaInset))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
