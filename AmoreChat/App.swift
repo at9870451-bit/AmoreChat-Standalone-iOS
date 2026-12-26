@@ -135,7 +135,11 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BackendAuthStore.self) private var backend
 
-    private var appearanceMode: AppearanceMode { ThemeManager.shared.config.operit?.appearance ?? AppearanceMode(storedValue: appearance) }
+    private var appearanceMode: AppearanceMode {
+        // 粉色主题是浅色设计：激活时强制浅色，避免二级页/sheet 跟随系统深色变黑底白字。
+        if AmorePink.isActive { return .light }
+        return ThemeManager.shared.config.operit?.appearance ?? AppearanceMode(storedValue: appearance)
+    }
     private var displayTextSize: DynamicTypeSize {
         if fontScale < 0.95 { return .small }
         if fontScale > 1.35 { return .xxxLarge }
@@ -160,6 +164,7 @@ struct RootView: View {
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
         .dynamicTypeSize(displayTextSize)
         .preferredColorScheme(appearanceMode.colorScheme)
+        .amorePinkTint()
         .statusBarHidden(ThemeManager.shared.config.operit?.bool("status_bar_hidden") == true)
         .overlay(alignment: .top) { OperitSystemBar(values: ThemeManager.shared.config.operit) }
         .task(id: scenePhase) {
@@ -239,16 +244,16 @@ struct RootView: View {
             cancelSpeech()
             reader.stop()
         }
-        .sheet(isPresented: $personaOpen) { PersonaView() }
-        .sheet(isPresented: $worldBookOpen) { WorldBookView() }
+        .sheet(isPresented: $personaOpen) { PersonaView().amorePinkSheet() }
+        .sheet(isPresented: $worldBookOpen) { WorldBookView().amorePinkSheet() }
         .sheet(isPresented: $marketOpen) {
-            MarketView(controller: controller)
+            MarketView(controller: controller).amorePinkSheet()
         }
         .sheet(isPresented: $settingsOpen) {
-            NavigationStack { SettingsView(controller: controller) }
+            NavigationStack { SettingsView(controller: controller) }.amorePinkSheet()
         }
         .sheet(isPresented: $modelSettingsOpen) {
-            NavigationStack { ModelSettingsView(controller: controller) }
+            NavigationStack { ModelSettingsView(controller: controller) }.amorePinkSheet()
         }
         .fullScreenCover(isPresented: $historySearchOpen) {
             HistorySearchView(sessions: controller.sessions, onClose: { historySearchOpen = false }) { sessionID, messageID in

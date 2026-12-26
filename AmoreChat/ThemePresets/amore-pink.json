@@ -8,8 +8,8 @@
     "colors": [
       "#FFDCE9",
       "#FCE7F3",
-      "#DCEEFF",
-      "#E9DFFF"
+      "#F8E9F6",
+      "#E3F0FF"
     ],
     "angle": 160,
     "overlayAlpha": 0.12,
@@ -20,8 +20,9 @@
         "type": "gradient",
         "colors": [
           "#FFDCE9",
-          "#DCEEFF",
-          "#E9DFFF"
+          "#FCE7F3",
+          "#F8E9F6",
+          "#E3F0FF"
         ],
         "angle": 160,
         "alpha": 1

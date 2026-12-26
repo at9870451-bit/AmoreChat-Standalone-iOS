@@ -12,17 +12,26 @@ struct BackendCDNVerificationView: View {
         NavigationStack {
             VStack(spacing: 10) {
                 Text("如网页出现安全验证，请你手动完成。这里只保存本站 CDN 验证状态，不读取账号、密码或登录令牌。")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                    .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : Color.secondary).padding(.horizontal)
                 CDNVerificationWebView(session: verifier)
-                Text(verifier.status).font(.footnote).foregroundStyle(.secondary)
+                Text(verifier.status).font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : Color.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                 Button {
                     Task { if await verifier.verify() { onVerified(); dismiss() } }
                 } label: {
-                    if verifier.busy { ProgressView("正在检查验证状态…") }
-                    else { Text("验证完成，返回 App") }
+                    Group {
+                        if verifier.busy { ProgressView("正在检查验证状态…") }
+                        else { Text("验证完成，返回 App") }
+                    }
+                    .padding(.horizontal, AmorePink.isActive ? 20 : 0)
+                    .padding(.vertical, AmorePink.isActive ? 12 : 0)
+                    .foregroundStyle(verifyForeground)
+                    .tint(verifyForeground)
+                    .background(verifyBackground,
+                                in: RoundedRectangle(cornerRadius: AmorePink.isActive ? 20 : 0,
+                                                     style: .continuous))
                 }
-                .buttonStyle(.borderedProminent).disabled(verifier.busy)
+                .cdnVerificationButtonStyle().disabled(verifier.busy)
                 .padding(.bottom)
             }
             .navigationTitle("网络安全验证")
@@ -36,7 +45,27 @@ struct BackendCDNVerificationView: View {
                 }
             }
         }
+        .amorePinkSheet()
         .onDisappear { verifier.close() }
+    }
+
+    /// 粉时主粉底白字、忙碌禁用态粉灰底强调字；非粉交回 borderedProminent 配色。
+    private var verifyForeground: Color {
+        guard AmorePink.isActive else { return .white }
+        return verifier.busy ? AmorePink.accentText : .white
+    }
+
+    private var verifyBackground: Color {
+        guard AmorePink.isActive else { return .clear }
+        return verifier.busy ? AmorePink.dash.opacity(0.4) : AmorePink.primary
+    }
+}
+
+/// 粉主题验证按钮自绘粉底；非粉原样 borderedProminent。
+private extension View {
+    @ViewBuilder
+    func cdnVerificationButtonStyle() -> some View {
+        if AmorePink.isActive { buttonStyle(.plain) } else { buttonStyle(.borderedProminent) }
     }
 }
 

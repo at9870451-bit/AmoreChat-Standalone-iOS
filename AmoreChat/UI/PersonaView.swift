@@ -45,7 +45,7 @@ struct PersonaView: View {
                                 var library = store.library
                                 library.selectedPersonaID = library.selectedPersonaID == persona.id ? nil : persona.id
                                 store.replace(library)
-                            } label: { Label("启用", systemImage: "checkmark") }.tint(.blue)
+                            } label: { Label("启用", systemImage: "checkmark") }.tint(AmorePink.isActive ? AmorePink.primary : .blue)
                         }
                     }
                 }

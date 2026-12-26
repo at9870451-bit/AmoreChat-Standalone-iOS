@@ -10,18 +10,31 @@ struct DataManagementPage: View {
     var body: some View {
         List {
             Section("本机记录") {
-                LabeledContent("会话", value: "\(controller.sessions.count)")
-                LabeledContent("消息", value: "\(controller.sessions.reduce(0) { $0 + $1.messages.count })")
+                LabeledContent("会话") {
+                    Text("\(controller.sessions.count)").foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                }
+                LabeledContent("消息") {
+                    Text("\(controller.sessions.reduce(0) { $0 + $1.messages.count })")
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                }
                 Text("数据只保存在本机 Application Support。导出的 JSON 包括消息与附件路径，不包含附件文件本身。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
             Section("导出") {
-                Button { prepareExport() } label: { Label("准备会话 JSON", systemImage: "square.and.arrow.up") }
+                Button { prepareExport() } label: {
+                    Label("准备会话 JSON", systemImage: "square.and.arrow.up")
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                }
                 if let exportURL {
-                    ShareLink(item: exportURL) { Label("分享会话 JSON", systemImage: "doc.text") }
+                    ShareLink(item: exportURL) {
+                        Label("分享会话 JSON", systemImage: "doc.text")
+                            .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                    }
                 }
                 if let exportError { Text(exportError).foregroundStyle(.red) }
             }
+            .amorePinkSecondaryRow()
             Section("导入") {
                 NavigationLink {
                     DeepSeekImportView { result in
@@ -29,19 +42,23 @@ struct DataManagementPage: View {
                     }
                 } label: {
                     Label("导入聊天记录", systemImage: "square.and.arrow.down")
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
                 }
                 .disabled(controller.isGenerating || controller.isImporting)
                 .accessibilityIdentifier("history.import.open")
                 Text("选择 DeepSeek ZIP 或 Markdown 聊天记录，在预览中确认后保存到本机。也可以登录 DeepSeek 官网获取 ZIP。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
             Section("清理") {
                 Button(role: .destructive) { confirmDeletion = true } label: {
                     Label("清除本机所有会话和附件", systemImage: "trash")
                 }
                 .disabled(controller.isGenerating || controller.isImporting || controller.sessions.isEmpty)
             }
+            .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .confirmationDialog("要清除全部本机记录吗？", isPresented: $confirmDeletion, titleVisibility: .visible) {
             Button("永久清除", role: .destructive) { controller.deleteAllSessions() }
             Button("取消", role: .cancel) {}
@@ -71,13 +88,22 @@ struct VoiceSettingsPage: View {
                     Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
                 }
             }
+            .amorePinkSecondaryRow()
             Button {
                 reader.read("你好，这是 AmoreChat 的系统朗读示例。", voiceID: voiceID)
-            } label: { Label("试听", systemImage: "speaker.wave.2") }
-            Button { reader.stop() } label: { Label("停止试听", systemImage: "stop.circle") }
+            } label: {
+                Label("试听", systemImage: "speaker.wave.2").foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+            }
+            .amorePinkSecondaryRow()
+            Button { reader.stop() } label: {
+                Label("停止试听", systemImage: "stop.circle").foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+            }
+            .amorePinkSecondaryRow()
             Text("朗读只处理已有消息或试听文本，不会生成 AI 回答。")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .onDisappear { reader.stop() }
     }
 }
@@ -89,14 +115,29 @@ struct UpdateCheckPage: View {
     @State private var releaseURL: URL?
     var body: some View {
         List {
-            LabeledContent("本机版本", value: version)
+            LabeledContent("本机版本") {
+                Text(version).foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+            }
+            .amorePinkSecondaryRow()
             Label(status, systemImage: isChecking ? "hourglass" : "info.circle")
+                .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            if let releaseURL { Link(destination: releaseURL) { Label("打开版本发布页", systemImage: "arrow.up.right.square") } }
+                .amorePinkSecondaryRow()
+            if let releaseURL {
+                Link(destination: releaseURL) {
+                    Label("打开版本发布页", systemImage: "arrow.up.right.square")
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                }
+                .amorePinkSecondaryRow()
+            }
             Button("重新检查") { Task { await check() } }.disabled(isChecking)
+                .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                .amorePinkSecondaryRow()
             Text("只查询本项目公开 GitHub Release，不会自动下载或替换应用。")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .task { await check() }
     }
     private func check() async {

@@ -110,6 +110,8 @@ struct ComposerView: View {
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
                 .foregroundStyle(inputText)
+                .padding(.leading, AmorePink.isActive ? 26 : 0)
+                .padding(.top, AmorePink.isActive ? 8 : 0)
                 .frame(minHeight: appearance.textHeight, alignment: .topLeading)
                 // Text entry stays transparent unless the user explicitly chooses
                 // a separate inner surface in the local theme editor.
@@ -211,17 +213,17 @@ struct ComposerView: View {
         }
         .overlay(alignment: .topLeading) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_bow_input", width: 76).offset(x: -6, y: -22)
+                AmoreSticker(name: "amore_bow_input", width: 56).offset(x: 2, y: -30)
             }
         }
         .overlay(alignment: .topTrailing) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_strawberry_input", width: 44).offset(x: 4, y: -16)
+                AmoreSticker(name: "amore_strawberry_input", width: 36).offset(x: -2, y: -24)
             }
         }
         .overlay(alignment: .bottomLeading) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_cat_input", width: 46).offset(x: -8, y: 12)
+                AmoreSticker(name: "amore_cat_input", width: 38).offset(x: 2, y: 8)
             }
         }
         .padding(.horizontal, presentation.horizontalInset)
@@ -299,7 +301,7 @@ struct ComposerView: View {
             ImportFolderView(zipOnly: false) { url in importDocument(PickedDocument(url)) }
         }
         .sheet(isPresented: $showingModelSettings) {
-            NavigationStack { ModelSettingsView(controller: controller) }
+            NavigationStack { ModelSettingsView(controller: controller) }.amorePinkSheet()
         }
         .modifier(ComposerLayoutProbe(id: "composer", onChange: onLayoutChange))
     }

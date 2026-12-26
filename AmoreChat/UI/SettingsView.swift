@@ -87,6 +87,7 @@ struct SettingsView: View {
             } else {
                 NavigationStack {
                     destination(page)
+                        .amorePinkSecondaryPage()
                         .navigationTitle(title(for: page))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -96,9 +97,10 @@ struct SettingsView: View {
                             }
                         }
                 }
+                .tint(AmorePink.isActive ? AmorePink.tint : Color.accentColor)
             }
         }
-        .sheet(isPresented: $showVoice) { ReferenceVoiceSheet() }
+        .sheet(isPresented: $showVoice) { ReferenceVoiceSheet().amorePinkSheet() }
     }
 
     private var header: some View {
@@ -114,7 +116,7 @@ struct SettingsView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .medium))
                     .frame(width: 42, height: 42)
-                    .foregroundStyle(ChatTheme.text)
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
                     .background(AmorePink.isActive ? Color.white : ChatTheme.surface, in: Circle())
                     .overlay(Circle().strokeBorder(
                         AmorePink.isActive ? AmorePink.dash : ChatTheme.line,
@@ -257,33 +259,52 @@ struct SettingsView: View {
                     Text("繁體中文").tag("zh-Hant")
                     Text("English").tag("en")
                 }.pickerStyle(.inline)
-                Text("切换后立即应用；翻译尚在完善中。").font(.footnote).foregroundStyle(.secondary)
+                .amorePinkSecondaryRow()
+                Text("切换后立即应用；翻译尚在完善中。").font(.footnote)
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .amorePinkSecondaryRow()
             }
+            .amorePinkSecondaryList()
         case .themes:
             ThemeStudioView()
         case .font:
             Form {
                 Slider(value: $fontScale, in: 0.85...1.5, step: 0.05)
+                    .amorePinkSecondaryRow()
                 Text("字号偏好：\(Int(fontScale * 100))%（按系统动态字体档位显示）")
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                    .amorePinkSecondaryRow()
                 Button("恢复系统大小") { fontScale = 1.0 }
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                    .amorePinkSecondaryRow()
             }
+            .amorePinkSecondaryList()
         case .personalization:
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("思考内容自动折叠", isOn: $autoFoldReasoning)
-                        .tint(.green)
+                        .tint(AmorePink.isActive ? AmorePink.primary : .green)
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
                         .padding(.horizontal, 16)
                         .frame(minHeight: 53)
-                        .background(ChatTheme.surface, in: Capsule())
+                        .background(AmorePink.isActive ? AmorePink.card : ChatTheme.surface, in: Capsule())
+                        .overlay {
+                            if AmorePink.isActive {
+                                Capsule().strokeBorder(AmorePink.dash,
+                                    style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                            }
+                        }
                         .accessibilityIdentifier("settings.reasoning.autoFold")
                     Text("开启后，思考结束会自动折叠思考内容。")
-                        .font(.footnote).foregroundStyle(ChatTheme.muted)
+                        .font(.footnote)
+                        .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
                         .padding(.horizontal, 16)
                 }
                 .padding(16)
             }
             .background {
-                if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
+                if AmorePink.isActive { AmorePinkBackground() }
+                else if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
                     ThemeCanvas(page: "settings").ignoresSafeArea()
                 } else { ChatTheme.settingsBackground.ignoresSafeArea() }
             }
@@ -312,5 +333,52 @@ private struct AmorePinkDashedLine: View {
         }
         .frame(height: 1)
         .accessibilityHidden(true)
+    }
+}
+
+/// 二级页粉色适配（仅 amore-pink 时生效，切走主题恢复原样）。
+/// amorePinkSheet()/amorePinkListStyle()/AmorePink.tint/AmorePink.accentText
+/// 由 AmorePinkTheme.swift 提供；这里再兜底浅色外观与粉 tint，
+/// 避免深色外观下 .primary 白字、List/Form 黑底、开关绿/滑杆蓝/链接蓝。
+extension View {
+    @ViewBuilder
+    func amorePinkSecondaryPage() -> some View {
+        if AmorePink.isActive {
+            amorePinkSheet()
+                .foregroundStyle(AmorePink.text)
+                .tint(AmorePink.tint)
+                .preferredColorScheme(.light)
+                .toolbarBackground(AmorePink.card.opacity(0.96), for: .navigationBar)
+        } else { self }
+    }
+
+    @ViewBuilder
+    func amorePinkSecondaryList() -> some View {
+        if AmorePink.isActive {
+            amorePinkListStyle()
+                .scrollContentBackground(.hidden)
+                .background { AmorePinkBackground() }
+                .foregroundStyle(AmorePink.text)
+                .tint(AmorePink.tint)
+                .preferredColorScheme(.light)
+                .toolbarBackground(AmorePink.card.opacity(0.96), for: .navigationBar)
+        } else { self }
+    }
+
+    /// 行卡：#FFF9FB 底 + 粉虚线边；隐藏系统分隔线避免双线。
+    @ViewBuilder
+    func amorePinkSecondaryRow() -> some View {
+        if AmorePink.isActive {
+            listRowBackground {
+                ZStack {
+                    AmorePink.card
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(AmorePink.dash,
+                                      style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                        .padding(2)
+                }
+            }
+            .listRowSeparator(.hidden)
+        } else { self }
     }
 }

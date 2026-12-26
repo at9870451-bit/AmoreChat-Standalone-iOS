@@ -46,6 +46,7 @@ struct ModelEditorView: View {
             if existing == nil, let config = backend.publicConfig, config.adEnabled,
                !config.adTitle.isEmpty || !config.adImageUrl.isEmpty {
                 Section { BackendAdBanner(config: config) }
+                    .amorePinkSecondaryRow()
             }
             Section {
                 Picker("服务商", selection: $provider) {
@@ -61,7 +62,9 @@ struct ModelEditorView: View {
                 Text("服务商")
             } footer: {
                 Text("服务商选项仅填写参考地址，不表示账号或模型已通过验证。自定义服务需兼容 OpenAI Chat Completions。")
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
 
             Section {
                 TextField("https://…", text: $baseURL)
@@ -77,7 +80,9 @@ struct ModelEditorView: View {
                 Text("连接地址")
             } footer: {
                 Text("按服务商文档填写基础地址。已包含 /v1 的地址请关闭追加选项；不需要 /v1 的服务也请关闭。")
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
 
             Section {
                 HStack(spacing: 10) {
@@ -141,7 +146,7 @@ struct ModelEditorView: View {
                         HStack {
                             Label("选择已获取的模型", systemImage: "list.bullet")
                             Spacer()
-                            Text("\(availableModels.count)").foregroundStyle(.secondary)
+                            Text("\(availableModels.count)").foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
                         }
                         .frame(minHeight: 36)
                     }
@@ -151,7 +156,9 @@ struct ModelEditorView: View {
                 Text("模型 ID")
             } footer: {
                 Text("可手动输入模型 ID；获取列表会使用上方地址和密钥向该服务商发送 /models 请求。能获取列表不保证模型可用于聊天。")
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
             if provider == .custom {
                 Section {
                     Picker("深度思考协议", selection: $compatibleThinking) {
@@ -168,6 +175,7 @@ struct ModelEditorView: View {
                 }
             }
         }
+        .amorePinkSecondaryList()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(existing == nil ? "添加模型" : "编辑模型")
         .navigationBarTitleDisplayMode(.inline)
@@ -370,12 +378,14 @@ private struct AvailableModelsView: View {
                 select(model)
             } label: {
                 Text(model)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("选择模型 \(model)")
+            .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .overlay {
             if filtered.isEmpty {
                 ContentUnavailableView.search(text: query)

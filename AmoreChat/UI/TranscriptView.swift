@@ -107,23 +107,26 @@ struct TranscriptView: View {
                 if storedMessages.isEmpty {
                     VStack(spacing: 22) {
                         if AmorePink.isActive {
+                            // 固定宽高容器，贴纸 offset 全部收进容器内完整显示，不靠溢出摆放。
                             ZStack {
-                                AmoreSticker(name: "amore_girl_cloud", width: 250)
-                                AmoreSticker(name: "amore_bow_big", width: 84)
-                                    .offset(x: -118, y: -96)
-                                AmoreSticker(name: "amore_cat_face", width: 58)
-                                    .offset(x: 122, y: -84)
-                                AmoreSticker(name: "amore_strawberry", width: 46)
-                                    .offset(x: -132, y: 6)
-                                AmoreSticker(name: "amore_heart_blue", width: 30)
-                                    .offset(x: 74, y: -118)
-                                AmoreSticker(name: "amore_butterfly_pink", width: 40)
-                                    .offset(x: 134, y: 22)
-                                AmoreSticker(name: "amore_bow_blue", width: 40)
-                                    .offset(x: 128, y: -34)
-                                AmoreSticker(name: "amore_paw_chat", width: 34)
-                                    .offset(x: -128, y: -72)
+                                AmoreSticker(name: "amore_girl_cloud", width: 232)
+                                    .offset(y: 20)
+                                AmoreSticker(name: "amore_bow_big", width: 76)
+                                    .offset(x: -108, y: -78)
+                                AmoreSticker(name: "amore_cat_face", width: 54)
+                                    .offset(x: 112, y: -72)
+                                AmoreSticker(name: "amore_strawberry", width: 42)
+                                    .offset(x: -124, y: 14)
+                                AmoreSticker(name: "amore_heart_blue", width: 28)
+                                    .offset(x: 66, y: -98)
+                                AmoreSticker(name: "amore_butterfly_pink", width: 36)
+                                    .offset(x: 126, y: 30)
+                                AmoreSticker(name: "amore_bow_blue", width: 36)
+                                    .offset(x: 120, y: -26)
+                                AmoreSticker(name: "amore_paw_chat", width: 30)
+                                    .offset(x: -120, y: -58)
                             }
+                            .frame(width: 320, height: 248)
                         } else {
                             WhaleMark(size: 34)
                         }
@@ -136,7 +139,6 @@ struct TranscriptView: View {
                             HStack(spacing: 2) {
                                 AmoreSticker(name: "amore_bow_pink", width: 40)
                                 AmoreSticker(name: "amore_strawberry_input", width: 26)
-                                    .offset(y: 8)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 24)
