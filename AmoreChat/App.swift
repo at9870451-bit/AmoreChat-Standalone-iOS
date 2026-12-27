@@ -443,3 +443,4 @@ struct RootView: View {
             Text(speech.errorText ?? "")
         }
     }
+}
