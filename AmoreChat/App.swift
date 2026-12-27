@@ -252,7 +252,7 @@ struct RootView: View {
         return systemTextSize
     }
 
-    var body: some View {
+    private var canvas: some View {
         GeometryReader { safeGeometry in
             GeometryReader { canvasGeometry in
                 let topInset = max(0, safeGeometry.safeAreaInsets.top)
@@ -324,6 +324,9 @@ struct RootView: View {
             // consumes the status-bar inset; the keyboard still constrains the bottom.
             .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
+
+    var body: some View {
+        canvas
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
