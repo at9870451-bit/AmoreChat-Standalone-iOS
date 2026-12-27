@@ -50,6 +50,7 @@ struct PersonaView: View {
                     }
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle("人设")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
@@ -106,6 +107,7 @@ private struct PersonaEditor: View {
                     if tab == 0 { basicTab } else if tab == 1 { promptTab } else { memoryTab }
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle(value.name.isEmpty ? "新增人设" : "编辑人设")
             .sheet(isPresented: $showingJSON) {
                 AnyDocumentPicker(onPick: { url in

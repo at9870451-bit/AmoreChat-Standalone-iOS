@@ -55,6 +55,7 @@ struct MarketView: View {
             .searchable(text: $query, prompt: "搜索人设、世界书")
             .onSubmit(of: .search) { reload() }
             .refreshable { await load() }
+            .amorePinkSecondaryList()
             .navigationTitle("人设与世界书市场")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -198,6 +199,7 @@ private struct MarketUploadForm: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
+            .amorePinkSecondaryList()
             .navigationTitle("上传到市场")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -257,6 +259,7 @@ private struct MarketDetailView: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 if busy { Section { ProgressView() } }
             }
+            .amorePinkSecondaryList()
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -368,6 +371,7 @@ private struct MarketSessionPicker: View {
                     }
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle("选择会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }

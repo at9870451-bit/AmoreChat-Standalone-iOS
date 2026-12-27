@@ -252,7 +252,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
 struct ThemeSummary: Codable, Identifiable, Sendable, Equatable {
     let id: Int64
     let code: String
-    let name: String
+    var name: String
     let category: String
     let status: String
     let version: Int

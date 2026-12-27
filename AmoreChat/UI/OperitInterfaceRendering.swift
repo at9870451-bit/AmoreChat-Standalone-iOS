@@ -15,7 +15,7 @@ struct OperitAvatar: View {
     let user: Bool
     var body: some View {
         let ref = values.string(user ? "custom_user_avatar_uri" : "custom_ai_avatar_uri")
-        let image = ThemeManager.shared.ownedURL(ref).flatMap { UIImage(contentsOfFile: $0.path) }
+        let image = ThemeOwnedImageCache.image(reference: ref)
         let radius: CGFloat = values.string("avatar_shape") == "circle" ? 18 : CGFloat(values.bounded("avatar_corner_radius", 0...16))
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFill() }

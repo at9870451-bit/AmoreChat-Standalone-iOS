@@ -14,8 +14,8 @@ struct OperitBubbleSurface: View {
             if values.bool(prefix + "_water_glass") || values.bool(prefix + "_liquid_glass") {
                 OperitGlass(water: values.bool(prefix + "_water_glass"), radius: radius)
             } else if values.string("chat_style") == "bubble", values.bool("bubble_\(side)_use_image"),
-                      let url = ThemeManager.shared.ownedURL(values.string("bubble_\(side)_image_uri")),
-                      let image = UIImage(contentsOfFile: url.path)?.cgImage {
+                      let image = ThemeOwnedImageCache.image(
+                          reference: values.string("bubble_\(side)_image_uri"))?.cgImage {
                 NineSliceImage(image: image, values: values, side: side)
                     .clipShape(RoundedRectangle(cornerRadius: radius))
             }

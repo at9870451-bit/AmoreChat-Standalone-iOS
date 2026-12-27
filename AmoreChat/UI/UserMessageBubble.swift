@@ -36,12 +36,17 @@ struct UserMessageBubble: View, Equatable {
                 .padding(.vertical, CGFloat(ThemeProtocol.clamped(theme?.paddingY, 0...64, fallback: 11)))
                 .background {
                     ZStack {
-                        ThemeComposerAppearance.color(theme?.bg, ChatTheme.raised).opacity(alpha)
-                        if let url = theme?.imageUrl {
-                            ThemeImageLayer(raw: url, bundledName: nil, fit: false, alpha: alpha, blur: 0)
-                        }
-                        if let operit { OperitBubbleSurface(values: operit, user: true, radius: radius) }
-                    }.clipShape(shape)
+                        // 阴影只挂气泡形状层，不再对整段文本做离屏模糊（滚动逐行）。
+                        shape.fill(ThemeComposerAppearance.color(theme?.bg, ChatTheme.raised).opacity(alpha))
+                            .shadow(color: ThemeComposerAppearance.color(theme?.shadowColor, .clear),
+                                    radius: CGFloat(ThemeProtocol.clamped(theme?.shadow, 0...64, fallback: 0)))
+                        ZStack {
+                            if let url = theme?.imageUrl {
+                                ThemeImageLayer(raw: url, bundledName: nil, fit: false, alpha: alpha, blur: 0)
+                            }
+                            if let operit { OperitBubbleSurface(values: operit, user: true, radius: radius) }
+                        }.clipShape(shape)
+                    }
                 }
                 .overlay {
                     if ThemeProtocol.validColor(theme?.borderColor) {
@@ -49,8 +54,6 @@ struct UserMessageBubble: View, Equatable {
                                            lineWidth: CGFloat(ThemeProtocol.clamped(theme?.borderWidth, 0...8, fallback: 0)))
                     }
                 }
-                .shadow(color: ThemeComposerAppearance.color(theme?.shadowColor, .clear),
-                        radius: CGFloat(ThemeProtocol.clamped(theme?.shadow, 0...64, fallback: 0)))
                 .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))
                 .accessibilityIdentifier("message.user.bubble")
 

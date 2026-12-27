@@ -32,6 +32,35 @@ private enum ThemeRaster {
     }
 }
 
+/// 本机主题图片只读盘+解码一次后缓存；此前 ThemeImageLayer、Operit 头像/气泡/
+/// 背景在每次 body 求值时都同步读文件解码，滚动与流式刷新都会重复付这笔开销。
+/// key 带账户 scope，避免切账号后同名引用串图。
+enum ThemeOwnedImageCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 32
+        return cache
+    }()
+
+    @MainActor static func image(reference: String) -> UIImage? {
+        let key = "\(ThemeManager.shared.resourceScope)|\(reference)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let url = ThemeManager.shared.ownedURL(reference),
+              let image = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    @MainActor static func localImage(raw: String) -> UIImage? {
+        let key = "\(ThemeManager.shared.resourceScope)|local|\(raw)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let data = ThemeManager.shared.localImageData(raw),
+              let image = UIImage(data: data) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
 /// Real, bundled-first chat canvas. Public HTTPS images use AsyncImage and never
 /// inherit the account's bearer token, photos, or conversation content.
 struct ThemeCanvas: View {
@@ -93,9 +122,8 @@ struct ThemeImageLayer: View {
 
     private var url: URL? { ThemeProtocol.imageURL(raw) }
     private var localImage: UIImage? {
-        if let url, url.scheme == "amoretheme", url.host == "local",
-           let data = ThemeManager.shared.localImageData(raw ?? "") {
-            return UIImage(data: data)
+        if let url, url.scheme == "amoretheme", url.host == "local" {
+            return ThemeOwnedImageCache.localImage(raw: raw ?? "")
         }
         if let url, url.scheme == "amoretheme", url.host == "bundle" {
             return UIImage(named: url.lastPathComponent)
@@ -154,6 +182,10 @@ struct ThemedMessageBubbleStyle: ViewModifier {
         let defaults: Color = isUser ? Color(uiColor: .label) : ChatTheme.text
         let color = ThemeColor.parse(ThemeProtocol.validColor(bubble?.fg) ? bubble?.fg : nil,
                                      fallback: defaults)
+        let shadowColor = ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
+                                           fallback: .clear)
+        let shadowRadius = CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0))
+        let hasBubbleFill = ThemeProtocol.validColor(bubble?.bg)
         let painted = content
             .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),
                           weight: Self.weight(bubble?.fontWeight)))
@@ -164,9 +196,12 @@ struct ThemedMessageBubbleStyle: ViewModifier {
             .background {
                 let alpha = ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)
                 ZStack {
-                    if ThemeProtocol.validColor(bubble?.bg) {
+                    if hasBubbleFill {
+                        // 阴影只挂气泡形状层：此前挂在整段文本上，
+                        // 每行滚动都要对文本做离屏模糊。
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
                             .fill(ThemeColor.parse(bubble?.bg, fallback: .clear).opacity(alpha))
+                            .shadow(color: shadowColor, radius: shadowRadius)
                     }
                     if let image = bubble?.imageUrl {
                         ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: alpha, blur: 0)
@@ -183,9 +218,9 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .shadow(color: ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
-                                            fallback: .clear),
-                    radius: CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0)))
+            // 无气泡底色时保留原行为（阴影来自内容本身）；有底色时形状层已带阴影。
+            .shadow(color: hasBubbleFill ? .clear : shadowColor,
+                    radius: hasBubbleFill ? 0 : shadowRadius)
         let ratio = CGFloat(ThemeProtocol.clamped(bubble?.maxWidthRatio, 0.35...1, fallback: isUser ? 0.78 : 0.91))
         if isUser {
             painted.modifier(IntrinsicMessageBubbleLayout(maximumWidth: 590 * ratio, natural: true))

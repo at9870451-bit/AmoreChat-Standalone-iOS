@@ -47,6 +47,7 @@ struct WorldBookView: View {
                     }
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle("世界书")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
@@ -118,6 +119,7 @@ private struct WorldBookEditor: View {
                     Toggle("启用", isOn: $book.enabled)
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle(book.name.isEmpty ? "新增世界书" : "编辑世界书")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

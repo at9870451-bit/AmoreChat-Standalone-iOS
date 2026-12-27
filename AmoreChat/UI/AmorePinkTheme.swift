@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 粉色 Q 版主题（效果图验收）：颜色、波点背景、虚线卡片、贴纸。
 /// 仅当当前主题 category == "amore-pink" 时各页面套用贴纸/虚线样式；
@@ -54,6 +55,8 @@ struct AmorePinkBackground: View {
                     row += 1
                 }
             }
+            // 波点是静态层：光栅化一次后复用，父视图刷新（流式/滚动）不再重绘 Canvas。
+            .drawingGroup()
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -72,6 +75,8 @@ struct AmorePinkCard: ViewModifier {
                     .strokeBorder(AmorePink.dash,
                                   style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
             }
+            // 先压平卡片层再算阴影，滚动时复用缓存图层，不对内容逐帧离屏模糊。
+            .compositingGroup()
             .shadow(color: AmorePink.dash.opacity(0.25), radius: 16, y: 6)
     }
 }
@@ -84,49 +89,25 @@ extension View {
 }
 
 
-/// 粉主题二级页/sheet 统一外壳：强制浅色、粉 tint、粉背景。
-/// 只在粉主题激活时生效；切走主题后原样返回 content。
+/// 粉主题二级页/sheet/List 统一外壳：强制浅色、粉 tint、粉背景。
+/// 结构固定、只换参数值，这样在页面打开时切换主题不会重置状态。
+/// 非粉主题时每个参数都取系统默认语义。
 struct AmorePinkSheet: ViewModifier {
     func body(content: Content) -> some View {
-        if AmorePink.isActive {
-            content
-                .preferredColorScheme(.light)
-                .tint(AmorePink.tint)
-                .foregroundStyle(AmorePink.text)
-                .scrollContentBackground(.hidden)
-                .background { AmorePinkBackground() }
-                .presentationBackground(AmorePink.sheetBackground)
-        } else {
-            content
-        }
-    }
-}
-
-/// 粉主题 Form/List：隐藏系统黑/灰底，让粉背景透出，行分隔改粉虚线色。
-struct AmorePinkListStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        if AmorePink.isActive {
-            content
-                .scrollContentBackground(.hidden)
-                .background { AmorePinkBackground() }
-                .tint(AmorePink.tint)
-                .foregroundStyle(AmorePink.text)
-        } else {
-            content
-        }
+        let active = AmorePink.isActive
+        content
+            .preferredColorScheme(active ? .light : nil)
+            .tint(active ? AmorePink.tint : nil)
+            .foregroundStyle(active ? AnyShapeStyle(AmorePink.text) : AnyShapeStyle(.foreground))
+            .scrollContentBackground(active ? .hidden : .automatic)
+            .background { if active { AmorePinkBackground() } }
     }
 }
 
 extension View {
-    @ViewBuilder
-    func amorePinkSheet() -> some View {
-        if AmorePink.isActive { modifier(AmorePinkSheet()) } else { self }
-    }
+    func amorePinkSheet() -> some View { modifier(AmorePinkSheet()) }
 
-    @ViewBuilder
-    func amorePinkListStyle() -> some View {
-        if AmorePink.isActive { modifier(AmorePinkListStyle()) } else { self }
-    }
+    func amorePinkListStyle() -> some View { modifier(AmorePinkSheet()) }
 
     /// 粉主题行卡片：白粉底 + 虚线边；用于 List/Form 行时清掉系统行底。
     @ViewBuilder
@@ -139,9 +120,9 @@ extension View {
         } else { self }
     }
 
-    @ViewBuilder
+    /// 结构保持不变，只换参数值：切换主题时根视图状态不会被重置。
     func amorePinkTint() -> some View {
-        if AmorePink.isActive { self.tint(AmorePink.tint) } else { self }
+        tint(AmorePink.isActive ? AmorePink.tint : nil)
     }
 }
 
@@ -150,12 +131,43 @@ struct AmoreSticker: View {
     let name: String
     var width: CGFloat
     var body: some View {
-        Image(name)
-            .resizable()
-            .scaledToFit()
-            .frame(width: width)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
+        Group {
+            if let image = AmoreStickerCache.image(named: name, displayWidth: width) {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                Image(name).resizable().scaledToFit()
+            }
+        }
+        .frame(width: width)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 贴纸按显示宽度降采样后缓存：原图最大 1920px、只显示 26–232pt，
+/// 全尺寸解码位图（girl_cloud 约 9.7MB）不再常驻，每种显示尺寸只解一次。
+private enum AmoreStickerCache {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(named name: String, displayWidth: CGFloat) -> UIImage? {
+        let key = "\(name)@\(Int(displayWidth.rounded()))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let original = UIImage(named: name), original.size.width > 0 else { return nil }
+        let scale = min(UIScreen.main.scale, 3)
+        guard original.size.width * original.scale > displayWidth * scale else {
+            cache.setObject(original, forKey: key)
+            return original
+        }
+        let target = CGSize(width: displayWidth,
+                            height: displayWidth * original.size.height / original.size.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            original.draw(in: CGRect(origin: .zero, size: target))
+        }
+        cache.setObject(resized, forKey: key)
+        return resized
     }
 }
 

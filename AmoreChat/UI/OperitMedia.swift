@@ -45,7 +45,7 @@ struct OperitBackground: View {
             if values.string("background_media_type") == "video", let url = ThemeManager.shared.ownedURL(ref) {
                 OperitVideo(url: url, muted: values.bool("video_background_muted"), loop: values.bool("video_background_loop"))
                     .id(url).opacity(values.bounded("background_image_opacity", 0.1...1))
-            } else if let data = ThemeManager.shared.ownedURL(ref).flatMap({ try? Data(contentsOf: $0) }), let image = UIImage(data: data) {
+            } else if let image = ThemeOwnedImageCache.image(reference: ref) {
                 GeometryReader { proxy in
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height).clipped()

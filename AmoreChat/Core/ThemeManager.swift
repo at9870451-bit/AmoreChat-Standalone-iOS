@@ -29,16 +29,31 @@ final class ThemeManager {
     private var automatic = false
     private var localOnly = true
     private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink"]
+    /// 「蜜桃云朵 · 粉蓝梦境」是默认主题：首次启动、无已选主题、重置后都套用它；
+    /// 用户自己切走的主题保存在 localState.applied，不会被默认逻辑覆盖。
+    static let defaultThemeID: Int64 = -3
+    static let defaultThemeCode = "amore-pink"
+    static let defaultThemeName = "蜜桃云朵 · 粉蓝梦境"
+    @ObservationIgnored private var presetCache: [Int64: (ThemeConfig, ThemeJSONValue)] = [:]
+    @ObservationIgnored private var personaConfigCache: (personaID: String, config: ThemeConfig)?
     private var revision: UInt64 = 0
-    private var localState = ThemeLocalState()
+    private var localState = ThemeLocalState() {
+        didSet { personaConfigCache = nil }
+    }
 
     private var baseConfig: ThemeConfig = .default
     var config: ThemeConfig {
         get {
             guard let id = ContextLibraryStore.shared.library.selectedPersonaID?.uuidString,
-                  let doc = localState.personaApplied?[id], let decoded = ThemeProtocol.decode(doc)?.0,
+                  let doc = localState.personaApplied?[id] else { return baseConfig }
+            // AmorePink.isActive 等每帧多次读 config；persona 主题只解码+验图一次，
+            // localState 变化时 didSet 清缓存，避免每次访问都 JSON 解码+文件 stat。
+            if let cached = personaConfigCache, cached.personaID == id { return cached.config }
+            guard let decoded = ThemeProtocol.decode(doc)?.0,
                   Self.localImagesExist(in: doc, store: store) else { return baseConfig }
-            return decoded.resolvingOperit()
+            let resolved = decoded.resolvingOperit()
+            personaConfigCache = (id, resolved)
+            return resolved
         }
         set { baseConfig = newValue }
     }
@@ -86,7 +101,7 @@ final class ThemeManager {
         accountSelected = true
         downloaded = store.downloadedIDs()
         localState = store.state(account: account) ?? ThemeLocalState()
-        favorites = localState.favorites
+        favorites = localState.favorites.map(Self.normalizedName)
         restoreApplied()
     }
 
@@ -108,7 +123,7 @@ final class ThemeManager {
         catalogueLoaded = true
         localState = store.state(account: next) ?? migratedState(account: next)
         gallery = mergeGallery(store.catalogue())
-        favorites = localState.favorites
+        favorites = localState.favorites.map(Self.normalizedName)
         restoreApplied()
         syncing = false
         lastError = nil
@@ -135,11 +150,12 @@ final class ThemeManager {
               let (decoded, safe) = ThemeProtocol.decode(document),
               ThemeProtocol.available(decoded.themeStartTime, decoded.themeEndTime),
               Self.localImagesExist(in: safe, store: store) else {
-            // 粉色 Q 版为默认主题；用户在主题中心重置后不再自动套用。
-            if !UserDefaults.standard.bool(forKey: "standalone.theme.pinkDefaultOptOut"),
-               let (pink, pinkDoc) = preset(-3) {
+            // 无已选主题（含旧版重置留下的 opt-out 标记）一律套用默认主题
+            // 「蜜桃云朵 · 粉蓝梦境」；用户切走的主题在 applied 里，不走这里。
+            UserDefaults.standard.removeObject(forKey: "standalone.theme.pinkDefaultOptOut")
+            if localState.nativeAppearance != true, let (pink, pinkDoc) = preset(Self.defaultThemeID) {
                 config = pink.resolvingOperit(); sourceDocument = pinkDoc
-                appliedThemeId = -3; appliedThemeName = pink.themeName
+                appliedThemeId = Self.defaultThemeID; appliedThemeName = Self.defaultThemeName
             } else {
                 config = .default; sourceDocument = nil; appliedThemeId = nil; appliedThemeName = nil
             }
@@ -149,12 +165,27 @@ final class ThemeManager {
         config = decoded.resolvingOperit()
         sourceDocument = safe
         appliedThemeId = decoded.themeId
-        appliedThemeName = decoded.themeName
+        appliedThemeName = decoded.themeCategory == Self.defaultThemeCode
+            ? Self.defaultThemeName : decoded.themeName
         previewing = false
     }
 
     private func persist() {
         localState.applied = sourceDocument
+        if sourceDocument != nil { localState.nativeAppearance = nil }
+        do { try store.save(localState, account: accountID) }
+        catch { report(error) }
+    }
+
+    /// 离开默认粉色主题，改用原生外观（可深色）；重启后保持。
+    /// 主题中心「恢复默认」仍回到蜜桃云朵。
+    func useNativeAppearance() {
+        selectAccount()
+        guard baseConfig.themeCategory == Self.defaultThemeCode else { return }
+        revision &+= 1
+        config = .default; sourceDocument = nil; previewing = false
+        appliedThemeId = nil; appliedThemeName = nil
+        localState.applied = nil; localState.nativeAppearance = true
         do { try store.save(localState, account: accountID) }
         catch { report(error) }
     }
@@ -233,22 +264,36 @@ final class ThemeManager {
     func state(_ name: String) -> ThemeConfig.InputBar.State? { hasCustomTheme ? input?.states?[name] : nil }
 
     private func preset(_ id: Int64) -> (ThemeConfig, ThemeJSONValue)? {
+        // 预设 JSON 只读盘+解析一次；此前每次恢复/应用/建画廊都重复读。
+        if let cached = presetCache[id] { return cached }
         guard let code = bundledThemes[id],
               let url = Bundle.main.url(forResource: code, withExtension: "json", subdirectory: "ThemePresets")
                 ?? Bundle.main.url(forResource: code, withExtension: "json"),
               let data = try? Data(contentsOf: url), data.count < 64_000,
               var doc = ThemeJSONValue.parse(data)?.dictionary else { return nil }
         doc["themeId"] = .integer(id)
-        return ThemeProtocol.decode(.object(doc))
+        guard let decoded = ThemeProtocol.decode(.object(doc)) else { return nil }
+        presetCache[id] = decoded
+        return decoded
     }
 
     @ObservationIgnored private lazy var builtInGallery: [ThemeSummary] = bundledThemes.keys.sorted(by: >).compactMap { id in
         guard let code = bundledThemes[id], let (cfg, _) = preset(id) else { return nil }
-        return ThemeSummary(id: id, code: code, name: cfg.themeName ?? code, category: code,
+        return ThemeSummary(id: id, code: code,
+                            name: code == Self.defaultThemeCode ? Self.defaultThemeName : (cfg.themeName ?? code),
+                            category: code,
                             version: cfg.themeVersion ?? 1, previewUrl: cfg.assets?.preview)
     }
+    /// 服务端/旧收藏里的 amore-pink 可能带旧名，主题中心统一显示「蜜桃云朵 · 粉蓝梦境」。
+    private static func normalizedName(_ summary: ThemeSummary) -> ThemeSummary {
+        guard summary.code == defaultThemeCode, summary.name != defaultThemeName else { return summary }
+        var copy = summary
+        copy.name = defaultThemeName
+        return copy
+    }
     private func mergeGallery(_ remote: [ThemeSummary]) -> [ThemeSummary] {
-        remote.filter { row in !builtInGallery.contains { $0.code == row.code && $0.version > row.version } }
+        remote.map(Self.normalizedName)
+            .filter { row in !builtInGallery.contains { $0.code == row.code && $0.version > row.version } }
         + builtInGallery.filter { preset in !remote.contains { $0.code == preset.code && $0.version >= preset.version } }
     }
 
@@ -285,7 +330,7 @@ final class ThemeManager {
 
     func refreshFavorites() async {
         selectAccount()
-        favorites = localState.favorites
+        favorites = localState.favorites.map(Self.normalizedName)
     }
 
     func refreshFromServer() async {
@@ -298,14 +343,24 @@ final class ThemeManager {
 
     private func assign(_ value: ThemeConfig, _ document: ThemeJSONValue, id: Int64? = nil, name: String? = nil) {
         config = value.resolvingOperit(); sourceDocument = document; previewing = false
-        appliedThemeId = id ?? value.themeId; appliedThemeName = name ?? value.themeName
+        appliedThemeId = id ?? value.themeId
+        appliedThemeName = value.themeCategory == Self.defaultThemeCode
+            ? Self.defaultThemeName : (name ?? value.themeName)
         lastError = nil; persist()
     }
 
-    private func clearPresentation() {
-        UserDefaults.standard.set(true, forKey: "standalone.theme.pinkDefaultOptOut")
-        config = .default; sourceDocument = nil; previewing = false; automatic = false; localOnly = true
-        appliedThemeId = nil; appliedThemeName = nil; localState.applied = nil
+    /// 重置回默认主题「蜜桃云朵 · 粉蓝梦境」并持久化为已选主题，重启后仍是
+    /// 蜜桃云朵；草稿与 persona 主题不动。旧版 opt-out 标记一并清掉。
+    private func applyDefaultPresentation() {
+        UserDefaults.standard.removeObject(forKey: "standalone.theme.pinkDefaultOptOut")
+        previewing = false; automatic = false; localOnly = true
+        if let (pink, pinkDoc) = preset(Self.defaultThemeID) {
+            config = pink.resolvingOperit(); sourceDocument = pinkDoc
+            appliedThemeId = Self.defaultThemeID; appliedThemeName = Self.defaultThemeName
+        } else {
+            config = .default; sourceDocument = nil
+            appliedThemeId = nil; appliedThemeName = nil
+        }
         persist()
     }
 
@@ -404,7 +459,7 @@ final class ThemeManager {
             raw["themeName"] = .string("Operit 本机主题")
         }
         guard let (value, safe) = ThemeProtocol.decode(.object(raw)), Self.localImagesExist(in: safe, store: store) else { return false }
-        var next = localState; next.applied = safe; next.draft = nil
+        var next = localState; next.applied = safe; next.draft = nil; next.nativeAppearance = nil
         do { try store.save(next, account: accountID) }
         catch { report(error); return false }
         localState = next
@@ -415,7 +470,7 @@ final class ThemeManager {
     }
 
     func resetToDefault() async {
-        selectAccount(); revision &+= 1; clearPresentation(); syncing = false; lastError = nil
+        selectAccount(); revision &+= 1; applyDefaultPresentation(); syncing = false; lastError = nil
     }
 
     func toggleFavorite(_ theme: ThemeSummary) async {
