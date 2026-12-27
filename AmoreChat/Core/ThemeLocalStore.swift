@@ -7,7 +7,6 @@ struct ThemeLocalState: Codable, Sendable {
     var favorites: [ThemeSummary] = []
     var personaApplied: [String: ThemeJSONValue]? = nil
     var personaDrafts: [String: ThemeJSONValue]? = nil
-    var nativeAppearance: Bool? = nil
 }
 
 struct ThemeDownloadRecord: Codable, Sendable {

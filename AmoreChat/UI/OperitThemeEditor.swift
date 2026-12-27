@@ -74,7 +74,7 @@ import UniformTypeIdentifiers
                         .accessibilityValue(saving ? "保存中" : "完成\(saveGeneration)")
                 }.font(.subheadline).padding(12).background(.regularMaterial).disabled(saving || scope != manager.resourceScope)
             }
-            .background(AmorePink.isActive ? AmorePink.sheetBackground : Color(uiColor: .systemGroupedBackground))
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("主题中心").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { navigate(.close) }.accessibilityIdentifier("operit.theme.close") }

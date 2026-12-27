@@ -83,7 +83,7 @@ struct SettingsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $page) { page in
             if page == .themes {
-                ThemeStudioView().amorePinkSheet()
+                ThemeStudioView()
             } else {
                 NavigationStack {
                     destination(page)
@@ -208,8 +208,6 @@ struct SettingsView: View {
             ForEach([AppearanceMode.system, .dark, .light]) { mode in
                 Button {
                     appearance = mode.rawValue
-                    // 粉色主题固定浅色；选系统/深色即改用原生外观。
-                    if mode != .light { ThemeManager.shared.useNativeAppearance() }
                 } label: {
                     if appearanceMode == mode { Label(mode.displayName, systemImage: "checkmark") }
                     else { Text(mode.displayName) }
@@ -343,13 +341,29 @@ private struct AmorePinkDashedLine: View {
 /// 由 AmorePinkTheme.swift 提供；这里再兜底浅色外观与粉 tint，
 /// 避免深色外观下 .primary 白字、List/Form 黑底、开关绿/滑杆蓝/链接蓝。
 extension View {
+    @ViewBuilder
     func amorePinkSecondaryPage() -> some View {
-        amorePinkSheet()
-            .toolbarBackground(AmorePink.isActive ? AnyShapeStyle(AmorePink.card.opacity(0.96)) : AnyShapeStyle(.bar),
-                               for: .navigationBar)
+        if AmorePink.isActive {
+            amorePinkSheet()
+                .foregroundStyle(AmorePink.text)
+                .tint(AmorePink.tint)
+                .preferredColorScheme(.light)
+                .toolbarBackground(AmorePink.card.opacity(0.96), for: .navigationBar)
+        } else { self }
     }
 
-    func amorePinkSecondaryList() -> some View { amorePinkSecondaryPage() }
+    @ViewBuilder
+    func amorePinkSecondaryList() -> some View {
+        if AmorePink.isActive {
+            amorePinkListStyle()
+                .scrollContentBackground(.hidden)
+                .background { AmorePinkBackground() }
+                .foregroundStyle(AmorePink.text)
+                .tint(AmorePink.tint)
+                .preferredColorScheme(.light)
+                .toolbarBackground(AmorePink.card.opacity(0.96), for: .navigationBar)
+        } else { self }
+    }
 
     /// 行卡：#FFF9FB 底 + 粉虚线边；隐藏系统分隔线避免双线。
     @ViewBuilder

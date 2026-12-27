@@ -79,14 +79,10 @@ enum ChatTheme {
     }
 
     static var canvasUIColor: UIColor { Default.canvasUIColor }
-    static var canvas: Color {
-        isPink ? AmorePink.sheetBackground : themed(.canvas, Default.canvasUIColor)
-    }
+    static var canvas: Color { themed(.canvas, Default.canvasUIColor) }
 
     static var settingsBackgroundUIColor: UIColor { Default.settingsBackgroundUIColor }
-    static var settingsBackground: Color {
-        isPink ? AmorePink.sheetBackground : Color(uiColor: settingsBackgroundUIColor)
-    }
+    static var settingsBackground: Color { Color(uiColor: settingsBackgroundUIColor) }
     static var drawerPreview: Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(white: 0.116, alpha: 1) : UIColor(white: 0.959, alpha: 1) }) }
 
@@ -96,16 +92,10 @@ enum ChatTheme {
     static var muted: Color { themed(.muted, Color(uiColor: .secondaryLabel)) }
     static var line: Color { themed(.divider, Default.line) }
     static var accent: Color { themed(.accent, Default.accent) }
-    static var thinkingBlue: Color { isPink ? AmorePink.accentText : Default.thinkingBlue }
-    static var accentWash: Color { isPink ? AmorePink.dash.opacity(0.25) : Default.accentWash }
+    static var thinkingBlue: Color { Default.thinkingBlue }
+    static var accentWash: Color { Default.accentWash }
     static var danger: Color { Color(uiColor: .systemRed) }
     static var radius: CGFloat { 16 }
-
-    /// Same off-main-thread guard as themed(): fall back to the default palette.
-    private static var isPink: Bool {
-        guard Thread.isMainThread else { return false }
-        return MainActor.assumeIsolated { AmorePink.isActive }
-    }
 
     /// Resolves a remote token, keeping the UIKit value when it is absent/invalid.
     private static func themed(_ key: ThemeManager.TokenKey, _ fallback: UIColor) -> Color {

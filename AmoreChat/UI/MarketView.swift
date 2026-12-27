@@ -27,35 +27,55 @@ struct MarketView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("类型", selection: $kind) {
-                        Text("全部").tag(MarketKind?.none)
-                        ForEach(MarketKind.allCases, id: \.self) { value in
-                            Text(value.title).tag(Optional(value))
+                    if AmorePink.isActive {
+                        pinkKindChips
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                        pinkSearchField
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    } else {
+                        Picker("类型", selection: $kind) {
+                            Text("全部").tag(MarketKind?.none)
+                            ForEach(MarketKind.allCases, id: \.self) { value in
+                                Text(value.title).tag(Optional(value))
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .onChange(of: kind) { reload() }
                     }
-                    .pickerStyle(.segmented)
-                    .onChange(of: kind) { reload() }
                 }
                 if let error {
                     Section { Text(error).font(.footnote).foregroundStyle(.red) }
+                        .listRowBackground(AmorePink.isActive ? Color.clear : nil)
                 }
                 if loading && items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding()
+                        .listRowBackground(AmorePink.isActive ? Color.clear : nil)
+                        .listRowSeparator(.hidden)
                 } else if items.isEmpty {
                     ContentUnavailableView("暂无公开内容", systemImage: "books.vertical",
                         description: Text("可以上传自己的人设或世界书分享给其他人。"))
+                        .listRowBackground(AmorePink.isActive ? Color.clear : nil)
+                        .listRowSeparator(.hidden)
                 } else {
                     ForEach(items) { item in
                         Button { detail = item } label: { card(item) }
                             .buttonStyle(.plain)
+                            .listRowBackground(AmorePink.isActive ? Color.clear : nil)
+                            .listRowSeparator(AmorePink.isActive ? .hidden : .automatic)
+                            .listRowInsets(AmorePink.isActive
+                                ? EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16)
+                                : EdgeInsets())
                     }
                 }
             }
             .listStyle(.plain)
-            .searchable(text: $query, prompt: "搜索人设、世界书")
+            .modifier(MarketSearchable(enabled: !AmorePink.isActive, query: $query))
             .onSubmit(of: .search) { reload() }
             .refreshable { await load() }
-            .amorePinkSecondaryList()
             .navigationTitle("人设与世界书市场")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -65,6 +85,7 @@ struct MarketView: View {
                         .accessibilityLabel("上传人设或世界书")
                 }
             }
+            .amorePinkSheet()
             .task {
                 if let config = try? await client.config(), config.maxUploadBytes >= 1_048_576 {
                     limit = config.maxUploadBytes
@@ -94,25 +115,130 @@ struct MarketView: View {
         }
     }
 
-    private func card(_ item: MarketItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(item.kind.title).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))
-                    .font(.caption).foregroundStyle(.secondary)
+    /// 粉主题分类胶囊：选中主粉底白字，未选白粉底粉虚线边。
+    private var pinkKindChips: some View {
+        HStack(spacing: 8) {
+            pinkChip("全部", selected: kind == nil) { kind = nil; reload() }
+            ForEach(MarketKind.allCases, id: \.self) { value in
+                pinkChip(value.title, selected: kind == value) { kind = value; reload() }
             }
-            Text(item.title).font(.headline).foregroundStyle(ChatTheme.text).lineLimit(2)
-            if !item.description.isEmpty {
-                Text(item.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-            }
-            HStack(spacing: 6) {
-                Text(item.owner).font(.caption2)
-                Text("·").font(.caption2)
-                Text(item.createdAt, style: .date).font(.caption2)
-            }.foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+    }
+
+    private func pinkChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? .white : AmorePink.accentText)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(selected ? AmorePink.primary : AmorePink.card.opacity(0.96), in: Capsule())
+                .overlay {
+                    if !selected {
+                        Capsule().strokeBorder(AmorePink.dash,
+                                               style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 粉主题顶部搜索框（替代系统底部悬浮 searchable，不遮挡列表）。
+    private var pinkSearchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(AmorePink.accentText)
+            TextField("搜索人设、世界书", text: $query)
+                .foregroundStyle(AmorePink.text)
+                .submitLabel(.search)
+                .onSubmit { reload() }
+            if !query.isEmpty {
+                Button { query = ""; reload() } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(AmorePink.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .background(Color.white.opacity(0.96), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(AmorePink.dash,
+                                   style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+        }
+    }
+
+    private func card(_ item: MarketItem) -> some View {
+        if AmorePink.isActive {
+            HStack(alignment: .top, spacing: 12) {
+                AmorePinkIconCircle(symbol: pinkSymbol(item.kind), index: pinkIndex(item.kind))
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(item.title)
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(AmorePink.text).lineLimit(2)
+                        Spacer(minLength: 4)
+                        Text(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))
+                            .font(.caption).foregroundStyle(AmorePink.muted)
+                    }
+                    if !item.description.isEmpty {
+                        Text(item.description).font(.subheadline)
+                            .foregroundStyle(AmorePink.muted).lineLimit(2)
+                    }
+                    HStack(spacing: 8) {
+                        Text(item.kind.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AmorePink.accentText)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(AmorePink.primary.opacity(0.14), in: Capsule())
+                        Text(item.owner).font(.caption2)
+                        Text("·").font(.caption2)
+                        Text(item.createdAt, style: .date).font(.caption2)
+                    }
+                    .foregroundStyle(AmorePink.muted)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .amorePinkCard(radius: 24)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(item.kind.title).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(item.title).font(.headline).foregroundStyle(ChatTheme.text).lineLimit(2)
+                if !item.description.isEmpty {
+                    Text(item.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                HStack(spacing: 6) {
+                    Text(item.owner).font(.caption2)
+                    Text("·").font(.caption2)
+                    Text(item.createdAt, style: .date).font(.caption2)
+                }.foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func pinkSymbol(_ kind: MarketKind) -> String {
+        switch kind {
+        case .persona: return "person.crop.circle"
+        case .worldbook: return "books.vertical"
+        case .other: return "folder"
+        }
+    }
+
+    private func pinkIndex(_ kind: MarketKind) -> Int {
+        switch kind {
+        case .persona: return 0
+        case .worldbook: return 1
+        case .other: return 2
+        }
     }
 
     private func picked(_ result: Result<[URL], Error>) {
@@ -199,9 +325,9 @@ private struct MarketUploadForm: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .amorePinkSecondaryList()
             .navigationTitle("上传到市场")
             .navigationBarTitleDisplayMode(.inline)
+            .amorePinkSheet()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -259,9 +385,9 @@ private struct MarketDetailView: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 if busy { Section { ProgressView() } }
             }
-            .amorePinkSecondaryList()
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
+            .amorePinkSheet()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 if backend.currentAccessToken != nil {
@@ -371,10 +497,23 @@ private struct MarketSessionPicker: View {
                     }
                 }
             }
-            .amorePinkSecondaryList()
             .navigationTitle("选择会话")
             .navigationBarTitleDisplayMode(.inline)
+            .amorePinkSheet()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+    }
+}
+
+/// 非粉主题保留系统 searchable；粉主题改顶部自绘搜索框，避免底部悬浮遮挡列表。
+private struct MarketSearchable: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, prompt: "搜索人设、世界书")
+        } else {
+            content
         }
     }
 }

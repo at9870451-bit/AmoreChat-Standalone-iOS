@@ -153,7 +153,7 @@ final class ThemeManager {
             // 无已选主题（含旧版重置留下的 opt-out 标记）一律套用默认主题
             // 「蜜桃云朵 · 粉蓝梦境」；用户切走的主题在 applied 里，不走这里。
             UserDefaults.standard.removeObject(forKey: "standalone.theme.pinkDefaultOptOut")
-            if localState.nativeAppearance != true, let (pink, pinkDoc) = preset(Self.defaultThemeID) {
+            if let (pink, pinkDoc) = preset(Self.defaultThemeID) {
                 config = pink.resolvingOperit(); sourceDocument = pinkDoc
                 appliedThemeId = Self.defaultThemeID; appliedThemeName = Self.defaultThemeName
             } else {
@@ -172,20 +172,6 @@ final class ThemeManager {
 
     private func persist() {
         localState.applied = sourceDocument
-        if sourceDocument != nil { localState.nativeAppearance = nil }
-        do { try store.save(localState, account: accountID) }
-        catch { report(error) }
-    }
-
-    /// 离开默认粉色主题，改用原生外观（可深色）；重启后保持。
-    /// 主题中心「恢复默认」仍回到蜜桃云朵。
-    func useNativeAppearance() {
-        selectAccount()
-        guard baseConfig.themeCategory == Self.defaultThemeCode else { return }
-        revision &+= 1
-        config = .default; sourceDocument = nil; previewing = false
-        appliedThemeId = nil; appliedThemeName = nil
-        localState.applied = nil; localState.nativeAppearance = true
         do { try store.save(localState, account: accountID) }
         catch { report(error) }
     }
@@ -459,7 +445,7 @@ final class ThemeManager {
             raw["themeName"] = .string("Operit 本机主题")
         }
         guard let (value, safe) = ThemeProtocol.decode(.object(raw)), Self.localImagesExist(in: safe, store: store) else { return false }
-        var next = localState; next.applied = safe; next.draft = nil; next.nativeAppearance = nil
+        var next = localState; next.applied = safe; next.draft = nil
         do { try store.save(next, account: accountID) }
         catch { report(error); return false }
         localState = next

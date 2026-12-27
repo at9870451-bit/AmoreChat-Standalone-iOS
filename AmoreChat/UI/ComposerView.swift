@@ -213,17 +213,17 @@ struct ComposerView: View {
         }
         .overlay(alignment: .topLeading) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_bow_input", width: 52).offset(x: -4, y: -34)
+                AmoreSticker(name: "amore_bow_input", width: 56).offset(x: 2, y: -30)
             }
         }
         .overlay(alignment: .topTrailing) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_strawberry_input", width: 32).offset(x: 4, y: -30)
+                AmoreSticker(name: "amore_strawberry_input", width: 36).offset(x: -2, y: -24)
             }
         }
         .overlay(alignment: .bottomLeading) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_cat_input", width: 32).offset(x: -8, y: 14)
+                AmoreSticker(name: "amore_cat_input", width: 38).offset(x: 2, y: 8)
             }
         }
         .padding(.horizontal, presentation.horizontalInset)
@@ -825,7 +825,7 @@ private struct ModePressStyle: ButtonStyle {
             ? UIColor(white: 0.20, alpha: 1)
             : UIColor(white: 0.92, alpha: 1)
     })
-    static var blue: Color { ChatTheme.thinkingBlue }
+    static let blue = ChatTheme.thinkingBlue
     static let chip = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.16, green: 0.19, blue: 0.26, alpha: 1)

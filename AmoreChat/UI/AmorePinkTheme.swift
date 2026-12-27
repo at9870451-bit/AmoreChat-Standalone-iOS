@@ -66,12 +66,13 @@ struct AmorePinkBackground: View {
 
 /// 虚线卡片：#FFF9FB 透明 0.96、圆角 28、1.5 粉虚线边框、粉阴影。
 struct AmorePinkCard: ViewModifier {
+    var radius: CGFloat = 28
     func body(content: Content) -> some View {
         content
             .background(AmorePink.card.opacity(0.96),
-                        in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(AmorePink.dash,
                                   style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
             }
@@ -83,31 +84,55 @@ struct AmorePinkCard: ViewModifier {
 
 extension View {
     @ViewBuilder
-    func amorePinkCard() -> some View {
-        if AmorePink.isActive { modifier(AmorePinkCard()) } else { self }
+    func amorePinkCard(radius: CGFloat = 28) -> some View {
+        if AmorePink.isActive { modifier(AmorePinkCard(radius: radius)) } else { self }
     }
 }
 
 
-/// 粉主题二级页/sheet/List 统一外壳：强制浅色、粉 tint、粉背景。
-/// 结构固定、只换参数值，这样在页面打开时切换主题不会重置状态。
-/// 非粉主题时每个参数都取系统默认语义。
+/// 粉主题二级页/sheet 统一外壳：强制浅色、粉 tint、粉背景。
+/// 只在粉主题激活时生效；切走主题后原样返回 content。
 struct AmorePinkSheet: ViewModifier {
     func body(content: Content) -> some View {
-        let active = AmorePink.isActive
-        content
-            .preferredColorScheme(active ? .light : nil)
-            .tint(active ? AmorePink.tint : nil)
-            .foregroundStyle(active ? AnyShapeStyle(AmorePink.text) : AnyShapeStyle(.foreground))
-            .scrollContentBackground(active ? .hidden : .automatic)
-            .background { if active { AmorePinkBackground() } }
+        if AmorePink.isActive {
+            content
+                .preferredColorScheme(.light)
+                .tint(AmorePink.tint)
+                .foregroundStyle(AmorePink.text)
+                .scrollContentBackground(.hidden)
+                .background { AmorePinkBackground() }
+                .presentationBackground(AmorePink.sheetBackground)
+        } else {
+            content
+        }
+    }
+}
+
+/// 粉主题 Form/List：隐藏系统黑/灰底，让粉背景透出，行分隔改粉虚线色。
+struct AmorePinkListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if AmorePink.isActive {
+            content
+                .scrollContentBackground(.hidden)
+                .background { AmorePinkBackground() }
+                .tint(AmorePink.tint)
+                .foregroundStyle(AmorePink.text)
+        } else {
+            content
+        }
     }
 }
 
 extension View {
-    func amorePinkSheet() -> some View { modifier(AmorePinkSheet()) }
+    @ViewBuilder
+    func amorePinkSheet() -> some View {
+        if AmorePink.isActive { modifier(AmorePinkSheet()) } else { self }
+    }
 
-    func amorePinkListStyle() -> some View { modifier(AmorePinkSheet()) }
+    @ViewBuilder
+    func amorePinkListStyle() -> some View {
+        if AmorePink.isActive { modifier(AmorePinkListStyle()) } else { self }
+    }
 
     /// 粉主题行卡片：白粉底 + 虚线边；用于 List/Form 行时清掉系统行底。
     @ViewBuilder
@@ -120,9 +145,9 @@ extension View {
         } else { self }
     }
 
-    /// 结构保持不变，只换参数值：切换主题时根视图状态不会被重置。
+    @ViewBuilder
     func amorePinkTint() -> some View {
-        tint(AmorePink.isActive ? AmorePink.tint : nil)
+        if AmorePink.isActive { self.tint(AmorePink.tint) } else { self }
     }
 }
 
