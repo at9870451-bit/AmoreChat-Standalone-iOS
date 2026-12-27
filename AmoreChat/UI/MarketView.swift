@@ -169,6 +169,7 @@ struct MarketView: View {
         }
     }
 
+    @ViewBuilder
     private func card(_ item: MarketItem) -> some View {
         if AmorePink.isActive {
             HStack(alignment: .top, spacing: 12) {
