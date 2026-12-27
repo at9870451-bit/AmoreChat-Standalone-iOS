@@ -369,7 +369,7 @@ extension View {
     @ViewBuilder
     func amorePinkSecondaryRow() -> some View {
         if AmorePink.isActive {
-            listRowBackground {
+            listRowBackground(
                 ZStack {
                     AmorePink.card
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -377,7 +377,7 @@ extension View {
                                       style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
                         .padding(2)
                 }
-            }
+            )
             .listRowSeparator(.hidden)
         } else { self }
     }
