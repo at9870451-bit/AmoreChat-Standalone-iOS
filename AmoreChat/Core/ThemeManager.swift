@@ -28,7 +28,7 @@ final class ThemeManager {
     private var previewing = false
     private var automatic = false
     private var localOnly = true
-    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink"]
+    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink", -4: "amore-yujie"]
     /// 「蜜桃云朵 · 粉蓝梦境」是默认主题：首次启动、无已选主题、重置后都套用它；
     /// 用户自己切走的主题保存在 localState.applied，不会被默认逻辑覆盖。
     static let defaultThemeID: Int64 = -3

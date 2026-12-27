@@ -87,28 +87,32 @@ final class AgentComposerLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(child.maxX, parent.maxX + 1, file: file, line: line)
         XCTAssertLessThanOrEqual(child.maxY, parent.maxY + 1, file: file, line: line)
     }
+    /// 单行胶囊：左 +、中间输入、右发送/停止/麦克风；无深度思考/智能搜索胶囊、无模型行。
     private func assertAgent(_ mounted: Mounted, textVisible: Bool = true, action: String = "send") throws {
         let canvas = try frame("canvas", mounted)
-        let editor = try frame("editor", mounted)
-        let modes = try frame("modes", mounted)
-        let toolbar = try frame("toolbar", mounted)
-        for key in ["composer", "editor", "modes", "toolbar", "mode.thinking", "mode.search", "model", "attach.toggle", action] {
+        for key in ["composer", "attach.toggle", action] {
             inside(try frame(key, mounted), canvas)
         }
-        if textVisible { inside(try frame("message", mounted), editor) }
-        XCTAssertLessThanOrEqual(editor.maxY, modes.minY + 1)
-        XCTAssertLessThanOrEqual(modes.maxY, toolbar.minY + 1)
-        let model = try frame("model", mounted)
+        XCTAssertNil(mounted.measured.frames["modes"], "深度思考/智能搜索胶囊已移除")
+        XCTAssertNil(mounted.measured.frames["mode.thinking"])
+        XCTAssertNil(mounted.measured.frames["mode.search"])
+        XCTAssertNil(mounted.measured.frames["model"])
         let attach = try frame("attach.toggle", mounted)
         let send = try frame(action, mounted)
-        XCTAssertLessThanOrEqual(model.maxX, attach.minX + 1)
         XCTAssertLessThanOrEqual(attach.maxX, send.minX + 1)
-        for key in ["mode.thinking", "mode.search", "model", "attach.toggle", action] {
+        XCTAssertEqual(attach.midY, send.midY, accuracy: 2)
+        for key in ["attach.toggle", action] {
             let control = try frame(key, mounted)
             XCTAssertGreaterThanOrEqual(control.width, 44)
             XCTAssertGreaterThanOrEqual(control.height, 44)
         }
-        XCTAssertGreaterThanOrEqual(canvas.maxY - toolbar.maxY, 34)
+        if textVisible {
+            let text = try frame("message", mounted)
+            inside(text, canvas)
+            XCTAssertLessThanOrEqual(attach.maxX, text.minX + 1)
+            XCTAssertLessThanOrEqual(text.maxX, send.minX + 1)
+        }
+        XCTAssertGreaterThanOrEqual(canvas.maxY - send.maxY, 30)
     }
 
     func testAgentControlsVisibleAt320390AndLandscapeWidths() async throws {
@@ -121,7 +125,7 @@ final class AgentComposerLayoutTests: XCTestCase {
             try assertAgent(mounted)
             let text = try frame("message", mounted)
             let attach = try frame("attach.toggle", mounted)
-            XCTAssertLessThan(text.maxY, attach.minY)
+            XCTAssertEqual(text.midY, attach.midY, accuracy: 2, "单行：输入与 + 同行")
             // Check the real UIKit text input as well as SwiftUI's rendered geometry.
             func inputs(_ view: UIView) -> [UIView] {
                 (view is UITextField || view is UITextView ? [view] : []) + view.subviews.flatMap(inputs)
@@ -147,10 +151,11 @@ final class AgentComposerLayoutTests: XCTestCase {
             defer { mounted.close() }
             frames.append(mounted.measured.frames)
             XCTAssertNil(mounted.measured.frames["model"])
-            XCTAssertLessThan(try frame("message", mounted).maxY, try frame("attach.toggle", mounted).minY)
+            XCTAssertEqual(try frame("message", mounted).midY,
+                           try frame("attach.toggle", mounted).midY, accuracy: 2)
         }
         for candidate in frames.dropFirst() {
-            for key in ["composer", "message", "modes", "mode.thinking", "mode.search", "attach.toggle", "send"] {
+            for key in ["composer", "message", "attach.toggle", "send"] {
                 let expected = try XCTUnwrap(frames[0][key])
                 let actual = try XCTUnwrap(candidate[key])
                 XCTAssertEqual(actual.minX, expected.minX, accuracy: 1, key)
@@ -161,7 +166,7 @@ final class AgentComposerLayoutTests: XCTestCase {
         }
     }
 
-    func testClassicEditorSharesActionRowWhileAgentEditorIsAboveIt() async throws {
+    func testAllStylesShareSingleLineRow() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let controller = await controller(root)
@@ -174,8 +179,9 @@ final class AgentComposerLayoutTests: XCTestCase {
         XCTAssertEqual(text.midY, attach.midY, accuracy: 1)
         XCTAssertLessThan(text.maxX, attach.minX)
         XCTAssertNil(classic.measured.frames["model"])
-        XCTAssertLessThan(try frame("message", agent).maxY, try frame("attach.toggle", agent).minY)
-        XCTAssertGreaterThan(try frame("message", agent).width, text.width)
+        XCTAssertEqual(try frame("message", agent).midY,
+                       try frame("attach.toggle", agent).midY, accuracy: 2, "agent 样式也单行")
+        XCTAssertEqual(try frame("message", agent).width, text.width, accuracy: 1)
     }
 
     func testAgentRelayoutsForKeyboardSafeAreaMultilineAttachmentsAndGeneration() async throws {
@@ -187,15 +193,15 @@ final class AgentComposerLayoutTests: XCTestCase {
         let mounted = try await mount(controller, config: config("agent"), size: CGSize(width: 390, height: 844))
         defer { mounted.close() }
         try assertAgent(mounted)
-        inside(try frame("attachment.card", mounted), try frame("editor", mounted))
-        let before = try frame("toolbar", mounted)
+        inside(try frame("attachment.card", mounted), try frame("composer", mounted))
+        let before = try frame("send", mounted)
         // A real hosting-controller safe-area change models UIKit's keyboard
         // layout-guide reduction and reflows the existing rendered hierarchy.
         mounted.host.additionalSafeAreaInsets.bottom = 300
         NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
         try await settle(mounted.host)
         try assertAgent(mounted)
-        let after = try frame("toolbar", mounted)
+        let after = try frame("send", mounted)
         XCTAssertLessThan(after.maxY, before.maxY - 250)
         XCTAssertLessThan(try frame("canvas", mounted).height, 600)
         controller.isGenerating = true
@@ -205,7 +211,7 @@ final class AgentComposerLayoutTests: XCTestCase {
         controller.isGenerating = false
         mounted.host.additionalSafeAreaInsets.bottom = 0
         try await settle(mounted.host)
-        XCTAssertEqual(try frame("toolbar", mounted).maxY, before.maxY, accuracy: 1)
+        XCTAssertEqual(try frame("send", mounted).maxY, before.maxY, accuracy: 1)
     }
 
     func testAgentRecordingKeepsModeAndActionTargetsVisible() async throws {
@@ -215,6 +221,6 @@ final class AgentComposerLayoutTests: XCTestCase {
         let mounted = try await mount(controller, config: config("agent"), size: CGSize(width: 320, height: 390), recording: true)
         defer { mounted.close() }
         try assertAgent(mounted, textVisible: false, action: "speech")
-        inside(try frame("speech.hold", mounted), try frame("editor", mounted))
+        inside(try frame("speech.hold", mounted), try frame("composer", mounted))
     }
 }

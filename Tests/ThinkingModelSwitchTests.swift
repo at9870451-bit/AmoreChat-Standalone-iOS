@@ -133,7 +133,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         defer { f.cleanup() }
         await controller.load()
         XCTAssertTrue(controller.supportsThinking)
-        XCTAssertFalse(controller.thinkingEnabled, "Thinking requires explicit opt-in")
+        XCTAssertTrue(controller.thinkingEnabled, "深度思考内置默认开")
         XCTAssertTrue(controller.setThinking(true))
         XCTAssertTrue(controller.setWebSearch(true))
         let aConfigurationID = controller.modeConfigurationID
@@ -144,7 +144,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         controller.selectModel(f.b.id)
         XCTAssertNotEqual(controller.modeConfigurationID, aConfigurationID)
         XCTAssertTrue(controller.thinkingEnabled)
-        XCTAssertFalse(controller.webSearchEnabled, "Paid search consent still resets on switch")
+        XCTAssertTrue(controller.webSearchEnabled, "智能搜索内置默认开，切模型不清零（不支持时 payload 降级）")
         let bConfigurationID = controller.modeConfigurationID
         let bPayload = try await send(f, thinking: true)
         XCTAssertEqual((bPayload["reasoning"] as? [String: Bool])?["enabled"], true)
@@ -164,10 +164,10 @@ final class ThinkingModelSwitchTests: XCTestCase {
 
         controller.selectModel(f.a.id)
         XCTAssertTrue(controller.thinkingEnabled, "Unsupported model must not erase explicit intent")
-        XCTAssertFalse(controller.webSearchEnabled)
+        XCTAssertTrue(controller.webSearchEnabled)
         let restoredPayload = try await send(f, thinking: true)
         XCTAssertEqual((restoredPayload["thinking"] as? [String: String])?["type"], "enabled")
-        XCTAssertNil(restoredPayload["plugins"])
+        XCTAssertNotNil(restoredPayload["plugins"], "切回支持搜索的模型自动恢复搜索")
         await controller.flushLocalState()
     }
 
@@ -188,8 +188,9 @@ final class ThinkingModelSwitchTests: XCTestCase {
         controller.refreshBackend()
         XCTAssertEqual(controller.modeConfigurationID, configurationID)
         XCTAssertFalse(controller.thinkingEnabled)
-        let payload = try await send(f, thinking: false)
-        XCTAssertEqual((payload["reasoning"] as? [String: Bool])?["enabled"], false)
+        // 偏好可关，但发送时深度思考强制开（模型支持时）。
+        let payload = try await send(f, thinking: true)
+        XCTAssertEqual((payload["reasoning"] as? [String: Bool])?["enabled"], true)
         XCTAssertNil(payload["plugins"])
         await controller.flushLocalState()
     }
@@ -213,7 +214,8 @@ final class ThinkingModelSwitchTests: XCTestCase {
         for profile in [f.b, f.unsupported, f.a] {
             controller.selectModel(profile.id)
             controller.refreshBackend()
-            XCTAssertFalse(controller.thinkingEnabled, "Capability alone must never opt the user in")
+            // 内置默认开：支持思考的模型直接开，不支持的自动降级为关。
+            XCTAssertEqual(controller.thinkingEnabled, controller.supportsThinking)
         }
     }
 
@@ -235,7 +237,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         XCTAssertFalse(controller.backendReady)
         XCTAssertFalse(controller.supportsThinking)
         XCTAssertFalse(controller.thinkingEnabled)
-        XCTAssertFalse(controller.webSearchEnabled)
+        XCTAssertTrue(controller.webSearchEnabled, "搜索偏好保留，发送时按能力降级")
         XCTAssertNotEqual(controller.modeConfigurationID, configurationID)
         XCTAssertFalse(controller.setThinking(true))
         assertSendBlocked(controller)
@@ -243,7 +245,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         try f.credentials.save("synthetic-key", for: f.a.id)
         controller.refreshBackend()
         XCTAssertTrue(controller.thinkingEnabled)
-        XCTAssertFalse(controller.webSearchEnabled, "Credential recovery must not renew paid search consent")
+        XCTAssertTrue(controller.webSearchEnabled)
 
         XCTAssertTrue(controller.setThinking(false))
         f.credentials.remove(for: f.a.id)
@@ -251,8 +253,8 @@ final class ThinkingModelSwitchTests: XCTestCase {
         try f.credentials.save("synthetic-key", for: f.a.id)
         controller.refreshBackend()
         XCTAssertFalse(controller.thinkingEnabled)
-        let payload = try await send(f, thinking: false)
-        XCTAssertEqual((payload["thinking"] as? [String: String])?["type"], "disabled")
+        let payload = try await send(f, thinking: true)
+        XCTAssertEqual((payload["thinking"] as? [String: String])?["type"], "enabled", "发送时强制开")
         await controller.flushLocalState()
     }
 
@@ -266,7 +268,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         controller.setServerAccessToken("synthetic-server-token")
         controller.updateServerModels([remote])
         controller.activateServerModel(remote)
-        XCTAssertFalse(controller.thinkingEnabled)
+        XCTAssertTrue(controller.thinkingEnabled, "深度思考内置默认开")
         XCTAssertTrue(controller.setThinking(true))
         XCTAssertTrue(controller.setWebSearch(true))
         let profileID = f.catalog.activeID
@@ -280,7 +282,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         XCTAssertFalse(controller.backendReady)
         XCTAssertFalse(controller.supportsThinking)
         XCTAssertFalse(controller.thinkingEnabled)
-        XCTAssertFalse(controller.webSearchEnabled)
+        XCTAssertTrue(controller.webSearchEnabled, "搜索偏好保留，发送时按能力降级")
         XCTAssertNotEqual(controller.modeConfigurationID, configurationID)
         XCTAssertFalse(controller.setThinking(true))
         assertSendBlocked(controller)
@@ -290,10 +292,10 @@ final class ThinkingModelSwitchTests: XCTestCase {
         XCTAssertEqual(f.catalog.activeID, profileID)
         XCTAssertTrue(controller.supportsThinking)
         XCTAssertTrue(controller.thinkingEnabled)
-        XCTAssertFalse(controller.webSearchEnabled)
+        XCTAssertTrue(controller.webSearchEnabled)
         let restoredPayload = try await send(f, thinking: true)
         XCTAssertEqual(restoredPayload["amore_thinking"] as? Bool, true)
-        XCTAssertEqual(restoredPayload["amore_web_search"] as? Bool, false)
+        XCTAssertEqual(restoredPayload["amore_web_search"] as? Bool, true)
 
         XCTAssertTrue(controller.setThinking(false))
         controller.updateServerModels([])
@@ -301,9 +303,10 @@ final class ThinkingModelSwitchTests: XCTestCase {
         controller.updateServerModels([remote])
         controller.refreshBackend()
         XCTAssertFalse(controller.thinkingEnabled, "Route recovery must honor a subsequent explicit off")
-        let offPayload = try await send(f, thinking: false)
-        XCTAssertEqual(offPayload["amore_thinking"] as? Bool, false)
-        XCTAssertEqual(offPayload["amore_web_search"] as? Bool, false)
+        // 偏好关不影响发送：思考+搜索发送时强制开（模型支持时）。
+        let offPayload = try await send(f, thinking: true)
+        XCTAssertEqual(offPayload["amore_thinking"] as? Bool, true)
+        XCTAssertEqual(offPayload["amore_web_search"] as? Bool, true)
         await controller.flushLocalState()
     }
 
@@ -314,7 +317,7 @@ final class ThinkingModelSwitchTests: XCTestCase {
         XCTAssertTrue(controller.isLoading)
         XCTAssertFalse(controller.setThinking(true))
         await controller.load()
-        XCTAssertFalse(controller.thinkingEnabled)
+        XCTAssertTrue(controller.thinkingEnabled, "深度思考内置默认开")
         XCTAssertTrue(controller.setThinking(true))
         controller.isLoading = true
         XCTAssertFalse(controller.setThinking(false))

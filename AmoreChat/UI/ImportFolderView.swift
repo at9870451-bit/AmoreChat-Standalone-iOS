@@ -26,12 +26,12 @@ struct ImportFolderView: View {
             List {
                 Section {
                     Text("在系统「文件」中，将文件复制到「我的 iPhone → AmoreChat → Imports」。返回此页后，点右上角刷新并选择文件。")
-                        .font(.subheadline).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                        .font(.subheadline).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 }
                 .amorePinkSecondaryRow()
                 Section(historyOnly ? "聊天记录（ZIP / Markdown）" : "可导入文件") {
                     if files.isEmpty && error == nil {
-                        Text("导入文件夹为空").foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                        Text("导入文件夹为空").foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     }
                     ForEach(files, id: \.self) { url in
                         Button {
@@ -43,7 +43,7 @@ struct ImportFolderView: View {
                             }
                         } label: {
                             Label(url.lastPathComponent, systemImage: url.pathExtension.lowercased() == "zip" ? "archivebox" : "doc")
-                                .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                         }
                         .accessibilityIdentifier("import.folder.file.\(url.lastPathComponent)")
                     }

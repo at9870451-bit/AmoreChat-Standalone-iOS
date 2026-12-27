@@ -34,22 +34,7 @@ struct ComposerView: View {
     @State private var showingCamera = false
     @State private var showingFileImporter = false
     @State private var showingImportFolder = false
-    @State private var showingModelSettings = false
-    @State private var confirmPaidSearch = false
-    @State private var acceptedSearchContext: SearchConsentContext?
-    @State private var pendingSearchContext: SearchConsentContext?
     @State private var inputError: String?
-    @State private var modeNotice: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(BackendAuthStore.self) private var account
-
-    private struct SearchConsentContext: Equatable {
-        let accountID: Int64?
-        let configurationID: UUID
-    }
-    private var searchContext: SearchConsentContext {
-        SearchConsentContext(accountID: account.user?.id, configurationID: controller.modeConfigurationID)
-    }
     @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var chipSize: CGFloat = 13.5
 
@@ -74,9 +59,9 @@ struct ComposerView: View {
         return .system(size: CGFloat(ThemeProtocol.clamped(appearance.original?.fontSize, 10...36, fallback: Double(inputSize))),
                        weight: ThemeComposerAppearance.weight(appearance.original?.fontWeight))
     }
-    private var modesLocked: Bool { controller.isLoading || controller.isImporting }
     private var showSend: Bool { hasContent && !voiceMode && !speechInputActive && !controller.isGenerating }
-    private var showVoice: Bool { !controller.isGenerating && (!showSend || !controller.attachments.isEmpty) }
+    /// 右侧单按钮：无内容显示麦克风，有字/附件变发送，生成中变停止。
+    private var showVoice: Bool { !controller.isGenerating && !showSend }
 
     private var canSend: Bool {
         controller.backendReady && !controller.isLoading && !controller.isImporting && !controller.isAttachingFile
@@ -110,8 +95,6 @@ struct ComposerView: View {
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
                 .foregroundStyle(inputText)
-                .padding(.leading, AmorePink.isActive ? 26 : 0)
-                .padding(.top, AmorePink.isActive ? 8 : 0)
                 .frame(minHeight: appearance.textHeight, alignment: .topLeading)
                 // Text entry stays transparent unless the user explicitly chooses
                 // a separate inner surface in the local theme editor.
@@ -158,27 +141,12 @@ struct ComposerView: View {
             if let inputError {
                 errorRow(inputError)
             }
-            if let modeNotice {
-                Label(modeNotice, systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(ChatTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 9).padding(.bottom, 8)
-                    .accessibilityIdentifier("composer.mode.notice")
-            }
-
-            Group {
-                switch presentation.layout {
-                case .original:
-                    originalLayout
-                case .classic:
-                    classicLayout
-                case .agent:
-                    agentLayout
-                }
-            }
-            .padding(.horizontal, min(32, appearance.horizontal))
-            .padding(.top, min(24, CGFloat(appearance.paddingY ?? 13)))
-            .padding(.bottom, min(24, CGFloat(appearance.paddingY ?? 8)))
+            // 单行胶囊：左 +、中间输入、右麦克风/发送；深度思考与智能搜索已内置默认开，
+            // 不再有胶囊开关行。多行输入时输入框按 lineLimit 长高，默认单行约 56pt。
+            singleLineLayout
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
 
             if attachmentsOpen {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -204,51 +172,33 @@ struct ComposerView: View {
             } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
         }
         .overlay {
-            if AmorePink.isActive {
+            // 粉主题粉虚线胶囊边 / 御姐金虚线边；非主题保持原单行样式（appearance 自带边）。
+            if AmoreThemed.isActive {
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .strokeBorder(AmorePink.dash,
+                    .strokeBorder(AmoreThemed.dash,
                                   style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
                     .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .topLeading) {
+            // 小贴纸只压胶囊上沿角落，不挡输入文字。
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_bow_input", width: 56).offset(x: 2, y: -30)
+                AmoreSticker(name: "amore_bow_input", width: 40).offset(x: 6, y: -18)
+            } else if AmoreYujie.isActive {
+                AmoreSticker(name: "yujie_rose", width: 30).offset(x: 8, y: -16)
             }
         }
         .overlay(alignment: .topTrailing) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_strawberry_input", width: 36).offset(x: -2, y: -24)
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if AmorePink.isActive {
-                AmoreSticker(name: "amore_cat_input", width: 38).offset(x: 2, y: 8)
+                AmoreSticker(name: "amore_strawberry_input", width: 30).offset(x: -6, y: -16)
+            } else if AmoreYujie.isActive {
+                AmoreSticker(name: "yujie_bow", width: 32).offset(x: -6, y: -16)
             }
         }
         .padding(.horizontal, presentation.horizontalInset)
         .padding(.bottom, presentation.bottomInset(appearance: appearance, safeArea: bottomSafeAreaInset))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
-        .alert("联网搜索可能产生额外费用", isPresented: $confirmPaidSearch) {
-            Button("开启联网搜索") {
-                guard pendingSearchContext == searchContext, controller.setWebSearch(true) else { return }
-                acceptedSearchContext = searchContext
-                pendingSearchContext = nil
-                modeNotice = nil
-            }
-            Button("取消", role: .cancel) { pendingSearchContext = nil }
-        } message: {
-            Text("会把网页搜索选项和聊天请求发送到当前配置的模型接口。搜索可能额外计费，后续发送也会使用，直到关闭或更改模型。兼容接口是否实际支持搜索，以服务商为准。")
-        }
-        .onChange(of: searchContext) { _, _ in
-            acceptedSearchContext = nil
-            pendingSearchContext = nil
-            confirmPaidSearch = false
-            modeNotice = nil
-        }
-        .onChange(of: controller.selectedModelName) { _, _ in modeNotice = nil }
-        .onChange(of: controller.backendReady) { _, _ in modeNotice = nil }
         .onChange(of: speechInputActive) { old, active in
             if old && !active && hasContent { voiceMode = false }
         }
@@ -300,9 +250,6 @@ struct ComposerView: View {
         .sheet(isPresented: $showingImportFolder) {
             ImportFolderView(zipOnly: false) { url in importDocument(PickedDocument(url)) }
         }
-        .sheet(isPresented: $showingModelSettings) {
-            NavigationStack { ModelSettingsView(controller: controller) }.amorePinkSheet()
-        }
         .modifier(ComposerLayoutProbe(id: "composer", onChange: onLayoutChange))
     }
 
@@ -324,66 +271,18 @@ struct ComposerView: View {
         }
     }
 
-    // Keep the native/default positions byte-for-byte equivalent in structure.
-    private var originalLayout: some View {
+    /// 单行布局（所有主题统一）：附件在输入行上方预览，行内左 +、中输入、右麦克风/发送/停止。
+    private var singleLineLayout: some View {
         VStack(alignment: .leading, spacing: 4) {
             pendingAttachments
-            HStack(alignment: .top, spacing: 4) { entry }
-            HStack(spacing: 0) {
-                modeButtons
+            HStack(alignment: .bottom, spacing: 4) {
                 attachmentAction
-                trailingActions
-            }.frame(minHeight: 44)
-        }
-    }
-
-    private var classicLayout: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            pendingAttachments
-            HStack(alignment: .center, spacing: 4) {
                 entry.frame(maxWidth: .infinity)
-                attachmentAction
-                trailingActions
-            }
-            expandedModeButtons
-        }
-        .accessibilityIdentifier("composer.classic.layout")
-    }
-
-    // Upstream AgentChatInputSection: attachments, full-width editor, then a
-    // model/settings + attachment + send toolbar. iOS exposes its two existing
-    // mode actions on a separate full-width row so neither can collapse to zero.
-    private var agentLayout: some View {
-        ComposerAgentLayout {
-            ViewThatFits(in: .vertical) {
-                agentDraft
-                ScrollView(.vertical) { agentDraft }
-                    .scrollIndicators(.hidden)
-                    .frame(minHeight: 44)
-            }
-            .modifier(ComposerLayoutProbe(id: "editor", onChange: onLayoutChange))
-            expandedModeButtons
-            HStack(spacing: 0) {
-                modelSettingsAction
-                Spacer(minLength: 0)
-                attachmentAction
                 trailingActions
             }
             .frame(minHeight: 44)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("composer.agent.toolbar")
-            .modifier(ComposerLayoutProbe(id: "toolbar", onChange: onLayoutChange))
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("composer.agent.layout")
-    }
-
-    private var agentDraft: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            pendingAttachments
-            entry.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .modifier(ComposerLayoutProbe(id: "draft", onChange: onLayoutChange))
+        .accessibilityIdentifier("composer.singleline.layout")
     }
 
     @ViewBuilder private var trailingActions: some View {
@@ -392,82 +291,8 @@ struct ComposerView: View {
         else if showSend { sendAction }
     }
 
-    private var modelSettingsAction: some View {
-        Button {
-            messageFocused = false
-            attachmentsOpen = false
-            showingModelSettings = true
-        } label: {
-            HStack(spacing: 4) {
-                Text(controller.selectedModelName ?? "选择模型")
-                    .font(.subheadline).lineLimit(1).truncationMode(.tail)
-                Image(systemName: "chevron.down").font(.caption)
-            }
-            .foregroundStyle(inputText)
-            .padding(.horizontal, 8)
-            .frame(minWidth: 72, maxWidth: 220, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(controller.isGenerating || controller.isLoading || controller.isImporting)
-        .accessibilityLabel("模型设置：\(controller.selectedModelName ?? "尚未选择模型")")
-        .accessibilityIdentifier("composer.agent.model")
-        .modifier(ComposerLayoutProbe(id: "model", onChange: onLayoutChange))
-    }
+    private func elementID(_ name: String) -> String { "composer.\(name)" }
 
-    private var expandedModeButtons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 7) { modeChips }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 0) { modeChips }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(elementID("modes"))
-        .modifier(ComposerLayoutProbe(id: "modes", onChange: onLayoutChange))
-    }
-
-    private func elementID(_ name: String) -> String {
-        presentation.layout == .agent ? "composer.agent.\(name)" : "composer.\(name)"
-    }
-
-    private var modeButtons: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 7) { modeChips }
-        }
-        .scrollIndicators(.hidden)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("composer.modes")
-        .modifier(ComposerLayoutProbe(id: "modes", onChange: onLayoutChange))
-    }
-
-    @ViewBuilder private var modeChips: some View {
-                            modeChip("深度思考", id: "thinking", symbol: "atom", isOn: controller.thinkingEnabled,
-                                     supported: controller.supportsThinking) {
-                                modeNotice = nil
-                                if !controller.setThinking(!controller.thinkingEnabled) {
-                                    modeNotice = controller.backendReady
-                                        ? "当前模型没有可用的思考协议，请在模型设置中检查。"
-                                        : "请先在设置中添加可用的 AI 模型。"
-                                }
-                            }
-                            modeChip("智能搜索", id: "search", symbol: "globe", isOn: controller.webSearchEnabled,
-                                     supported: controller.supportsWebSearch) {
-                                modeNotice = nil
-                                if controller.webSearchEnabled { controller.setWebSearch(false) }
-                                else if !controller.backendReady {
-                                    modeNotice = "请先在设置中添加可用的 AI 模型。"
-                                } else if controller.supportsWebSearch {
-                                    if acceptedSearchContext == searchContext {
-                                        controller.setWebSearch(true)
-                                    } else {
-                                        pendingSearchContext = searchContext
-                                        confirmPaidSearch = true
-                                    }
-                                } else {
-                                    modeNotice = "此模型不支持网页搜索。请选择 OpenRouter 或已声明网页搜索协议的兼容接口。"
-                                }
-                            }
-    }
     private var attachmentAction: some View {
 
                     Button {
@@ -688,46 +513,6 @@ struct ComposerView: View {
         .contentShape(Rectangle())
     }
 
-    private func modeChip(_ title: String, id: String, symbol: String, isOn: Bool,
-                          supported: Bool, action: @escaping () -> Void) -> some View {
-        let label = appearance.original?.labels?[id]
-        let token = control(id)
-        let fg = ThemeComposerAppearance.color((isOn ? label?.onFg : label?.fg) ?? label?.fg, isOn ? ComposerColors.blue : inputText)
-        let icon = ThemeComposerAppearance.color((isOn ? label?.onIcon : label?.icon) ?? token?.icon, fg)
-        let bg = ThemeComposerAppearance.color((isOn ? label?.onBg : label?.bg) ?? token?.bg,
-                                              isOn ? ComposerColors.selectedChip : .clear)
-        let shape = RoundedRectangle(cornerRadius: CGFloat(ThemeProtocol.clamped(label?.radius ?? token?.radius, 0...64, fallback: 24)), style: .continuous)
-        let buttonAlpha = ThemeProtocol.clamped(token?.alpha, 0...1, fallback: 1) * ThemeProtocol.clamped(label?.alpha, 0...1, fallback: 1)
-        return Button(action: action) {
-            HStack(spacing: CGFloat(ThemeProtocol.clamped(label?.gap, 0...64, fallback: 5))) {
-                Image(systemName: ThemeComposerButtonStyle.symbol(token?.glyph, fallback: symbol))
-                    .font(.system(size: CGFloat(ThemeProtocol.clamped(token?.iconSize ?? token?.size, 10...32, fallback: 16))))
-                    .foregroundStyle(icon).accessibilityHidden(true)
-                Text(title).font(.system(size: chipSize, weight: .regular)).foregroundStyle(fg).fixedSize()
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(minHeight: 32)
-            .background(bg, in: shape)
-            .overlay { shape.strokeBorder(ThemeComposerAppearance.color(label?.borderColor ?? token?.borderColor,
-                isOn ? ComposerColors.chipBorder : ComposerColors.baseBorder),
-                lineWidth: CGFloat(ThemeProtocol.clamped(token?.borderWidth, 0...8, fallback: 0.8))).allowsHitTesting(false) }
-            .opacity(buttonAlpha)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOn)
-            .frame(minHeight: max(44, CGFloat(ThemeProtocol.clamped(token?.minSize, 36...64, fallback: 44))))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ModePressStyle(pressedAlpha: ThemeProtocol.clamped(token?.pressed?.alpha ?? token?.pressedAlpha, 0...1, fallback: 0.70)))
-        .opacity(supported ? 1 : ThemeProtocol.clamped(token?.disabled?.alpha, 0...1, fallback: 0.42))
-        .disabled(modesLocked || !supported)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(elementID("mode.\(id)"))
-        .modifier(ComposerLayoutProbe(id: "mode.\(id)", onChange: onLayoutChange))
-        .accessibilityAddTraits(isOn ? [.isSelected] : [])
-        .accessibilityValue(isOn ? "已开启" : "已关闭")
-        .accessibilityHint(!supported ? "当前模型不支持此模式" :
-            (controller.isGenerating ? "切换只应用于下一条消息" : "双击\(isOn ? "关闭" : "开启")\(title)"))
-    }
-
     private func errorRow(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.circle")
@@ -755,46 +540,6 @@ private struct ComposerLayoutProbe: ViewModifier {
         if let onChange {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onChange(id, $0) }
         } else { content }
-    }
-}
-
-/// The action rows keep their intrinsic 44pt targets. Only the draft region
-/// yields height to the keyboard; ViewThatFits scrolls its actual contents.
-private struct ComposerAgentLayout: Layout {
-    private let spacing: CGFloat = 8
-    private func sizes(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGSize] {
-        let width = proposal.width ?? 320
-        var result = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
-        if let height = proposal.height, height.isFinite, result.count == 3 {
-            result[0].height = min(result[0].height, max(44, height - result[1].height - result[2].height - spacing * 2))
-        }
-        return result
-    }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let items = sizes(proposal, subviews)
-        return CGSize(width: proposal.width ?? items.map(\.width).max() ?? 0,
-                      height: items.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, items.count - 1)))
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let items = sizes(ProposedViewSize(width: bounds.width, height: bounds.height), subviews)
-        var y = bounds.minY
-        for (view, size) in zip(subviews, items) {
-            view.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
-                       proposal: ProposedViewSize(width: bounds.width, height: size.height))
-            y += size.height + spacing
-        }
-    }
-}
-
-private struct ModePressStyle: ButtonStyle {
-    var pressedAlpha: Double = 0.70
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .opacity(configuration.isPressed ? pressedAlpha : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

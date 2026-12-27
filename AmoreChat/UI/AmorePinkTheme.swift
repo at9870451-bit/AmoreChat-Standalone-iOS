@@ -209,3 +209,211 @@ struct AmorePinkIconCircle: View {
             .accessibilityHidden(true)
     }
 }
+
+/// 御姐主题「御姐 · 玫瑰夜幕」：深酒红到墨紫渐变 + 金色细闪，深色半透明卡片金虚线边。
+/// 仅当当前主题 category == "amore-yujie" 时套用；与蜜桃云朵互斥，切回蜜桃即恢复粉样式。
+/// 颜色本身走 ThemePresets/amore-yujie.json 的主题机制，默认主题仍是蜜桃云朵。
+enum AmoreYujie {
+    @MainActor static var isActive: Bool { ThemeManager.shared.config.themeCategory == "amore-yujie" }
+
+    static let text = Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xE8 / 255)
+    static let muted = Color(red: 0xCB / 255, green: 0xB5 / 255, blue: 0x9A / 255)
+    static let primary = Color(red: 0x8E / 255, green: 0x24 / 255, blue: 0x34 / 255)
+    static let gold = Color(red: 0xC9 / 255, green: 0xA2 / 255, blue: 0x27 / 255)
+    static let accentText = Color(red: 0xE8 / 255, green: 0xC7 / 255, blue: 0x66 / 255)
+    static let tint = gold
+    static let sheetBackground = Color(red: 0x1E / 255, green: 0x0F / 255, blue: 0x22 / 255)
+    static let fieldBackground = Color(red: 0x2A / 255, green: 0x14 / 255, blue: 0x2E / 255)
+    static let card = Color(red: 0x24 / 255, green: 0x14 / 255, blue: 0x23 / 255)
+    static let dash = gold
+    static let iconWine = primary
+    static let iconGold = gold
+    static let iconPurple = Color(red: 0x3A / 255, green: 0x2A / 255, blue: 0x5E / 255)
+    static let iconCycle: [Color] = [iconWine, iconGold, iconPurple]
+}
+
+/// 深酒红 → 墨紫渐变 + 酒红光晕 + 金色细闪点（确定性伪随机排布，静态光栅化一次）。
+struct AmoreYujieBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0x3D / 255, green: 0x0F / 255, blue: 0x1E / 255), location: 0),
+                    .init(color: Color(red: 0x2A / 255, green: 0x10 / 255, blue: 0x26 / 255), location: 0.45),
+                    .init(color: Color(red: 0x1E / 255, green: 0x0F / 255, blue: 0x2E / 255), location: 0.78),
+                    .init(color: Color(red: 0x12 / 255, green: 0x0A / 255, blue: 0x1F / 255), location: 1),
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(
+                colors: [AmoreYujie.primary.opacity(0.45), .clear],
+                center: .topTrailing, startRadius: 0, endRadius: 340)
+            RadialGradient(
+                colors: [AmoreYujie.iconPurple.opacity(0.5), .clear],
+                center: .bottomLeading, startRadius: 0, endRadius: 320)
+            Canvas { context, size in
+                // 固定种子 LCG：细闪位置每帧一致，不闪烁、不依赖随机数。
+                var seed: UInt64 = 0x9E3779B97F4A7C15
+                func next() -> Double {
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    return Double(seed >> 33) / Double(UInt32.max)
+                }
+                let count = max(60, Int(size.width * size.height / 5200))
+                for _ in 0..<count {
+                    let x = next() * size.width
+                    let y = next() * size.height
+                    let diameter = 1.2 + next() * 2.6
+                    let alpha = 0.25 + next() * 0.6
+                    let rect = CGRect(x: x - diameter / 2, y: y - diameter / 2,
+                                      width: diameter, height: diameter)
+                    context.fill(Path(ellipseIn: rect),
+                                 with: .color(AmoreYujie.accentText.opacity(alpha)))
+                    if diameter > 3.1 {
+                        // 大一点的闪点加十字星芒。
+                        var star = Path()
+                        let r = diameter * 2.4
+                        star.move(to: CGPoint(x: x - r, y: y)); star.addLine(to: CGPoint(x: x + r, y: y))
+                        star.move(to: CGPoint(x: x, y: y - r)); star.addLine(to: CGPoint(x: x, y: y + r))
+                        context.stroke(star, with: .color(AmoreYujie.accentText.opacity(alpha * 0.55)),
+                                       lineWidth: 0.7)
+                    }
+                }
+            }
+            .drawingGroup()
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 深色半透明卡片：圆角 28、1.5 金虚线边框、酒红阴影。
+struct AmoreYujieCard: ViewModifier {
+    var radius: CGFloat = 28
+    func body(content: Content) -> some View {
+        content
+            .background(AmoreYujie.card.opacity(0.88),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(AmoreYujie.dash,
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            }
+            .compositingGroup()
+            .shadow(color: AmoreYujie.primary.opacity(0.45), radius: 16, y: 6)
+    }
+}
+
+/// 御姐二级页/sheet 统一外壳：强制深色、金 tint（开关/滑杆随之金色）、夜幕背景。
+struct AmoreYujieSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        if AmoreYujie.isActive {
+            content
+                .preferredColorScheme(.dark)
+                .tint(AmoreYujie.tint)
+                .foregroundStyle(AmoreYujie.text)
+                .scrollContentBackground(.hidden)
+                .background { AmoreYujieBackground() }
+                .presentationBackground(AmoreYujie.sheetBackground)
+        } else {
+            content
+        }
+    }
+}
+
+/// 御姐 Form/List：隐藏系统底，让夜幕背景透出。
+struct AmoreYujieListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if AmoreYujie.isActive {
+            content
+                .scrollContentBackground(.hidden)
+                .background { AmoreYujieBackground() }
+                .tint(AmoreYujie.tint)
+                .foregroundStyle(AmoreYujie.text)
+        } else {
+            content
+        }
+    }
+}
+
+/// 御姐图标圆：直径 44，酒红/金/墨紫交替底色；金底配深色图标，其余奶白图标。
+struct AmoreYujieIconCircle: View {
+    let symbol: String
+    var index: Int
+    var body: some View {
+        let slot = abs(index) % AmoreYujie.iconCycle.count
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(slot == 1 ? AmoreYujie.sheetBackground : AmoreYujie.text)
+            .frame(width: 44, height: 44)
+            .background(AmoreYujie.iconCycle[slot], in: Circle())
+            .overlay(Circle().strokeBorder(AmoreYujie.gold.opacity(0.55), lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+}
+
+/// 蜜桃/御姐统一入口：按当前主题分发到粉或御姐样式，非主题原样返回。
+/// 二级页统一用 amoreThemed*，切主题自动互斥恢复。
+extension View {
+    @ViewBuilder
+    func amoreThemedSheet() -> some View {
+        if AmoreYujie.isActive { modifier(AmoreYujieSheet()) }
+        else if AmorePink.isActive { modifier(AmorePinkSheet()) }
+        else { self }
+    }
+
+    @ViewBuilder
+    func amoreThemedListStyle() -> some View {
+        if AmoreYujie.isActive { modifier(AmoreYujieListStyle()) }
+        else if AmorePink.isActive { modifier(AmorePinkListStyle()) }
+        else { self }
+    }
+
+    @ViewBuilder
+    func amoreThemedCard(radius: CGFloat = 28) -> some View {
+        if AmoreYujie.isActive { modifier(AmoreYujieCard(radius: radius)) }
+        else if AmorePink.isActive { modifier(AmorePinkCard(radius: radius)) }
+        else { self }
+    }
+
+    @ViewBuilder
+    func amoreThemedRow() -> some View {
+        if AmoreYujie.isActive {
+            self
+                .foregroundStyle(AmoreYujie.text)
+                .listRowBackground(AmoreYujie.card.opacity(0.88))
+                .listRowSeparatorTint(AmoreYujie.dash.opacity(0.55))
+        } else if AmorePink.isActive {
+            amorePinkRow()
+        } else { self }
+    }
+
+    @ViewBuilder
+    func amoreThemedTint() -> some View {
+        if AmoreYujie.isActive { self.tint(AmoreYujie.tint) }
+        else if AmorePink.isActive { self.tint(AmorePink.tint) }
+        else { self }
+    }
+}
+
+/// 当前是否蜜桃或御姐任一贴纸主题。
+enum AmoreThemed {
+    @MainActor static var isActive: Bool { AmorePink.isActive || AmoreYujie.isActive }
+    static var text: Color { AmoreYujie.isActive ? AmoreYujie.text : AmorePink.text }
+    static var muted: Color { AmoreYujie.isActive ? AmoreYujie.muted : AmorePink.muted }
+    static var primary: Color { AmoreYujie.isActive ? AmoreYujie.primary : AmorePink.primary }
+    static var accentText: Color { AmoreYujie.isActive ? AmoreYujie.accentText : AmorePink.accentText }
+    static var dash: Color { AmoreYujie.isActive ? AmoreYujie.dash : AmorePink.dash }
+    static var card: Color { AmoreYujie.isActive ? AmoreYujie.card : AmorePink.card }
+    static var tint: Color { AmoreYujie.isActive ? AmoreYujie.tint : AmorePink.tint }
+    static var sheetBackground: Color { AmoreYujie.isActive ? AmoreYujie.sheetBackground : AmorePink.sheetBackground }
+    static var fieldBackground: Color { AmoreYujie.isActive ? AmoreYujie.fieldBackground : AmorePink.fieldBackground }
+}
+
+/// 按当前主题分发的背景（蜜桃波点 / 御姐夜幕金闪），非主题透明。
+struct AmoreThemedBackground: View {
+    var body: some View {
+        if AmoreYujie.isActive { AmoreYujieBackground() }
+        else if AmorePink.isActive { AmorePinkBackground() }
+        else { Color.clear }
+    }
+}

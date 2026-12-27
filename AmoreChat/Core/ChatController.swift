@@ -35,10 +35,11 @@ import CryptoKit
             persist()
         }
     }
-    // Keep explicit intent across model/capability outages; only expose an effective opt-in.
-    private var thinkingPreference = false
+    // 深度思考/智能搜索已内置默认开启（输入栏不再有胶囊开关）：偏好默认 true，
+    // 发送时再由 currentChatOptions 强制按模型能力开启；模型不支持时自动降级为关、不报错。
+    private var thinkingPreference = true
     var thinkingEnabled: Bool { thinkingPreference && supportsThinking }
-    private(set) var webSearchEnabled = false
+    private(set) var webSearchEnabled = true
     var isGenerating = false
     var isLoading = true
     var canRetry: Bool {
@@ -183,12 +184,11 @@ import CryptoKit
         if changed {
             cancelContextSummary()
             modeConfigurationID = UUID()
-            webSearchEnabled = false
+            // 智能搜索内置默认开：切模型不清零，不支持的模型发送时自动降级。
         }
         modeProfile = profile
         modeCredentialDigest = credentialDigest
         modeWasReady = backendReady
-        if !supportsWebSearch { webSearchEnabled = false }
         errorText = routeMissing ? "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。" : nil
     }
 
@@ -216,6 +216,16 @@ import CryptoKit
         guard !isLoading, !isImporting, !enabled || supportsWebSearch else { return false }
         webSearchEnabled = enabled
         return true
+    }
+
+    /// 发送选项唯一落点：深度思考 + 智能搜索强制开启，只受模型能力门控。
+    /// 模型不支持思考/搜索时对应项自动为 false（原有降级路径），不报错、不拦截发送。
+    /// send/继续/重试/重新生成/重新执行/编辑重发全部走这里。
+    private func currentChatOptions(query: String? = nil) -> ChatOptions {
+        ChatOptions(deepThinking: supportsThinking,
+                    webSearch: supportsWebSearch,
+                    marketPrompt: currentMarketPrompt,
+                    contextPrompt: currentContextPrompt(query: query))
     }
 
     func selectModel(_ id: UUID) {
@@ -584,9 +594,7 @@ import CryptoKit
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        let options = currentChatOptions(query: text)
         if currentID == nil {
             let session = ChatSession()
             sessions.insert(session, at: 0)
@@ -636,9 +644,7 @@ import CryptoKit
     func continueResponse(_ replyID: UUID) {
         guard canContinueResponse(replyID), let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         var reply = sessions[index].messages[sessions[index].messages.count - 1]
         var history = Array(sessions[index].messages.dropLast())
         if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -687,9 +693,7 @@ import CryptoKit
             copy.failureReason = original.failureReason
             return copy
         }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         let reply = ChatMessage(role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking, status: .streaming)
         let suffix = " · 重新执行"
@@ -761,9 +765,7 @@ import CryptoKit
         priorBranch.contextCompaction = original.contextCompaction
         invalidateContextSummary()
 
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        let options = currentChatOptions(query: text)
         var oldReply: ChatMessage?
         if offset + 1 < sessions[sessionIndex].messages.count,
            sessions[sessionIndex].messages[offset + 1].role == .assistant {
@@ -804,9 +806,7 @@ import CryptoKit
     }
 
     private func restartResponse(in id: UUID, at index: Int) {
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         var old = sessions[index].messages[sessions[index].messages.count - 1]
         old.syncCurrentVersion()
         let previous = old.versions ?? [ChatMessageVersion(

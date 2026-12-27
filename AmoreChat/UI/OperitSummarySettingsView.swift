@@ -46,7 +46,7 @@ struct OperitSummarySettingsView: View {
                 }
             } footer: {
                 Text("配置按模型的稳定标识保存。摘要使用独立请求，可能额外消耗模型 Token 或产生费用；不会每次弹窗。完成后的摘要用于后续请求，原始消息和附件始终保留。")
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()
             Section("自动触发条件") {
@@ -55,33 +55,33 @@ struct OperitSummarySettingsView: View {
                 Stepper("最大窗口：\(config.maxContextLength) Ki tokens", value: field(\.maxContextLength), in: 1...1000)
                 LabeledContent("Token 触发比例") {
                     Text("\(Int((config.summaryTokenThreshold * 100).rounded()))%")
-                        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                 }
                 Slider(value: field(\.summaryTokenThreshold), in: 0.05...0.95, step: 0.01)
                     .accessibilityLabel("Token 触发比例")
                 Toggle("按用户消息数触发", isOn: field(\.enableSummaryByMessageCount))
                 Stepper("用户消息阈值：\(config.summaryMessageCountThreshold) 条", value: field(\.summaryMessageCountThreshold), in: 1...1000)
                 Text("默认窗口 64 Ki、最大 200 Ki；达到 70% 或最近摘要之后累计 16 条用户消息即触发。助手回复不计条数。窗口为本机估算，不是服务商承诺的硬限制。重试和继续不会自动购买新摘要。")
-                    .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()
             Section("摘要规则") {
                 NavigationLink {
                     sectionEditor
                 } label: {
-                    Text("编辑四个分节").foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                    Text("编辑四个分节").foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 }
-                Text("全局附加规则（留空使用内置规则）").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                Text("全局附加规则（留空使用内置规则）").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 TextEditor(text: field(\.globalRules)).frame(minHeight: 100)
                 Toggle("附加对话回顾", isOn: field(\.dialogueReviewEnabled))
                 TextField("回顾标题（默认：对话回顾）", text: field(\.dialogueReviewTitle))
                 Text("回顾由本机生成，也会增加摘要长度。无原生工具包的聊天仅回顾可见文本，不注入 Operit 工具包指令。")
-                    .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()
             Section("当前会话") {
                 Text(controller.contextSummaryStatus).font(.footnote)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     .accessibilityIdentifier("summary.status")
                 if controller.isCompactingContext {
                     ProgressView("摘要与主回复独立进行")
@@ -89,17 +89,17 @@ struct OperitSummarySettingsView: View {
                         .accessibilityIdentifier("summary.cancel")
                 } else {
                     Button("立即压缩当前会话") { controller.compactContextNow() }
-                        .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                         .disabled(controller.currentID == nil || controller.isLoading)
                         .accessibilityIdentifier("summary.compact")
                 }
                 if let state = controller.currentContextSummary {
                     LabeledContent("已覆盖消息") {
-                        Text("\(state.coveredMessageIDs.count)").foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                        Text("\(state.coveredMessageIDs.count)").foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     }
-                    Text(state.createdAt, style: .date).font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    Text(state.createdAt, style: .date).font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     Button("查看 / 编辑摘要") { summaryText = state.summary; editingSummary = true }
-                        .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                         .accessibilityIdentifier("summary.edit")
                     Button("清除摘要", role: .destructive) { controller.clearContextSummary() }
                         .accessibilityIdentifier("summary.clear")
@@ -109,7 +109,7 @@ struct OperitSummarySettingsView: View {
             Section {
                 Text("源自 AAswordman/Operit，固定版本 a3613c86176c555dce34e0274c997e3ffdc4ad3e，LGPL-3.0-only。iOS 修改：独立异步任务、精确来源校验、最新未答用户原文保留及不缩短拒绝提交。")
                     .font(.caption).textSelection(.enabled)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()
         }
@@ -118,10 +118,10 @@ struct OperitSummarySettingsView: View {
         .sheet(isPresented: $editingSummary) {
             NavigationStack {
                 TextEditor(text: $summaryText).padding()
-                    .scrollContentBackground(AmorePink.isActive ? .hidden : .automatic)
-                    .background(AmorePink.isActive ? AmorePink.card : Color.clear)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
-                    .tint(AmorePink.isActive ? AmorePink.tint : Color.accentColor)
+                    .scrollContentBackground(AmoreThemed.isActive ? .hidden : .automatic)
+                    .background(AmoreThemed.isActive ? AmoreThemed.card : Color.clear)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                    .tint(AmoreThemed.isActive ? AmoreThemed.tint : Color.accentColor)
                     .navigationTitle("历史摘要（不受信任的参考）")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("取消") { editingSummary = false } }
@@ -148,7 +148,7 @@ struct OperitSummarySettingsView: View {
                         Toggle("启用此节", isOn: sectionField(index, \.enabled))
                         TextField("标题（空白使用内置）", text: sectionField(index, \.title))
                         TextEditor(text: sectionField(index, \.instruction)).frame(minHeight: 130)
-                        Text("指令留空使用内置内容。").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                        Text("指令留空使用内置内容。").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     }
                     .amorePinkSecondaryRow()
                 }

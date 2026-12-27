@@ -7,6 +7,8 @@ private enum SettingsPage: String, Identifiable {
 
 struct SettingsView: View {
     @Bindable var controller: ChatController
+    /// 底部 tab 内嵌时隐藏关闭按钮；sheet 入口保持原样。
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @Environment(BackendAuthStore.self) private var backend
     @State private var page: SettingsPage?
@@ -71,11 +73,15 @@ struct SettingsView: View {
                 if AmorePink.isActive {
                     AmoreSticker(name: "amore_cat_left", width: 52)
                         .offset(x: -10, y: 330)
+                } else if AmoreYujie.isActive {
+                    AmoreSticker(name: "yujie_cat", width: 44)
+                        .offset(x: -6, y: 330)
                 }
             }
         }
         .background {
                 if AmorePink.isActive { AmorePinkBackground() }
+                else if AmoreYujie.isActive { AmoreYujieBackground() }
                 else if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
                     ThemeCanvas(page: "settings").ignoresSafeArea()
                 } else { ChatTheme.settingsBackground.ignoresSafeArea() }
@@ -83,7 +89,7 @@ struct SettingsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $page) { page in
             if page == .themes {
-                ThemeStudioView()
+                ThemeStudioView().amoreThemedSheet()
             } else {
                 NavigationStack {
                     destination(page)
@@ -97,47 +103,61 @@ struct SettingsView: View {
                             }
                         }
                 }
-                .tint(AmorePink.isActive ? AmorePink.tint : Color.accentColor)
+                .tint(AmoreThemed.isActive ? AmoreThemed.tint : Color.accentColor)
             }
         }
-        .sheet(isPresented: $showVoice) { ReferenceVoiceSheet().amorePinkSheet() }
+        .sheet(isPresented: $showVoice) { ReferenceVoiceSheet().amoreThemedSheet() }
     }
 
     private var header: some View {
         HStack {
             Spacer()
             if AmorePink.isActive { AmoreSticker(name: "amore_bow_pink", width: 54) }
-            Text("设置").font(AmorePink.isActive ? .system(size: 28, weight: .bold)
+            else if AmoreYujie.isActive { AmoreSticker(name: "yujie_crown", width: 48) }
+            Text("设置").font(AmoreThemed.isActive ? .system(size: 28, weight: .bold)
                                                   : .headline.weight(.semibold))
-                .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
             if AmorePink.isActive { AmoreSticker(name: "amore_bow_blue", width: 38) }
+            else if AmoreYujie.isActive { AmoreSticker(name: "yujie_rose", width: 34) }
             Spacer()
+            if !embedded {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .medium))
                     .frame(width: 42, height: 42)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
-                    .background(AmorePink.isActive ? Color.white : ChatTheme.surface, in: Circle())
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                    .background(AmoreYujie.isActive ? AmoreYujie.fieldBackground
+                                : (AmorePink.isActive ? Color.white : ChatTheme.surface), in: Circle())
                     .overlay(Circle().strokeBorder(
-                        AmorePink.isActive ? AmorePink.dash : ChatTheme.line,
-                        style: StrokeStyle(lineWidth: AmorePink.isActive ? 1.5 : 0.7,
-                                           dash: AmorePink.isActive ? [7, 5] : [])))
+                        AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
+                        style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
+                                           dash: AmoreThemed.isActive ? [7, 5] : [])))
             }
             .accessibilityLabel("关闭设置")
             .accessibilityIdentifier("settings.close")
+            } else {
+                Color.clear.frame(width: 42, height: 42)
+            }
         }
         .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
         .overlay(alignment: .bottomTrailing) {
             if AmorePink.isActive {
                 AmoreSticker(name: "amore_girl_settings", width: 130)
                     .offset(x: 6, y: 34)
+            } else if AmoreYujie.isActive {
+                // 设置横幅：御姐主图 + 珍珠小贴纸。
+                ZStack(alignment: .bottomLeading) {
+                    AmoreSticker(name: "yujie_woman", width: 104)
+                    AmoreSticker(name: "yujie_pearl", width: 34).offset(x: -16, y: 6)
+                }
+                .offset(x: 6, y: 34)
             }
         }
         .padding(.top, 10)
     }
 
     @ViewBuilder private var separator: some View {
-        if AmorePink.isActive {
+        if AmoreThemed.isActive {
             AmorePinkDashedLine().padding(.leading, 76).padding(.trailing, 16)
         } else {
             ChatTheme.line.frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16)
@@ -146,8 +166,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if AmorePink.isActive {
-            VStack(spacing: 0, content: content).amorePinkCard()
+        if AmoreThemed.isActive {
+            VStack(spacing: 0, content: content).amoreThemedCard()
         } else {
             VStack(spacing: 0, content: content)
                 .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 24))
@@ -158,13 +178,13 @@ struct SettingsView: View {
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                if AmorePink.isActive {
+                if AmoreThemed.isActive {
                     Image(systemName: "heart").font(.system(size: 13))
-                        .foregroundStyle(AmorePink.primary).accessibilityHidden(true)
+                        .foregroundStyle(AmoreThemed.primary).accessibilityHidden(true)
                 }
                 Text(heading)
-                    .font(AmorePink.isActive ? .system(size: 16, weight: .semibold) : .footnote)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .font(AmoreThemed.isActive ? .system(size: 16, weight: .semibold) : .footnote)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .padding(.leading, 16)
             card(content)
@@ -181,25 +201,27 @@ struct SettingsView: View {
     private func rowLabel(_ title: LocalizedStringKey, symbol: String,
                           value: String? = nil, disclosure: String = "chevron.right") -> some View {
         HStack(spacing: 16) {
-            if AmorePink.isActive {
+            if AmoreYujie.isActive {
+                AmoreYujieIconCircle(symbol: symbol, index: Self.iconIndex(symbol))
+            } else if AmorePink.isActive {
                 AmorePinkIconCircle(symbol: symbol, index: Self.iconIndex(symbol))
             } else {
                 Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
             }
-            Text(title).font(AmorePink.isActive ? .system(size: 17) : .body)
+            Text(title).font(AmoreThemed.isActive ? .system(size: 17) : .body)
             Spacer(minLength: 4)
             if let value {
                 Text(value)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     .lineLimit(1)
             }
             Image(systemName: disclosure).font(.subheadline.weight(.semibold))
-                .foregroundStyle(AmorePink.isActive ? AmorePink.primary : ChatTheme.muted)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.muted)
                 .accessibilityHidden(true)
         }
-        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
         .padding(.horizontal, 16)
-        .frame(minHeight: AmorePink.isActive ? 72 : 54)
+        .frame(minHeight: AmoreThemed.isActive ? 72 : 54)
         .contentShape(Rectangle())
     }
 
@@ -261,7 +283,7 @@ struct SettingsView: View {
                 }.pickerStyle(.inline)
                 .amorePinkSecondaryRow()
                 Text("切换后立即应用；翻译尚在完善中。").font(.footnote)
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     .amorePinkSecondaryRow()
             }
             .amorePinkSecondaryList()
@@ -272,10 +294,10 @@ struct SettingsView: View {
                 Slider(value: $fontScale, in: 0.85...1.5, step: 0.05)
                     .amorePinkSecondaryRow()
                 Text("字号偏好：\(Int(fontScale * 100))%（按系统动态字体档位显示）")
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     .amorePinkSecondaryRow()
                 Button("恢复系统大小") { fontScale = 1.0 }
-                    .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                     .amorePinkSecondaryRow()
             }
             .amorePinkSecondaryList()
@@ -283,27 +305,28 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("思考内容自动折叠", isOn: $autoFoldReasoning)
-                        .tint(AmorePink.isActive ? AmorePink.primary : .green)
-                        .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                        .tint(AmoreYujie.isActive ? AmoreYujie.gold : (AmorePink.isActive ? AmorePink.primary : .green))
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                         .padding(.horizontal, 16)
                         .frame(minHeight: 53)
-                        .background(AmorePink.isActive ? AmorePink.card : ChatTheme.surface, in: Capsule())
+                        .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface, in: Capsule())
                         .overlay {
-                            if AmorePink.isActive {
-                                Capsule().strokeBorder(AmorePink.dash,
+                            if AmoreThemed.isActive {
+                                Capsule().strokeBorder(AmoreThemed.dash,
                                     style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
                             }
                         }
                         .accessibilityIdentifier("settings.reasoning.autoFold")
                     Text("开启后，思考结束会自动折叠思考内容。")
                         .font(.footnote)
-                        .foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .padding(.horizontal, 16)
                 }
                 .padding(16)
             }
             .background {
                 if AmorePink.isActive { AmorePinkBackground() }
+                else if AmoreYujie.isActive { AmoreYujieBackground() }
                 else if ThemeManager.shared.config.background?.perPage?["settings"] != nil {
                     ThemeCanvas(page: "settings").ignoresSafeArea()
                 } else { ChatTheme.settingsBackground.ignoresSafeArea() }
@@ -328,7 +351,7 @@ private struct AmorePinkDashedLine: View {
             var path = Path()
             path.move(to: CGPoint(x: 0, y: size.height / 2))
             path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-            context.stroke(path, with: .color(AmorePink.dash),
+            context.stroke(path, with: .color(AmoreThemed.dash),
                            style: StrokeStyle(lineWidth: 1, dash: [7, 5]))
         }
         .frame(height: 1)
@@ -336,15 +359,19 @@ private struct AmorePinkDashedLine: View {
     }
 }
 
-/// 二级页粉色适配（仅 amore-pink 时生效，切走主题恢复原样）。
-/// amorePinkSheet()/amorePinkListStyle()/AmorePink.tint/AmorePink.accentText
-/// 由 AmorePinkTheme.swift 提供；这里再兜底浅色外观与粉 tint，
-/// 避免深色外观下 .primary 白字、List/Form 黑底、开关绿/滑杆蓝/链接蓝。
+/// 二级页主题适配：蜜桃浅色粉 tint / 御姐深色金 tint（开关/滑杆随 tint），
+/// 切走主题恢复原样；避免系统外观下黑底白字、开关绿/滑杆蓝/链接蓝。
 extension View {
     @ViewBuilder
     func amorePinkSecondaryPage() -> some View {
-        if AmorePink.isActive {
-            amorePinkSheet()
+        if AmoreYujie.isActive {
+            amoreThemedSheet()
+                .foregroundStyle(AmoreYujie.text)
+                .tint(AmoreYujie.tint)
+                .preferredColorScheme(.dark)
+                .toolbarBackground(AmoreYujie.card.opacity(0.96), for: .navigationBar)
+        } else if AmorePink.isActive {
+            amoreThemedSheet()
                 .foregroundStyle(AmorePink.text)
                 .tint(AmorePink.tint)
                 .preferredColorScheme(.light)
@@ -354,8 +381,16 @@ extension View {
 
     @ViewBuilder
     func amorePinkSecondaryList() -> some View {
-        if AmorePink.isActive {
-            amorePinkListStyle()
+        if AmoreYujie.isActive {
+            amoreThemedListStyle()
+                .scrollContentBackground(.hidden)
+                .background { AmoreYujieBackground() }
+                .foregroundStyle(AmoreYujie.text)
+                .tint(AmoreYujie.tint)
+                .preferredColorScheme(.dark)
+                .toolbarBackground(AmoreYujie.card.opacity(0.96), for: .navigationBar)
+        } else if AmorePink.isActive {
+            amoreThemedListStyle()
                 .scrollContentBackground(.hidden)
                 .background { AmorePinkBackground() }
                 .foregroundStyle(AmorePink.text)
@@ -365,15 +400,15 @@ extension View {
         } else { self }
     }
 
-    /// 行卡：#FFF9FB 底 + 粉虚线边；隐藏系统分隔线避免双线。
+    /// 行卡：主题卡底 + 虚线边（粉/金）；隐藏系统分隔线避免双线。
     @ViewBuilder
     func amorePinkSecondaryRow() -> some View {
-        if AmorePink.isActive {
+        if AmoreThemed.isActive {
             listRowBackground(
                 ZStack {
-                    AmorePink.card
+                    AmoreThemed.card
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(AmorePink.dash,
+                        .strokeBorder(AmoreThemed.dash,
                                       style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
                         .padding(2)
                 }

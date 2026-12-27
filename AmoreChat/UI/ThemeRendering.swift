@@ -100,6 +100,7 @@ struct ThemeCanvas: View {
                 Color.black.opacity(ThemeProtocol.clamped(background?.overlayAlpha, 0...1, fallback: 0))
             }
             if config.themeCategory == "amore-pink" { AmorePinkBackground() }
+            if config.themeCategory == "amore-yujie" { AmoreYujieBackground() }
             if let o = config.operit, o.bool("use_background_image") { OperitBackground(values: o) }
             if page == "sidebar", let o = config.operit, o.bool("navigation_drawer_water_glass") { OperitGlass(water: true, radius: 0) }
         }

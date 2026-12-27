@@ -104,13 +104,13 @@ final class ThinkingModeControllerTests: XCTestCase {
         let controller = ChatController(archive: archive, backend: backend)
         await controller.load()
         controller.draft = "question"; controller.send()
-        XCTAssertEqual(controller.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(controller.messages.last?.thinkingRequested, true, "深度思考内置默认开")
         try await thinkingWaitForRequest(backend, count: 1)
         await backend.emit(.text("partial"), at: 0)
         await backend.finish(0, failure: .outputLimit)
         try await thinkingWaitUntil { !controller.isGenerating }
         let original = try XCTUnwrap(controller.messages.last)
-        XCTAssertEqual(original.thinkingRequested, false)
+        XCTAssertEqual(original.thinkingRequested, true)
         XCTAssertEqual(original.status, .failed)
         XCTAssertTrue(controller.setThinking(true))
         controller.continueResponse(original.id)
@@ -123,7 +123,7 @@ final class ThinkingModeControllerTests: XCTestCase {
         XCTAssertEqual(startup.first?.messages.last?.thinkingRequested, true)
         try await thinkingWaitForRequest(backend, count: 2)
         let options = await backend.options
-        XCTAssertFalse(options[0].deepThinking)
+        XCTAssertTrue(options[0].deepThinking)
         XCTAssertTrue(options[1].deepThinking)
         await backend.emit(.reasoning("explicit thought"), at: 1)
         try await thinkingWaitUntil { controller.messages.last?.reasoning == "explicit thought" }
@@ -164,7 +164,7 @@ final class ThinkingModeControllerTests: XCTestCase {
         try await thinkingWaitForRequest(backend, count: 2)
         let options = await backend.options
         XCTAssertTrue(options[0].deepThinking)
-        XCTAssertFalse(options[1].deepThinking)
+        XCTAssertTrue(options[1].deepThinking, "继续生成时深度思考强制开")
         await backend.emit(.text(" continued"), at: 1)
         await backend.finish(1)
         try await thinkingWaitUntil { !controller.isGenerating }
@@ -186,31 +186,31 @@ final class ThinkingModeControllerTests: XCTestCase {
         let controller = ChatController(archive: archive, backend: backend)
         await controller.load()
         controller.draft = "off question"; controller.send()
-        XCTAssertEqual(controller.activeStreamedReply?.thinkingRequested, false)
+        XCTAssertEqual(controller.activeStreamedReply?.thinkingRequested, true, "深度思考内置默认开")
         try await thinkingWaitForRequest(backend, count: 1)
         await backend.emit(.reasoning("unsolicited"), at: 0)
         await backend.emit(.text("partial"), at: 0)
         await backend.finish(0, failure: .outputLimit)
         try await thinkingWaitUntil { !controller.isGenerating }
         XCTAssertEqual(controller.messages.last?.reasoning, "unsolicited")
-        XCTAssertEqual(controller.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(controller.messages.last?.thinkingRequested, true)
         let id = try XCTUnwrap(controller.messages.last?.id)
         controller.continueResponse(id)
-        XCTAssertEqual(controller.storedMessages.last?.thinkingRequested, false)
-        XCTAssertEqual(controller.activeStreamedReply?.thinkingRequested, false)
+        XCTAssertEqual(controller.storedMessages.last?.thinkingRequested, true)
+        XCTAssertEqual(controller.activeStreamedReply?.thinkingRequested, true)
         try await thinkingWaitForRequest(backend, count: 2)
         await backend.emit(.reasoning(" continued unsolicited"), at: 1)
         await backend.emit(.text(" done"), at: 1)
         await backend.finish(1)
         try await thinkingWaitUntil { !controller.isGenerating }
         let options = await backend.options
-        XCTAssertEqual(options.map(\.deepThinking), [false, false])
-        XCTAssertEqual(controller.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(options.map(\.deepThinking), [true, true])
+        XCTAssertEqual(controller.messages.last?.thinkingRequested, true)
         XCTAssertEqual(controller.messages.last?.reasoning, "unsolicited continued unsolicited")
-        XCTAssertFalse(controller.thinkingEnabled)
+        XCTAssertTrue(controller.thinkingEnabled)
         await controller.flushLocalState()
         let stored = try await archive.load()
-        XCTAssertEqual(stored.first?.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(stored.first?.messages.last?.thinkingRequested, true)
     }
 
     @MainActor func testOffTextOnlyReplyStaysExplicitlyOff() async throws {
@@ -224,9 +224,9 @@ final class ThinkingModeControllerTests: XCTestCase {
         await backend.emit(.text("plain answer"), at: 0)
         await backend.finish(0)
         try await thinkingWaitUntil { !controller.isGenerating }
-        XCTAssertEqual(controller.messages.last?.thinkingRequested, false)
+        XCTAssertEqual(controller.messages.last?.thinkingRequested, true, "深度思考内置默认开")
         XCTAssertNil(controller.messages.last?.reasoning)
         let options = await backend.options
-        XCTAssertFalse(try XCTUnwrap(options.first).deepThinking)
+        XCTAssertTrue(try XCTUnwrap(options.first).deepThinking)
     }
 }

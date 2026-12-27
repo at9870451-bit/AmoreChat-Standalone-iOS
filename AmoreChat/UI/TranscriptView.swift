@@ -127,18 +127,44 @@ struct TranscriptView: View {
                                     .offset(x: -120, y: -58)
                             }
                             .frame(width: 320, height: 248)
+                        } else if AmoreYujie.isActive {
+                            // 御姐主图 + 玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，全部收进容器。
+                            ZStack {
+                                AmoreSticker(name: "yujie_woman", width: 196)
+                                    .offset(y: 16)
+                                AmoreSticker(name: "yujie_crown", width: 66)
+                                    .offset(x: -104, y: -84)
+                                AmoreSticker(name: "yujie_rose", width: 52)
+                                    .offset(x: 112, y: -70)
+                                AmoreSticker(name: "yujie_cat", width: 50)
+                                    .offset(x: -122, y: 22)
+                                AmoreSticker(name: "yujie_lipstick", width: 40)
+                                    .offset(x: 124, y: 30)
+                                AmoreSticker(name: "yujie_pearl", width: 36)
+                                    .offset(x: 76, y: -102)
+                                AmoreSticker(name: "yujie_bow", width: 48)
+                                    .offset(x: -76, y: -104)
+                            }
+                            .frame(width: 320, height: 264)
                         } else {
                             WhaleMark(size: 34)
                         }
                         Text("你好，有什么我能帮你的吗？")
                             .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                             .multilineTextAlignment(.center)
                             .accessibilityIdentifier("home.welcome")
                         if AmorePink.isActive {
                             HStack(spacing: 2) {
                                 AmoreSticker(name: "amore_bow_pink", width: 40)
                                 AmoreSticker(name: "amore_strawberry_input", width: 26)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 24)
+                        } else if AmoreYujie.isActive {
+                            HStack(spacing: 2) {
+                                AmoreSticker(name: "yujie_rose", width: 30)
+                                AmoreSticker(name: "yujie_pearl", width: 24)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 24)

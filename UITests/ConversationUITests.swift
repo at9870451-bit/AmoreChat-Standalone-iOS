@@ -16,13 +16,9 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["composer.speech.hold"].waitForExistence(timeout: 8))
         capture(app, "06-voice-mode")
         app.buttons["composer.keyboard"].tap()
-        // Thinking defaults to off. Unsolicited backend reasoning is deliberately
-        // hidden unless this request opted in; exercise the real mode control.
-        let thinkingMode = app.buttons["composer.mode.thinking"]
-        XCTAssertTrue(thinkingMode.waitForExistence(timeout: 8))
-        XCTAssertEqual(thinkingMode.value as? String, "已关闭")
-        thinkingMode.tap()
-        expectValue("已开启", of: thinkingMode)
+        // 深度思考/智能搜索已内置默认开，输入栏无胶囊开关。
+        XCTAssertFalse(app.buttons["composer.mode.thinking"].exists)
+        XCTAssertFalse(app.buttons["composer.mode.search"].exists)
         type("你好", app)
         app.buttons["composer.send"].tap()
         let thinking = app.buttons["message.reasoning"].firstMatch
@@ -65,34 +61,21 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(speech.isEnabled)
     }
 
-    func testModesReflectTapsAndReachSelectedModel() {
+    func testThinkingAndSearchBuiltInOnWithoutModeChips() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["--isolated-ui-test", "--stream-ui-test", "-AppleLanguages", "(zh-Hans)",
                                 "-AppleLocale", "zh_CN", "-standalone.appearance", "dark"]
         app.launch()
-        let thinking = app.buttons["composer.mode.thinking"]
-        let search = app.buttons["composer.mode.search"]
-        XCTAssertTrue(thinking.waitForExistence(timeout: 20))
-        XCTAssertEqual(thinking.value as? String, "已关闭")
-        XCTAssertEqual(search.value as? String, "已关闭")
-        capture(app, "13-modes-off")
-        thinking.tap()
-        XCTAssertEqual(thinking.value as? String, "已开启")
-        search.tap()
-        app.alerts.buttons["开启联网搜索"].tap()
-        XCTAssertEqual(search.value as? String, "已开启")
-        capture(app, "14-modes-on")
+        XCTAssertTrue(app.buttons["composer.speech"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["composer.mode.thinking"].exists, "深度思考胶囊已移除")
+        XCTAssertFalse(app.buttons["composer.mode.search"].exists, "智能搜索胶囊已移除")
+        capture(app, "13-singleline-composer")
         type("options fixture", app)
         app.buttons["composer.send"].tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "思考开／搜索开")).firstMatch.waitForExistence(timeout: 15))
-        thinking.tap()
-        search.tap()
-        XCTAssertEqual(thinking.value as? String, "已关闭")
-        XCTAssertEqual(search.value as? String, "已关闭")
-        type("options fixture", app)
-        app.buttons["composer.send"].tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "思考关／搜索关")).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "思考开／搜索开")).firstMatch.waitForExistence(timeout: 15),
+                      "发送时深度思考+智能搜索强制开")
+        capture(app, "14-builtin-modes-on")
     }
 
     private func expectValue(_ value: String, of element: XCUIElement,

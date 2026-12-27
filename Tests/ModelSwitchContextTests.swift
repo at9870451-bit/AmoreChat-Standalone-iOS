@@ -120,7 +120,7 @@ final class ModelSwitchContextTests: XCTestCase {
             XCTAssertEqual(controller.sessions.first?.draft, "continue-\(step)")
             XCTAssertEqual(controller.sessions.first?.draftAttachments, [file, image])
             XCTAssertEqual(Array(controller.messages.prefix(original.count)), original)
-            XCTAssertFalse(controller.webSearchEnabled, "Paid search consent resets on switch")
+            XCTAssertTrue(controller.webSearchEnabled, "智能搜索内置默认开，切模型不清零")
             XCTAssertTrue(controller.setThinking(true))
             if step == 1 { XCTAssertTrue(controller.setWebSearch(true)) }
             controller.send()

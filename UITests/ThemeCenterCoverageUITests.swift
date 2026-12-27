@@ -268,15 +268,17 @@ final class ThemeCenterCoverageUITests: XCTestCase {
             save(); screenshot("input-" + style)
         }
         closeToRoot()
-        let input = element("composer.agent.message")
+        let input = element("composer.message")
         XCTAssertTrue(input.waitForExistence(timeout: 8)); input.tap(); input.typeText("键盘与多行输入验收\n第二行消息")
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let thinking = app.buttons["composer.agent.mode.thinking"], search = app.buttons["composer.agent.mode.search"]
-        let send = app.buttons["composer.agent.send"], attach = app.buttons["composer.agent.attach.toggle"]
-        for control in [thinking, search, send, attach] { XCTAssertTrue(control.exists && control.isHittable) }
-        XCTAssertLessThan(input.frame.maxY, thinking.frame.minY + 2)
-        XCTAssertLessThan(thinking.frame.maxY, send.frame.minY + 2)
+        // 单行输入栏：无深度思考/智能搜索胶囊，左 +、中输入、右发送同行。
+        XCTAssertFalse(app.buttons["composer.mode.thinking"].exists)
+        XCTAssertFalse(app.buttons["composer.mode.search"].exists)
+        let send = app.buttons["composer.send"], attach = app.buttons["composer.attach.toggle"]
+        for control in [send, attach] { XCTAssertTrue(control.exists && control.isHittable) }
+        XCTAssertLessThanOrEqual(attach.frame.maxX, input.frame.minX + 2)
+        XCTAssertLessThanOrEqual(input.frame.maxX, send.frame.minX + 2)
         XCTAssertEqual(attach.frame.midY, send.frame.midY, accuracy: 3)
         XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 2)
         screenshot("agent-real-keyboard-all-controls-visible")

@@ -30,18 +30,18 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 14) {
             Text(registering ? "注册 AmoreChat 账号" : "登录 AmoreChat 账号")
                 .font(.headline)
-                .foregroundStyle(AmorePink.isActive ? AmorePink.text : ChatTheme.text)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
             Text("无需登录即可使用本机聊天、导入和自有 API。登录用于服务器模型、额度和提交反馈。")
-                .font(.footnote).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
-            if AmorePink.isActive {
+                .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+            if AmoreThemed.isActive {
                 HStack(spacing: 4) {
                     authModeButton(title: "登录", isRegistering: false)
                     authModeButton(title: "注册", isRegistering: true)
                 }
                 .padding(4)
-                .background(AmorePink.sheetBackground, in: Capsule())
+                .background(AmoreThemed.sheetBackground, in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(AmorePink.dash,
+                    Capsule().strokeBorder(AmoreThemed.dash,
                                            style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
                 }
                 .accessibilityIdentifier("account.auth.mode")
@@ -56,7 +56,7 @@ import SwiftUI
                 .disabled(account.doingNetworkWork)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("账号").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                Text("账号").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 TextField("账号", text: $username)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .textContentType(.username).keyboardType(.asciiCapable)
@@ -64,8 +64,8 @@ import SwiftUI
                     .onSubmit { focused = .password }
                     .accessibilityIdentifier("account.auth.username")
                     .accountAuthFieldBox()
-                Divider().overlay(AmorePink.isActive ? AmorePink.dash.opacity(0.6) : Color.clear)
-                Text("密码").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                Divider().overlay(AmoreThemed.isActive ? AmoreThemed.dash.opacity(0.6) : Color.clear)
+                Text("密码").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 HStack {
                     Group {
                         if showsPassword { TextField("至少 8 位", text: $password) }
@@ -79,26 +79,26 @@ import SwiftUI
                     .accessibilityIdentifier("account.auth.password")
                     Button { showsPassword.toggle() } label: {
                         Image(systemName: showsPassword ? "eye" : "eye.slash").frame(minWidth: 44, minHeight: 44)
-                            .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.muted)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.muted)
                     }
                     .buttonStyle(.plain).accessibilityLabel(showsPassword ? "隐藏密码" : "显示密码")
                     .accessibilityIdentifier("account.auth.password.toggle")
                 }
                 .accountAuthFieldBox()
                 if registering {
-                    Divider().overlay(AmorePink.isActive ? AmorePink.dash.opacity(0.6) : Color.clear)
-                    Text("邀请码").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    Divider().overlay(AmoreThemed.isActive ? AmoreThemed.dash.opacity(0.6) : Color.clear)
+                    Text("邀请码").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     TextField("有效邀请码", text: $inviteCode)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .focused($focused, equals: .invite).submitLabel(.go)
                         .onSubmit { submit() }
                         .accessibilityIdentifier("account.auth.invite")
                         .accountAuthFieldBox()
-                    Text("注册需要有效邀请码。").font(.caption).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                    Text("注册需要有效邀请码。").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 }
             }
             .accountAuthFieldStyle()
-            .amorePinkTint()
+            .amoreThemedTint()
             .disabled(account.doingNetworkWork)
             if let error = account.errorText, !error.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -112,7 +112,7 @@ import SwiftUI
                 .frame(maxWidth: .infinity, minHeight: 38)
                 .foregroundStyle(submitForeground)
                 .background(submitBackground,
-                            in: RoundedRectangle(cornerRadius: AmorePink.isActive ? 20 : 0,
+                            in: RoundedRectangle(cornerRadius: AmoreThemed.isActive ? 20 : 0,
                                                  style: .continuous))
             }
             .accountAuthSubmitStyle()
@@ -120,17 +120,17 @@ import SwiftUI
             .accessibilityIdentifier("account.auth.submit")
             Button("打开网络安全验证") { focused = nil; showsVerification = true }
                 .font(.footnote)
-                .foregroundStyle(AmorePink.isActive ? AmorePink.accentText : ChatTheme.accent)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 .disabled(account.doingNetworkWork)
                 .accessibilityIdentifier("account.auth.networkVerification")
             Text("登录状态安全保存在本机；网络或 CDN 暂时异常不会阻止打开本机聊天。密码不会保存。")
-                .font(.caption2).foregroundStyle(AmorePink.isActive ? AmorePink.muted : ChatTheme.muted)
+                .font(.caption2).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
         }
         .onChange(of: registering) { _, _ in
             password = ""; inviteCode = ""; showsPassword = false; account.clearSignInError()
         }
         .onDisappear { password = ""; inviteCode = "" }
-        .amorePinkTint()
+        .amoreThemedTint()
         .sheet(isPresented: $showsVerification) {
             BackendCDNVerificationView {
                 account.clearSignInError()
@@ -146,9 +146,9 @@ import SwiftUI
         } label: {
             Text(title)
                 .font(.subheadline.weight(registering == isRegistering ? .semibold : .regular))
-                .foregroundStyle(registering == isRegistering ? Color.white : AmorePink.muted)
+                .foregroundStyle(registering == isRegistering ? Color.white : AmoreThemed.muted)
                 .frame(maxWidth: .infinity, minHeight: 34)
-                .background(registering == isRegistering ? AmorePink.primary : Color.clear,
+                .background(registering == isRegistering ? AmoreThemed.primary : Color.clear,
                             in: Capsule())
         }
         .buttonStyle(.plain)
@@ -160,13 +160,13 @@ import SwiftUI
     /// 粉时禁用态用粉灰底 + 强调粉字（系统 plain 样式不灰化自绘配色，字保持可读）；
     /// 非粉时交回 borderedProminent 自身配色（白字 + 透明底）。
     private var submitForeground: Color {
-        guard AmorePink.isActive else { return .white }
-        return submitDisabled ? AmorePink.accentText : .white
+        guard AmoreThemed.isActive else { return .white }
+        return submitDisabled ? AmoreThemed.accentText : .white
     }
 
     private var submitBackground: Color {
-        guard AmorePink.isActive else { return .clear }
-        return submitDisabled ? AmorePink.dash.opacity(0.4) : AmorePink.primary
+        guard AmoreThemed.isActive else { return .clear }
+        return submitDisabled ? AmoreThemed.dash.opacity(0.4) : AmoreThemed.primary
     }
 
     private func submit() {
@@ -188,20 +188,20 @@ import SwiftUI
 private extension View {
     @ViewBuilder
     func accountAuthFieldStyle() -> some View {
-        if AmorePink.isActive { textFieldStyle(.plain) } else { textFieldStyle(.roundedBorder) }
+        if AmoreThemed.isActive { textFieldStyle(.plain) } else { textFieldStyle(.roundedBorder) }
     }
 
     @ViewBuilder
     func accountAuthFieldBox() -> some View {
-        if AmorePink.isActive {
-            foregroundStyle(AmorePink.text)
+        if AmoreThemed.isActive {
+            foregroundStyle(AmoreThemed.text)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(AmorePink.fieldBackground,
+                .background(AmoreThemed.fieldBackground,
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(AmorePink.dash,
+                        .strokeBorder(AmoreThemed.dash,
                                       style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
                 }
         } else { self }
@@ -209,6 +209,6 @@ private extension View {
 
     @ViewBuilder
     func accountAuthSubmitStyle() -> some View {
-        if AmorePink.isActive { buttonStyle(.plain) } else { buttonStyle(.borderedProminent) }
+        if AmoreThemed.isActive { buttonStyle(.plain) } else { buttonStyle(.borderedProminent) }
     }
 }

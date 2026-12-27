@@ -106,13 +106,36 @@ struct BackendGateView: View {
     }
 }
 
+/// 底部 3 tab：会话 / 人设世界市场 / 设置。
+private enum RootTab: String, CaseIterable {
+    case chat, market, settings
+    var title: String {
+        switch self {
+        case .chat: return "会话"
+        case .market: return "人设世界市场"
+        case .settings: return "设置"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .market: return "books.vertical.fill"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
 struct RootView: View {
     @Bindable var controller: ChatController
     @Bindable var speech: SpeechInput
     @Bindable var reader: SpeechReader
+    @State private var selectedTab: RootTab = .chat
+    @State private var visitedMarket = false
+    @State private var visitedSettings = false
+    @State private var keyboardVisible = false
     @State private var sidebarOpen = false
     @State private var sidebarDrag = SidebarDragState()
-    @State private var composerHeight: CGFloat = 150
+    @State private var composerHeight: CGFloat = 140
     @State private var settingsOpen = false
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
@@ -138,6 +161,8 @@ struct RootView: View {
     private var appearanceMode: AppearanceMode {
         // 粉色主题是浅色设计：激活时强制浅色，避免二级页/sheet 跟随系统深色变黑底白字。
         if AmorePink.isActive { return .light }
+        // 御姐主题是深色设计：激活时强制深色。
+        if AmoreYujie.isActive { return .dark }
         return ThemeManager.shared.config.operit?.appearance ?? AppearanceMode(storedValue: appearance)
     }
     private var displayTextSize: DynamicTypeSize {
@@ -151,20 +176,69 @@ struct RootView: View {
     var body: some View {
         GeometryReader { safeGeometry in
             GeometryReader { canvasGeometry in
-                drawerCanvas(size: canvasGeometry.size,
-                             topInset: max(0, safeGeometry.safeAreaInsets.top),
-                             bottomInset: max(0, canvasGeometry.size.height - safeGeometry.size.height
-                                              - max(0, safeGeometry.safeAreaInsets.top)))
+                let topInset = max(0, safeGeometry.safeAreaInsets.top)
+                let rawBottomInset = max(0, canvasGeometry.size.height - safeGeometry.size.height - topInset)
+                // 三页同处一个 ZStack 保活：会话页永不重建（草稿/滚动/流式状态不丢），
+                // 市场/设置首次进入后常驻，切 tab 只改 opacity 与命中。
+                ZStack {
+                    drawerCanvas(size: canvasGeometry.size,
+                                 topInset: topInset,
+                                 bottomInset: rawBottomInset + tabBarReserve)
+                        .opacity(selectedTab == .chat ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .chat)
+                        .accessibilityHidden(selectedTab != .chat)
+                    if visitedMarket {
+                        MarketView(controller: controller, embedded: true,
+                                   onOpenChat: { selectTab(.chat) })
+                            .amoreThemedSheet()
+                            .padding(.top, topInset)
+                            .safeAreaInset(edge: .bottom) {
+                                Color.clear.frame(height: tabBarReserve + rawBottomInset)
+                            }
+                            .opacity(selectedTab == .market ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .market)
+                            .accessibilityHidden(selectedTab != .market)
+                    }
+                    if visitedSettings {
+                        NavigationStack {
+                            SettingsView(controller: controller, embedded: true)
+                        }
+                        .amoreThemedSheet()
+                        .padding(.top, topInset)
+                        .safeAreaInset(edge: .bottom) {
+                            Color.clear.frame(height: tabBarReserve + rawBottomInset)
+                        }
+                        .opacity(selectedTab == .settings ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .settings)
+                        .accessibilityHidden(selectedTab != .settings)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if !keyboardVisible {
+                        tabBar
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, rawBottomInset + 8)
+                            .opacity(sidebarOpen ? 0 : 1)
+                            .allowsHitTesting(!sidebarOpen)
+                            .accessibilityHidden(sidebarOpen)
+                    }
+                }
             }
             // Both canvases start at the physical screen top. Only their content
             // consumes the status-bar inset; the keyboard still constrains the bottom.
             .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
         .dynamicTypeSize(displayTextSize)
         .preferredColorScheme(appearanceMode.colorScheme)
-        .amorePinkTint()
+        .amoreThemedTint()
         .statusBarHidden(ThemeManager.shared.config.operit?.bool("status_bar_hidden") == true)
         .overlay(alignment: .top) { OperitSystemBar(values: ThemeManager.shared.config.operit) }
         .task(id: scenePhase) {
@@ -244,16 +318,16 @@ struct RootView: View {
             cancelSpeech()
             reader.stop()
         }
-        .sheet(isPresented: $personaOpen) { PersonaView().amorePinkSheet() }
-        .sheet(isPresented: $worldBookOpen) { WorldBookView().amorePinkSheet() }
+        .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
+        .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
         .sheet(isPresented: $marketOpen) {
-            MarketView(controller: controller).amorePinkSheet()
+            MarketView(controller: controller).amoreThemedSheet()
         }
         .sheet(isPresented: $settingsOpen) {
-            NavigationStack { SettingsView(controller: controller) }.amorePinkSheet()
+            NavigationStack { SettingsView(controller: controller) }.amoreThemedSheet()
         }
         .sheet(isPresented: $modelSettingsOpen) {
-            NavigationStack { ModelSettingsView(controller: controller) }.amorePinkSheet()
+            NavigationStack { ModelSettingsView(controller: controller) }.amoreThemedSheet()
         }
         .fullScreenCover(isPresented: $historySearchOpen) {
             HistorySearchView(sessions: controller.sessions, onClose: { historySearchOpen = false }) { sessionID, messageID in
@@ -284,7 +358,7 @@ struct RootView: View {
         let exposed = progress > 0.001 || sidebarOpen || sidebarDrag.isActive
         let previewBottomGap = max(20, bottomInset * 0.68) * progress
         let panelShape = RoundedRectangle(cornerRadius: 38 * progress, style: .continuous)
-        let panEnabled = !settingsOpen && !modelSettingsOpen && !historySearchOpen
+        let panEnabled = selectedTab == .chat && !settingsOpen && !modelSettingsOpen && !historySearchOpen
             && !marketOpen && !personaOpen && !worldBookOpen && scenePhase == .active
         return ZStack(alignment: .topLeading) {
             ThemeCanvas(page: "chat", preview: ThemeManager.shared.config)
@@ -415,6 +489,81 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { setSidebar(sidebarOpen) }
         }
+    }
+
+    /// 底栏占位高度：键盘弹起时底栏隐藏、占位归零，输入栏贴键盘。
+    private var tabBarReserve: CGFloat { keyboardVisible ? 0 : 76 }
+
+    private func selectTab(_ tab: RootTab) {
+        if tab == .market { visitedMarket = true }
+        if tab == .settings { visitedSettings = true }
+        if tab != .chat {
+            keyboardDismissSignal &+= 1
+            cancelSpeech()
+            reader.stop()
+            setSidebar(false)
+        }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            selectedTab = tab
+        }
+    }
+
+    /// 胶囊底栏：粉主题白粉底粉虚线边、选中主粉底白图标；御姐深色底金虚线边、选中酒红；
+    /// 非主题保持系统表面色、选中 accent。浮在输入栏下方（会话页两条胶囊上下排）。
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                let selected = selectedTab == tab
+                Button { selectTab(tab) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 20, weight: .medium))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(tabForeground(selected: selected))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(tabSelectionBackground(selected: selected), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityIdentifier("tab.\(tab.rawValue)")
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(5)
+        .background(tabBarBackground, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(tabBarBorder,
+                              style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
+                                                 dash: AmoreThemed.isActive ? [7, 5] : []))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(AmoreYujie.isActive ? 0.45 : 0.14), radius: 14, y: 5)
+    }
+
+    private var tabBarBackground: Color {
+        if AmoreYujie.isActive { return AmoreYujie.sheetBackground.opacity(0.96) }
+        if AmorePink.isActive { return Color(red: 1, green: 0.975, blue: 0.985).opacity(0.97) }
+        return ChatTheme.surface.opacity(0.97)
+    }
+    private var tabBarBorder: Color {
+        AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line
+    }
+    private func tabForeground(selected: Bool) -> Color {
+        if selected { return .white }
+        if AmoreYujie.isActive { return AmoreYujie.accentText }
+        if AmorePink.isActive { return AmorePink.accentText }
+        return ChatTheme.muted
+    }
+    private func tabSelectionBackground(selected: Bool) -> Color {
+        guard selected else { return .clear }
+        if AmoreYujie.isActive { return AmoreYujie.primary }
+        if AmorePink.isActive { return AmorePink.primary }
+        return ChatTheme.accent
     }
 
     private func prepareSpeech() {

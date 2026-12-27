@@ -39,10 +39,11 @@ struct ChatHeaderView: View {
             .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
             .fixedSize()
             .background {
-                if AmorePink.isActive {
-                    Circle().fill(Color.white.opacity(0.96))
-                        .overlay(Circle().strokeBorder(AmorePink.dash, lineWidth: 1.5))
-                        .shadow(color: AmorePink.dash.opacity(0.25), radius: 8, y: 3)
+                if AmoreThemed.isActive {
+                    Circle().fill(AmoreYujie.isActive ? AmoreYujie.sheetBackground.opacity(0.96)
+                                  : Color.white.opacity(0.96))
+                        .overlay(Circle().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
+                        .shadow(color: AmoreThemed.dash.opacity(0.25), radius: 8, y: 3)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
             .accessibilityLabel("打开历史对话")
@@ -73,8 +74,8 @@ struct ChatHeaderView: View {
                 .buttonStyle(ChatHeaderBareButtonStyle())
                 .accessibilityLabel(readerMuted ? "开启朗读" : "静音朗读")
                 .accessibilityIdentifier("root.reader.mute")
-                if AmorePink.isActive {
-                    AmorePink.dash.opacity(0.6).frame(width: 1, height: 22)
+                if AmoreThemed.isActive {
+                    AmoreThemed.dash.opacity(0.6).frame(width: 1, height: 22)
                         .accessibilityHidden(true)
                 }
                 Menu {
@@ -100,14 +101,15 @@ struct ChatHeaderView: View {
             .buttonStyle(ChatHeaderBareButtonStyle())
             .fixedSize()
             .background {
-                if AmorePink.isActive {
-                    Capsule().fill(Color.white.opacity(0.96))
-                        .overlay(Capsule().strokeBorder(AmorePink.dash, lineWidth: 1.5))
-                        .shadow(color: AmorePink.dash.opacity(0.25), radius: 8, y: 3)
+                if AmoreThemed.isActive {
+                    Capsule().fill(AmoreYujie.isActive ? AmoreYujie.sheetBackground.opacity(0.96)
+                                   : Color.white.opacity(0.96))
+                        .overlay(Capsule().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
+                        .shadow(color: AmoreThemed.dash.opacity(0.25), radius: 8, y: 3)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
         }
-        .foregroundStyle(AmorePink.isActive ? AmorePink.primary : tint)
+        .foregroundStyle(AmoreYujie.isActive ? AmoreYujie.accentText : (AmorePink.isActive ? AmorePink.primary : tint))
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
