@@ -81,8 +81,7 @@ struct MarketView: View {
                             description: Text("换个分类或搜索词试试，也可以上传自己的人设或世界书。"))
                             .padding(.vertical, 32)
                     } else {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                            GridItem(.flexible(), spacing: 12)],
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)],
                                   spacing: 12) {
                             ForEach(displayedItems) { item in
                                 Button { detail = item } label: { card(item) }
@@ -272,12 +271,6 @@ struct MarketView: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if !item.displayIntro.isEmpty {
-                    Text(item.displayIntro)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
-                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -289,8 +282,10 @@ struct MarketView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(.black.opacity(0.32), in: Capsule())
+                .background(.black.opacity(0.48), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 0.7))
                 .padding(10)
+                .accessibilityHidden(true)
         }
         .overlay {
             if AmoreThemed.isActive {
@@ -398,13 +393,10 @@ struct MarketCoverImage: View {
                     ZStack {
                         LinearGradient(colors: placeholderColors,
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        if let hero = AmoreThemed.heroImage, AmoreThemed.isActive {
-                            AmoreSticker(name: hero, width: 120).equatable().opacity(0.85)
-                        } else {
-                            Image(systemName: symbol)
-                                .font(.system(size: 44, weight: .light))
-                                .foregroundStyle(.white.opacity(0.9))
-                        }
+                        // 无封面只用类型图标占位：主题主图不再每张卡重复贴。
+                        Image(systemName: symbol)
+                            .font(.system(size: 44, weight: .light))
+                            .foregroundStyle(.white.opacity(0.9))
                     }
                 }
             }
@@ -1128,6 +1120,7 @@ private struct MarketDetailView: View {
     @State private var preview: String?
     @State private var previewLoading = true
     @State private var confirmingDelete = false
+    @State private var importedToLibrary = false
 
     private var textColor: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
     private var mutedColor: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
@@ -1203,10 +1196,12 @@ private struct MarketDetailView: View {
                     }
 
                     VStack(spacing: 12) {
-                        Button { run { try await injectNew() } } label: {
+                        Button { run { try await importAndChat() } } label: {
                             HStack(spacing: 8) {
                                 if busy { ProgressView().tint(.white) }
-                                Text(item.kind == .persona ? "开始聊天" : "导入并开始聊天")
+                                Text(item.kind == .persona ? "导入到人设库并开始聊天"
+                                     : item.kind == .worldbook ? "导入到世界书库并开始聊天"
+                                     : "导入并开始聊天")
                                     .font(.system(size: 17, weight: .semibold))
                             }
                             .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.onPrimary : .white)
@@ -1219,9 +1214,15 @@ private struct MarketDetailView: View {
                         .disabled(busy)
 
                         Menu {
-                            Button("注入当前会话") { run { try await injectCurrent() } }
-                                .disabled(controller.currentID == nil)
-                            Button("选择历史会话注入…") { historyOpen = true }
+                            if item.kind != .other {
+                                Button(item.kind == .persona ? "只导入到人设库" : "只导入到世界书库") {
+                                    run { try await importOnly() }
+                                }
+                            } else {
+                                Button("注入当前会话") { run { try await injectCurrent() } }
+                                    .disabled(controller.currentID == nil)
+                                Button("选择历史会话注入…") { historyOpen = true }
+                            }
                             Button("保存到本地") { run { try await saveLocal() } }
                         } label: {
                             Text("导入")
@@ -1274,6 +1275,12 @@ private struct MarketDetailView: View {
             }
             .alert("市场", isPresented: Binding(get: { notice != nil },
                                                 set: { if !$0 { notice = nil } })) {
+                if importedToLibrary {
+                    Button("开始聊天") {
+                        controller.newChat(title: String(item.title.prefix(40)))
+                        startChat()
+                    }
+                }
                 Button("好", role: .cancel) {}
             } message: { Text(notice ?? "") }
             .task { await loadPreview() }
@@ -1329,7 +1336,8 @@ private struct MarketDetailView: View {
         busy = true; error = nil
         Task {
             do { try await work() }
-            catch { self.error = error.localizedDescription }
+            catch let error as MarketError { self.error = error.localizedDescription }
+            catch { self.error = "操作失败，请检查网络后重试。\(error.localizedDescription)" }
             busy = false
         }
     }
@@ -1382,9 +1390,96 @@ private struct MarketDetailView: View {
         notice = "已注入所选会话。"
     }
 
-    private func injectNew() async throws {
-        let text = try await contextText()
-        controller.newChat(marketPrompt: "【\(item.title)】\n\(text)", title: String(item.title.prefix(40)))
+    private func rawContextText() async throws -> String {
+        let file = try await download()
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try MarketDocument.rawText(at: file)
+    }
+
+    /// 一键导入本地库：人设写进人设卡库并启用，世界书写进世界书库置顶启用；
+    /// 同名条目更新而非重复添加。返回中文成功提示；失败抛中文错误。
+    private func importToLibrary(rawText: String) throws -> String {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            throw MarketError.server("导入失败：内容为空，无法写入本地库。")
+        }
+        guard text.utf8.count <= 2_000_000 else {
+            throw MarketError.server("导入失败：内容超过 2 MB，无法写入本地库，可先保存到本地。")
+        }
+        let store = ContextLibraryStore.shared
+        var library = store.library
+        switch item.kind {
+        case .persona:
+            var persona = ContextJSON.persona(text) ?? PersonaProfile()
+            if persona.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                persona.name = String(item.title.prefix(120))
+            }
+            if persona.description.isEmpty { persona.description = item.displayIntro }
+            if persona.basic.isEmpty && persona.systemPrompt.isEmpty && persona.instruction.isEmpty {
+                persona.basic = text
+            }
+            if let index = library.personas.firstIndex(where: { $0.name == persona.name }) {
+                persona.id = library.personas[index].id
+                library.personas[index] = persona
+            } else {
+                library.personas.append(persona)
+            }
+            library.selectedPersonaID = persona.id
+            store.replace(library)
+            guard store.library.personas.contains(where: { $0.id == persona.id }),
+                  store.library.selectedPersonaID == persona.id else {
+                throw MarketError.server("导入失败：人设库写入未生效，请重试。")
+            }
+            return "已导入到人设库并启用「\(persona.name)」，可在聊天页人设里查看或停用。"
+        case .worldbook:
+            let parsed = text.hasPrefix("{")
+                ? ContextJSON.world(text, fallback: item.title)
+                : (item.title, text)
+            var book = WorldBook(name: String(parsed.0.prefix(120)),
+                                 description: item.displayIntro,
+                                 content: parsed.1, enabled: true)
+            if book.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw MarketError.server("导入失败：世界书正文为空，无法写入本地库。")
+            }
+            if let index = library.worldBooks.firstIndex(where: { $0.name == book.name }) {
+                book.id = library.worldBooks[index].id
+                library.worldBooks.remove(at: index)
+            }
+            // 置顶保证在世界书注入条数上限内生效。
+            library.worldBooks.insert(book, at: 0)
+            store.replace(library)
+            guard store.library.worldBooks.first?.id == book.id else {
+                throw MarketError.server("导入失败：世界书库写入未生效，请重试。")
+            }
+            return "已导入到世界书库并启用「\(book.name)」，可在聊天页世界书里查看或停用。"
+        case .other:
+            throw MarketError.server("该类型暂不能导入到人设/世界书库，可保存到本地或注入会话。")
+        }
+    }
+
+    private func importOnly() async throws {
+        notice = try importToLibrary(rawText: try await rawContextText())
+        importedToLibrary = true
+    }
+
+    /// 人设/世界书先入库启用再开新会话（发送时由本地库注入，不重复塞 marketPrompt）；
+    /// 其他类型保持原注入新会话行为。
+    private func importAndChat() async throws {
+        guard !controller.isGenerating && !controller.isImporting else {
+            throw MarketError.server("请先停止生成或等待导入完成，再开始聊天。")
+        }
+        if item.kind == .other {
+            let text = try await contextText()
+            controller.newChat(marketPrompt: "【\(item.title)】\n\(text)",
+                               title: String(item.title.prefix(40)))
+        } else {
+            _ = try importToLibrary(rawText: try await rawContextText())
+            controller.newChat(title: String(item.title.prefix(40)))
+        }
+        startChat()
+    }
+
+    private func startChat() {
         // tab 内嵌时切回会话页；sheet 时关闭市场。
         if let onOpenChat { dismiss(); onOpenChat() } else { onDismissAll() }
     }

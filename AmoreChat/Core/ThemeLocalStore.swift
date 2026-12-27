@@ -7,6 +7,8 @@ struct ThemeLocalState: Codable, Sendable {
     var favorites: [ThemeSummary] = []
     var personaApplied: [String: ThemeJSONValue]? = nil
     var personaDrafts: [String: ThemeJSONValue]? = nil
+    /// 用户在「外观」里选了系统/深色：不再自动套默认粉色主题。
+    var nativeAppearance: Bool? = nil
 }
 
 struct ThemeDownloadRecord: Codable, Sendable {

@@ -19,12 +19,12 @@ struct OperitThemePreview: View {
                 .padding(9).background { if customBar { ThemeComposerAppearance.color(c.navigation?.bg, .clear) } }
             HStack(alignment: .top) {
                 Spacer(minLength: 30)
-                UserMessageBubble(source: "你好！这是用户消息。", maximumWidth: 250, bubble: c.userBubble, operit: c.operit)
+                UserMessageBubble(source: "你好！这是用户消息。", maximumWidth: 250, bubble: c.userBubble, operit: c.operit, showsThemeMotif: false)
                 if let o = c.operit, o.messageShowsAvatar(user: true) { OperitAvatar(values: o, user: true) }
             }
             HStack(alignment: .top) {
                 if let o = c.operit, o.messageShowsAvatar(user: false) { OperitAvatar(values: o, user: false) }
-                RichTextView(source: "这是 AI 回复，字体、气泡和背景会实时合成。", isPlainText: false, assistantBubble: c.assistantBubble, operit: c.operit)
+                RichTextView(source: "这是 AI 回复，字体、气泡和背景会实时合成。", isPlainText: false, assistantBubble: c.assistantBubble, operit: c.operit, showsThemeMotif: false)
             }
             Group {
                 switch presentation.layout {

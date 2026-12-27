@@ -208,6 +208,8 @@ struct ThemedMessageBubbleStyle: ViewModifier {
     let bubble: ThemeConfig.Bubble?
     let isUser: Bool
     var operit: OperitThemeValues? = nil
+    /// 主题编辑/预览传 false：挂件只属于当前激活主题，不串到预览主题。
+    var showsMotif = true
 
     func body(content: Content) -> some View {
         let radius = CGFloat(ThemeProtocol.clamped(bubble?.radius, 0...64,
@@ -249,6 +251,13 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                         .strokeBorder(ThemeColor.parse(bubble?.borderColor, fallback: .clear),
                                       lineWidth: CGFloat(ThemeProtocol.clamped(bubble?.borderWidth, 0...8, fallback: 0)))
                         .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: isUser ? .topTrailing : .topLeading) {
+                // 气泡角小挂件：压在边框角上、向外偏 7pt，不挡气泡内文字。
+                if showsMotif && AmoreThemed.isActive && hasBubbleFill {
+                    AmoreThemeMotif(size: 16)
+                        .offset(x: isUser ? 7 : -7, y: -7)
                 }
             }
             // 无气泡底色时保留原行为（阴影来自内容本身）；有底色时形状层已带阴影。

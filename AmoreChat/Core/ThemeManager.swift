@@ -192,7 +192,7 @@ final class ThemeManager {
             // 无已选主题（含旧版重置留下的 opt-out 标记）一律套用默认主题
             // 「蜜桃云朵 · 粉蓝梦境」；用户切走的主题在 applied 里，不走这里。
             UserDefaults.standard.removeObject(forKey: "standalone.theme.pinkDefaultOptOut")
-            if let (pink, pinkDoc) = preset(Self.defaultThemeID) {
+            if localState.nativeAppearance != true, let (pink, pinkDoc) = preset(Self.defaultThemeID) {
                 config = pink.resolvingOperit(); sourceDocument = pinkDoc
                 appliedThemeId = Self.defaultThemeID; appliedThemeName = Self.defaultThemeName
             } else {
@@ -211,6 +211,7 @@ final class ThemeManager {
 
     private func persist() {
         localState.applied = sourceDocument
+        if sourceDocument != nil { localState.nativeAppearance = nil }
         do { try store.save(localState, account: accountID) }
         catch { report(error) }
     }
@@ -392,6 +393,18 @@ final class ThemeManager {
         persist()
     }
 
+    /// 默认粉色主题强制浅色；用户改选系统/深色时卸下它，重启后也保持。
+    /// 其他主题不受影响；主题中心里重新应用或恢复默认即可换回。
+    func useNativeAppearance() {
+        guard baseConfig.themeCategory == Self.defaultThemeCode else { return }
+        previewing = false; automatic = false; localOnly = true; revision &+= 1
+        config = .default; sourceDocument = nil
+        appliedThemeId = nil; appliedThemeName = nil
+        localState.applied = nil; localState.nativeAppearance = true
+        do { try store.save(localState, account: accountID) }
+        catch { report(error) }
+    }
+
     func saveDraft(_ document: ThemeJSONValue?) { persistDraft(document) }
     func saveImageLocally(_ data: Data) throws -> String { try store.saveImage(data) }
     func localImageData(_ raw: String) -> Data? { try? store.imageData(raw) }
@@ -487,7 +500,7 @@ final class ThemeManager {
             raw["themeName"] = .string("Operit 本机主题")
         }
         guard let (value, safe) = ThemeProtocol.decode(.object(raw)), Self.localImagesExist(in: safe, store: store) else { return false }
-        var next = localState; next.applied = safe; next.draft = nil
+        var next = localState; next.applied = safe; next.draft = nil; next.nativeAppearance = nil
         do { try store.save(next, account: accountID) }
         catch { report(error); return false }
         localState = next

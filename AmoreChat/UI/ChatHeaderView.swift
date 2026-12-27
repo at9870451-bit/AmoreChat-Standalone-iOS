@@ -10,7 +10,6 @@ struct ChatHeaderView: View {
     let onModels: () -> Void
     let onPersona: () -> Void
     let onWorldBook: () -> Void
-    let onMarket: () -> Void
     var themeConfig: ThemeConfig? = nil
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 16
 
@@ -85,8 +84,6 @@ struct ChatHeaderView: View {
                         .buttonStyle(ChatHeaderBareButtonStyle())
                     Button { onWorldBook() } label: { Label("世界书", systemImage: "book.closed") }
                         .buttonStyle(ChatHeaderBareButtonStyle())
-                    Button { onMarket() } label: { Label("市场", systemImage: "books.vertical") }
-                        .buttonStyle(ChatHeaderBareButtonStyle())
                 } label: {
                     Image(systemName: "plus.message")
                         .font(.system(size: 20))
@@ -95,7 +92,7 @@ struct ChatHeaderView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .buttonStyle(ChatHeaderBareButtonStyle())
-                .accessibilityLabel("新建对话、人设、世界书或市场")
+                .accessibilityLabel("新建对话、人设或世界书")
                 .accessibilityIdentifier("root.chat.new")
             }
             .buttonStyle(ChatHeaderBareButtonStyle())

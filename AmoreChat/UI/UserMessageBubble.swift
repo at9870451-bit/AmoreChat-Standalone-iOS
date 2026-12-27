@@ -4,13 +4,15 @@ import SwiftUI
 /// width (with its leading gutter); Text wraps within it instead of claiming it.
 struct UserMessageBubble: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.maximumWidth == rhs.maximumWidth && lhs.bubble == rhs.bubble && lhs.operit == rhs.operit
+        lhs.source == rhs.source && lhs.maximumWidth == rhs.maximumWidth && lhs.bubble == rhs.bubble && lhs.operit == rhs.operit && lhs.themeVersion == rhs.themeVersion
     }
 
     let source: String
     let maximumWidth: CGFloat
     var bubble: ThemeConfig.Bubble? = nil
     var operit: OperitThemeValues? = nil
+    var themeVersion: Int = 0
+    var showsThemeMotif = true
     @State private var paging = UserMessageBubblePaging()
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16.5
     private var theme: ThemeConfig.Bubble? { bubble }
@@ -52,6 +54,11 @@ struct UserMessageBubble: View, Equatable {
                     if ThemeProtocol.validColor(theme?.borderColor) {
                         shape.strokeBorder(ThemeComposerAppearance.color(theme?.borderColor, .clear),
                                            lineWidth: CGFloat(ThemeProtocol.clamped(theme?.borderWidth, 0...8, fallback: 0)))
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if showsThemeMotif && AmoreThemed.isActive {
+                        AmoreThemeMotif(size: 16).offset(x: 7, y: -7)
                     }
                 }
                 .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))

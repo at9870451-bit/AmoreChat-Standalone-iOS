@@ -8,7 +8,7 @@ struct RichTextView: View, Equatable {
         lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
-            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor && lhs.operit == rhs.operit
+            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor && lhs.operit == rhs.operit && lhs.themeVersion == rhs.themeVersion
     }
     let source: String
     var isReasoning = false
@@ -17,6 +17,8 @@ struct RichTextView: View, Equatable {
     var assistantBubble: ThemeConfig.Bubble? = nil
     var bubbleTextColor: Color? = nil
     var operit: OperitThemeValues? = nil
+    var themeVersion: Int = 0
+    var showsThemeMotif = true
     // At most one page is laid out, even after repeatedly browsing a huge message.
     @State private var pageOffset = 0
     @State private var followsStream = true
@@ -40,7 +42,7 @@ struct RichTextView: View, Equatable {
                 messageBody(visibleText)
             } else {
                 messageBody(visibleText)
-                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false, operit: operit))
+                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false, operit: operit, showsMotif: showsThemeMotif))
                     .accessibilityIdentifier("message.assistant.content")
             }
             if page.hasLater {

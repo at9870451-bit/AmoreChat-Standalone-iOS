@@ -174,36 +174,22 @@ private struct DrawerPanel<Content: View>: View {
     }
 }
 
-/// tab 栏抽屉裁剪叶子：mask/遮罩随 progress 动，tab 栏内容不重算。
+/// tab 栏抽屉叶子：抽屉打开/拖动时整栏淡出，不再用 mask 把胶囊切成半截
+/// （右侧露出切边即源于此）；内容本身被 Frozen 冻结，只动 opacity。
 private struct TabBarDrawerChrome<Content: View>: View {
     let drawer: DrawerModel
     let drawerWidth: CGFloat
-    let canvasWidth: CGFloat
-    /// tab 胶囊左缘距屏左的距离（居中窄胶囊后不再是固定 16）。
-    var leadingInset: CGFloat = 16
     let content: Content
-    init(drawer: DrawerModel, drawerWidth: CGFloat, canvasWidth: CGFloat,
-         leadingInset: CGFloat = 16,
+    init(drawer: DrawerModel, drawerWidth: CGFloat,
          @ViewBuilder content: () -> Content) {
         self.drawer = drawer
         self.drawerWidth = drawerWidth
-        self.canvasWidth = canvasWidth
-        self.leadingInset = leadingInset
         self.content = content()
     }
     var body: some View {
         let progress = drawer.progress(width: drawerWidth)
-        let covered = max(0, drawerWidth * progress - leadingInset)
         content
-            .overlay {
-                Capsule().fill(Color.black.opacity(0.32 * progress))
-                    .allowsHitTesting(false)
-            }
-            .mask(alignment: .leading) {
-                Rectangle()
-                    .frame(width: max(0, canvasWidth - leadingInset * 2 + 24), height: 76)
-                    .offset(x: covered - 12)
-            }
+            .opacity(1 - progress)
             .allowsHitTesting(progress < 0.001)
             .accessibilityHidden(progress > 0.001)
     }
@@ -222,7 +208,6 @@ struct RootView: View {
     @State private var settingsOpen = false
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
-    @State private var marketOpen = false
     @State private var personaOpen = false
     @State private var worldBookOpen = false
     @State private var historyJump: HistoryJump?
@@ -272,11 +257,12 @@ struct RootView: View {
                     if visitedMarket {
                         // 隐藏时冻结：流式/输入/抽屉引起的 Root 重算不连带市场页 body；
                         // 切回时 key 变化刷新一次，内部观察仍可自行更新。
-                        Frozen(key: "market|\(selectedTab == .market)|\(selectedTab == .market ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                        Frozen(key: "market|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .market)|\(selectedTab == .market ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
                             MarketView(controller: controller, embedded: true,
                                        onOpenChat: { selectTab(.chat) })
                                 .amoreThemedSheet()
                                 .padding(.top, topInset)
+                                .background { statusStripFill }
                                 .safeAreaInset(edge: .bottom) {
                                     Color.clear.frame(height: tabBarReserve + rawBottomInset)
                                 }
@@ -287,12 +273,13 @@ struct RootView: View {
                             .accessibilityHidden(selectedTab != .market)
                     }
                     if visitedSettings {
-                        Frozen(key: "settings|\(selectedTab == .settings)|\(selectedTab == .settings ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                        Frozen(key: "settings|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .settings)|\(selectedTab == .settings ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
                             NavigationStack {
                                 SettingsView(controller: controller, embedded: true)
                             }
                             .amoreThemedSheet()
                             .padding(.top, topInset)
+                            .background { statusStripFill }
                             .safeAreaInset(edge: .bottom) {
                                 Color.clear.frame(height: tabBarReserve + rawBottomInset)
                             }
@@ -305,20 +292,17 @@ struct RootView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if !keyboardVisible {
-                        // 覆盖式抽屉盖住 tab 栏左段：用 mask 按抽屉右缘裁掉被盖部分、
-                        // 露出段叠同浓度遮罩，tab 栏本身不移位、不消失、不被切出屏。
-                        // mask 只动 offset（transform），不触发 tab 栏重排。
-                        // 窄胶囊居中：宽约 60% 屏宽，左右留白更宽、视觉不挤。
-                        let tabWidth = canvasGeometry.size.width * 0.6
+                        // 抽屉打开时 tab 栏整栏淡出（见 TabBarDrawerChrome），不切边。
+                        // 窄胶囊居中：宽约 60% 屏宽并封顶 360，横屏不拉成长条。
+                        let tabWidth = min(360, max(220, canvasGeometry.size.width * 0.6))
                         TabBarDrawerChrome(drawer: drawer,
-                                           drawerWidth: drawerWidth(for: canvasGeometry.size.width),
-                                           canvasWidth: canvasGeometry.size.width,
-                                           leadingInset: (canvasGeometry.size.width - tabWidth) / 2) {
+                                           drawerWidth: drawerWidth(for: canvasGeometry.size.width)) {
                             Frozen(key: "tabbar|\(selectedTab)|\(ThemeManager.shared.activeCategory ?? "-")") { tabBar }
                                 .equatable()
                         }
                             .frame(width: tabWidth)
                             .padding(.bottom, rawBottomInset + 8)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
             }
@@ -328,13 +312,18 @@ struct RootView: View {
         }
     }
 
+    /// 市场/设置页整体下移了状态栏高度，这里补上那条没有背景的区域。
+    private var statusStripFill: some View {
+        (AmoreThemed.palette?.gradient.first ?? ChatTheme.canvas).ignoresSafeArea()
+    }
+
     var body: some View {
         canvas
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            withAnimation(keyboardAnimation(note)) { keyboardVisible = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+            withAnimation(keyboardAnimation(note)) { keyboardVisible = false }
         }
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
@@ -415,9 +404,6 @@ struct RootView: View {
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
-        .onChange(of: marketOpen) { _, open in
-            if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
-        }
         .onChange(of: modelSettingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
@@ -428,9 +414,6 @@ struct RootView: View {
         }
         .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
         .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
-        .sheet(isPresented: $marketOpen) {
-            MarketView(controller: controller).amoreThemedSheet()
-        }
         .sheet(isPresented: $settingsOpen) {
             NavigationStack { SettingsView(controller: controller) }.amoreThemedSheet()
         }
@@ -459,6 +442,14 @@ struct RootView: View {
 
     private func drawerWidth(for width: CGFloat) -> CGFloat { min(340, width * 0.783) }
 
+    /// 用系统键盘动画时长/曲线过渡 tab 占位与输入栏位置，背景不跳。
+    private func keyboardAnimation(_ note: Notification) -> Animation? {
+        guard !reduceMotion,
+              let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
+              duration > 0 else { return nil }
+        return .easeOut(duration: duration)
+    }
+
     /// 覆盖式抽屉：聊天页原地不动、完整可见（输入栏/tab 不移位不被切），
     /// 抽屉从左侧滑入盖在上层，右侧露出段叠遮罩、点遮罩关闭。
     /// 旧实现把聊天卡右移整个抽屉宽（约 78% 屏宽）却只纵向缩放，右侧必然出屏；
@@ -471,7 +462,7 @@ struct RootView: View {
         // 只读布尔：拖动 translation 在 DrawerModel 内，Root 不随每帧重算。
         let exposed = drawer.isOpen || drawer.isDragging
         let panEnabled = selectedTab == .chat && !settingsOpen && !modelSettingsOpen && !historySearchOpen
-            && !marketOpen && !personaOpen && !worldBookOpen && scenePhase == .active
+            && !personaOpen && !worldBookOpen && scenePhase == .active
         return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 if !ThemeManager.shared.chatHeaderOverlayMode { header }
@@ -495,7 +486,7 @@ struct RootView: View {
                     ProgressView("正在读取会话…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Frozen(key: "transcript|\(ThemeManager.shared.configVersion)|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
+                    Frozen(key: "transcript|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
                         TranscriptView(controller: controller,
                                        onReadAloud: { text in
                             guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
@@ -507,7 +498,7 @@ struct RootView: View {
                     }
                     .equatable()
                 }
-                Frozen(key: "composer|\(ThemeManager.shared.configVersion)|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
+                Frozen(key: "composer|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
                     ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
                                  onInputFocus: { forceBottomSignal &+= 1 },
                                  onSpeechStart: beginSpeech, onSpeechStop: finishSpeech,
@@ -524,7 +515,7 @@ struct RootView: View {
             .padding(.top, topInset)
             .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
-                Frozen(key: "chatbg|\(ThemeManager.shared.configVersion)") {
+                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)") {
                     ZStack {
                         ThemeCanvas()
                         ThemeAmbientOverlay()
@@ -563,7 +554,7 @@ struct RootView: View {
             // 抽屉常驻（关时移出屏外），首次打开不重建列表；只动画 offset。
             // 底 inset 只留 home indicator：tab 栏在抽屉下方被盖住，页脚不再悬空。
             DrawerPanel(drawer: drawer, width: sidebarWidth) {
-                Frozen(key: "sidebar|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
+                Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
                     SidebarView(controller: controller,
                                 topSafeAreaInset: topInset,
                                 bottomSafeAreaInset: rawBottomInset,
@@ -734,13 +725,12 @@ struct RootView: View {
     }
 
     private var header: some View {
-        Frozen(key: "header|\(readerMuted)|\(ThemeManager.shared.configVersion)") {
+        Frozen(key: "header|\(ThemeManager.shared.activeCategory ?? "-")|\(readerMuted)|\(ThemeManager.shared.configVersion)") {
         ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
                        onSidebar: { setSidebar(!drawer.isOpen) },
                        onModels: { modelSettingsOpen = true },
                        onPersona: { personaOpen = true },
-                       onWorldBook: { worldBookOpen = true },
-                       onMarket: { marketOpen = true })
+                       onWorldBook: { worldBookOpen = true })
         }
         .equatable()
     }

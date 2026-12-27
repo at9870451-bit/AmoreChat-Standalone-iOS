@@ -107,79 +107,24 @@ struct TranscriptView: View {
                 }
 
                 if storedMessages.isEmpty {
-                    VStack(spacing: 22) {
-                        if AmorePink.isActive {
-                            // 固定宽高容器，贴纸 offset 全部收进容器内完整显示，不靠溢出摆放。
-                            ZStack {
-                                AmoreSticker(name: "amore_girl_cloud", width: 232).equatable()
-                                    .offset(y: 20)
-                                AmoreSticker(name: "amore_bow_big", width: 76).equatable()
-                                    .offset(x: -108, y: -78)
-                                AmoreSticker(name: "amore_cat_face", width: 54).equatable()
-                                    .offset(x: 112, y: -72)
-                                AmoreSticker(name: "amore_strawberry", width: 42).equatable()
-                                    .offset(x: -124, y: 14)
-                                AmoreSticker(name: "amore_heart_blue", width: 28).equatable()
-                                    .offset(x: 66, y: -98)
-                                AmoreSticker(name: "amore_butterfly_pink", width: 36).equatable()
-                                    .offset(x: 126, y: 30)
-                                AmoreSticker(name: "amore_bow_blue", width: 36).equatable()
-                                    .offset(x: 120, y: -26)
-                                AmoreSticker(name: "amore_paw_chat", width: 30).equatable()
-                                    .offset(x: -120, y: -58)
-                            }
-                            .frame(width: 320, height: 248)
-                        } else if AmoreYujie.isActive {
-                            // 御姐主图 + 玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，全部收进容器。
-                            ZStack {
-                                AmoreSticker(name: "yujie_woman", width: 196).equatable()
-                                    .offset(y: 16)
-                                AmoreSticker(name: "yujie_crown", width: 66).equatable()
-                                    .offset(x: -104, y: -84)
-                                AmoreSticker(name: "yujie_rose", width: 52).equatable()
-                                    .offset(x: 112, y: -70)
-                                AmoreSticker(name: "yujie_cat", width: 50).equatable()
-                                    .offset(x: -122, y: 22)
-                                AmoreSticker(name: "yujie_lipstick", width: 40).equatable()
-                                    .offset(x: 124, y: 30)
-                                AmoreSticker(name: "yujie_pearl", width: 36).equatable()
-                                    .offset(x: 76, y: -102)
-                                AmoreSticker(name: "yujie_bow", width: 48).equatable()
-                                    .offset(x: -76, y: -104)
-                            }
-                            .frame(width: 320, height: 264)
-                        } else if let hero = AmoreThemed.heroImage {
-                            // 新增主题聊天空状态主图。
-                            AmoreSticker(name: hero, width: 220).equatable()
-                                .frame(width: 320, height: 264)
-                        } else {
-                            WhaleMark(size: 34)
+                    // 空状态可滚动且按可用宽高缩放：键盘弹起/横屏时主图与问候
+                    // 不再溢出压住顶栏、输入栏或彼此重叠。
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 18) {
+                            emptyHero
+                            Text("你好，有什么我能帮你的吗？")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 24)
+                                .accessibilityIdentifier("home.welcome")
                         }
-                        Text("你好，有什么我能帮你的吗？")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("home.welcome")
-                        if AmorePink.isActive {
-                            HStack(spacing: 2) {
-                                AmoreSticker(name: "amore_bow_pink", width: 40).equatable()
-                                AmoreSticker(name: "amore_strawberry_input", width: 26).equatable()
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 24)
-                        } else if AmoreYujie.isActive {
-                            HStack(spacing: 2) {
-                                AmoreSticker(name: "yujie_rose", width: 30).equatable()
-                                AmoreSticker(name: "yujie_pearl", width: 24).equatable()
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 24)
-                        }
+                        .frame(maxWidth: .infinity, minHeight: max(0, viewport.size.height - 24))
+                        .padding(.vertical, 12)
                     }
-                    .padding(.horizontal, 23)
-                    .allowsHitTesting(false)
-                    // The full-height welcome is an overlay, never a row whose old
-                    // height can survive the first send in a lazy scroll estimate.
+                    .scrollDismissesKeyboard(.interactively)
+                    .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -238,6 +183,59 @@ struct TranscriptView: View {
         .environment(feedback)
         .fullScreenCover(item: $openedMiniApp) { launch in
             MiniAppView(launch: launch, controller: controller)
+        }
+    }
+
+    /// 空状态主图区：主图只出现在这里（中央）与设置横幅；小贴纸少量环绕、
+    /// 全部收进固定容器并按视口缩放，不挡问候文字。
+    @ViewBuilder private var emptyHero: some View {
+        if AmorePink.isActive {
+            ZStack {
+                AmoreSticker(name: "amore_girl_cloud", width: 220, maxHeight: 170).equatable()
+                    .offset(y: 14)
+                AmoreSticker(name: "amore_bow_big", width: 56).equatable()
+                    .offset(x: -104, y: -66)
+                AmoreSticker(name: "amore_cat_face", width: 40).equatable()
+                    .offset(x: 108, y: -60)
+                AmoreSticker(name: "amore_strawberry", width: 32).equatable()
+                    .offset(x: -120, y: 16)
+                AmoreSticker(name: "amore_heart_blue", width: 22).equatable()
+                    .offset(x: 62, y: -86)
+                AmoreSticker(name: "amore_butterfly_pink", width: 28).equatable()
+                    .offset(x: 122, y: 28)
+                AmoreSticker(name: "amore_bow_blue", width: 28).equatable()
+                    .offset(x: 116, y: -20)
+                AmoreSticker(name: "amore_paw_chat", width: 24).equatable()
+                    .offset(x: -116, y: -48)
+            }
+            .frame(width: 320, height: 224)
+            .modifier(EmptyHeroScale(height: 224))
+        } else if AmoreYujie.isActive {
+            ZStack {
+                AmoreSticker(name: "yujie_woman", width: 180, maxHeight: 216).equatable()
+                    .offset(y: 10)
+                AmoreSticker(name: "yujie_crown", width: 48).equatable()
+                    .offset(x: -100, y: -76)
+                AmoreSticker(name: "yujie_rose", width: 40).equatable()
+                    .offset(x: 108, y: -62)
+                AmoreSticker(name: "yujie_cat", width: 38).equatable()
+                    .offset(x: -118, y: 24)
+                AmoreSticker(name: "yujie_lipstick", width: 30).equatable()
+                    .offset(x: 120, y: 30)
+                AmoreSticker(name: "yujie_pearl", width: 28).equatable()
+                    .offset(x: 72, y: -92)
+                AmoreSticker(name: "yujie_bow", width: 36).equatable()
+                    .offset(x: -72, y: -94)
+            }
+            .frame(width: 320, height: 244)
+            .modifier(EmptyHeroScale(height: 244))
+        } else if let hero = AmoreThemed.heroImage {
+            // 主图限高 236：高宽比最高 1.61 的主题也不溢出压问候。
+            AmoreSticker(name: hero, width: 200, maxHeight: 236).equatable()
+                .frame(width: 320, height: 248)
+                .modifier(EmptyHeroScale(height: 248))
+        } else {
+            WhaleMark(size: 34)
         }
     }
 
@@ -315,6 +313,7 @@ private struct MessageHost: View {
                    canReexecute: message.role == .user && controller.messageActionsAvailable
                        && (message.content.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
                            || !message.attachments.isEmpty), transcriptWidth: transcriptWidth,
+                   themeVersion: ThemeManager.shared.configVersion,
                    operit: ThemeManager.shared.config.operit,
                    onOpenMiniApp: onOpenMiniApp)
             .equatable()
@@ -328,6 +327,7 @@ private struct MessageRow: View, Equatable {
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
             && lhs.transcriptWidth == rhs.transcriptWidth && lhs.operit == rhs.operit
+            && lhs.themeVersion == rhs.themeVersion
     }
     let message: ChatMessage
     let onReadAloud: (String) -> Void
@@ -344,6 +344,8 @@ private struct MessageRow: View, Equatable {
     let canEdit: Bool
     let canReexecute: Bool
     let transcriptWidth: CGFloat
+    /// 切主题必须刷新气泡色/形状/挂件：旧 equatable 不含主题，旧气泡会串到新主题。
+    var themeVersion: Int = 0
     var operit: OperitThemeValues? = nil
     let onOpenMiniApp: (MiniAppLaunch) -> Void
     @State private var showDeleteConfirm = false
@@ -403,14 +405,18 @@ private struct MessageRow: View, Equatable {
                         if isUser {
                             UserMessageBubble(source: message.content,
                                 maximumWidth: min(bodyColumnWidth, transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78))),
-                                bubble: userBubble, operit: operit)
+                                bubble: userBubble, operit: operit, themeVersion: themeVersion)
                                 .equatable()
                         } else if shownContent.isEmpty {
                             EmptyView()
                         } else {
                             RichTextView(source: shownContent, isStreaming: message.status == .streaming,
-                                         assistantBubble: assistantBubble, operit: operit)
+                                         assistantBubble: assistantBubble, operit: operit, themeVersion: themeVersion)
                                 .equatable()
+                                .overlay(alignment: .topLeading) {
+                                    // 主题气泡挂件：贴在左上角外侧，不挡文字和按钮。
+                                    if AmoreThemed.isActive { AmoreThemeMotif(size: 16).offset(x: -10, y: -10) }
+                                }
                         }
                     }
                 } else if message.status == .streaming && !MessageThinkingPresentation(
@@ -648,5 +654,24 @@ private struct LatestJumpButton: View {
             .accessibilityIdentifier("transcript.latest")
             .padding(18)
         }
+    }
+}
+
+/// 空状态主图容器按可用宽度等比缩放（窄屏不切边）；布局高度同步缩放，
+/// 避免 scaleEffect 只缩视觉、布局仍占原高造成空白或与问候重叠。
+private struct EmptyHeroScale: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        Color.clear
+            .aspectRatio(320 / height, contentMode: .fit)
+            .frame(maxWidth: 320)
+            .overlay {
+                GeometryReader { proxy in
+                    let scale = min(1, max(0.6, proxy.size.width / 320))
+                    content
+                        .scaleEffect(scale)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                }
+            }
     }
 }

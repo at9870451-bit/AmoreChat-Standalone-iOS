@@ -34,7 +34,7 @@ final class HeaderTransparencyTests: XCTestCase {
                 }
                 if measurement.showHeader {
                     ChatHeaderView(controller: controller, reader: reader, readerMuted: .constant(true),
-                                   onSidebar: {}, onModels: {}, onPersona: {}, onWorldBook: {}, onMarket: {},
+                                   onSidebar: {}, onModels: {}, onPersona: {}, onWorldBook: {},
                                    themeConfig: config)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("header.canvas")) } action: { measurement.header = $0 }
                         .padding(.top, 60)

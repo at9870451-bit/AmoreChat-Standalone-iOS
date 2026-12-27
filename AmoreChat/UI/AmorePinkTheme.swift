@@ -52,9 +52,14 @@ enum AmoreBackgroundImageCache {
 struct AmoreBackgroundRaster<Content: View>: View {
     let theme: String
     @ViewBuilder let content: () -> Content
+    /// 同一宽度下出现过的最大尺寸：键盘弹起时只裁掉底部，壁纸不跟着压缩、重绘。
+    @State private var full: CGSize = .zero
     var body: some View {
         GeometryReader { geometry in
-            let size = geometry.size
+            let visible = geometry.size
+            let size = CGSize(width: visible.width,
+                              height: full.width == visible.width ? max(full.height, visible.height) : visible.height)
+            Group {
             if size.width > 1, size.height > 1,
                let image = AmoreBackgroundImageCache.image(theme: theme, size: size, content: content) {
                 Image(uiImage: image)
@@ -62,6 +67,13 @@ struct AmoreBackgroundRaster<Content: View>: View {
                     .frame(width: size.width, height: size.height)
             } else {
                 content()
+            }
+            }
+            .frame(width: visible.width, height: visible.height, alignment: .top)
+            .clipped()
+            .onChange(of: visible, initial: true) { _, new in
+                full = CGSize(width: new.width,
+                              height: full.width == new.width ? max(full.height, new.height) : new.height)
             }
         }
         .ignoresSafeArea()
@@ -202,9 +214,14 @@ extension View {
 
 /// 贴纸素材（Assets.xcassets 里的 amore_* 透明底原图，禁止 emoji 冒充）。
 struct AmoreSticker: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.name == rhs.name && lhs.width == rhs.width }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name == rhs.name && lhs.width == rhs.width && lhs.maxHeight == rhs.maxHeight
+    }
     let name: String
     var width: CGFloat
+    /// 主图限高：各主题主图高宽比 0.66–1.61，只定宽会让高图溢出容器压住文字/按钮；
+    /// 给了 maxHeight 后在宽×高盒内 scaledToFit，完整显示不溢出。
+    var maxHeight: CGFloat? = nil
 
     /// 启动后后台预解码当前主题常用贴纸（按实际显示宽度降采样入缓存），
     /// 首帧/首次进设置页不再在主线程同步解大图。切主题后新贴纸仍走同步降采样一次。
@@ -213,22 +230,20 @@ struct AmoreSticker: View, Equatable {
         let items: [(String, CGFloat)] = AmoreThemed.palette.flatMap { palette -> [(String, CGFloat)]? in
             guard let hero = palette.heroImage,
                   !["amore-pink", "amore-yujie"].contains(palette.category) else { return nil }
-            return [(hero, 220), (hero, 120), (hero, 36)]
+            return [(hero, 200), (hero, 92)]
         } ?? (AmoreYujie.isActive
-            ? [("yujie_rose", 22), ("yujie_bow", 24), ("yujie_woman", 196),
-               ("yujie_crown", 66), ("yujie_cat", 50), ("yujie_woman", 104),
-               ("yujie_rose", 52), ("yujie_lipstick", 40), ("yujie_pearl", 36),
-               ("yujie_bow", 48), ("yujie_rose", 30), ("yujie_pearl", 24),
-               ("yujie_crown", 48), ("yujie_rose", 34), ("yujie_cat", 44)]
+            ? [("yujie_rose", 20), ("yujie_bow", 20), ("yujie_woman", 180),
+               ("yujie_crown", 48), ("yujie_cat", 38), ("yujie_woman", 92),
+               ("yujie_rose", 40), ("yujie_lipstick", 30), ("yujie_pearl", 28),
+               ("yujie_bow", 36), ("yujie_crown", 34), ("yujie_rose", 26),
+               ("yujie_pearl", 24)]
             : AmorePink.isActive
-            ? [("amore_bow_input", 28), ("amore_strawberry_input", 22),
-               ("amore_girl_cloud", 232), ("amore_bow_big", 76),
-               ("amore_cat_face", 54), ("amore_girl_settings", 130),
-               ("amore_strawberry", 42), ("amore_heart_blue", 28),
-               ("amore_butterfly_pink", 36), ("amore_bow_blue", 36),
-               ("amore_paw_chat", 30), ("amore_bow_pink", 40),
-               ("amore_strawberry_input", 26), ("amore_bow_pink", 54),
-               ("amore_bow_blue", 38), ("amore_cat_left", 52)]
+            ? [("amore_bow_input", 24), ("amore_strawberry_input", 20),
+               ("amore_girl_cloud", 220), ("amore_bow_big", 56),
+               ("amore_cat_face", 40), ("amore_girl_settings", 110),
+               ("amore_strawberry", 32), ("amore_heart_blue", 22),
+               ("amore_butterfly_pink", 28), ("amore_bow_blue", 28),
+               ("amore_paw_chat", 24), ("amore_bow_pink", 36)]
             : [])
         guard !items.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
@@ -243,9 +258,47 @@ struct AmoreSticker: View, Equatable {
                 Image(name).resizable().scaledToFit()
             }
         }
-        .frame(width: width)
+        .frame(width: width, height: maxHeight)
         .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+}
+
+/// 主题小挂件：输入栏角/气泡角/设置标题旁的小标识。
+/// 只用本主题符号+主题色，禁止再把主题主图缩小当小贴纸到处贴。
+struct AmoreThemeMotif: View {
+    var size: CGFloat = 22
+    var body: some View {
+        if let palette = AmoreThemed.palette {
+            Image(systemName: Self.symbol(for: palette.category))
+                .font(.system(size: size * 0.52, weight: .semibold))
+                .foregroundStyle(palette.accentText)
+                .frame(width: size, height: size)
+                .background(palette.card.opacity(0.96), in: Circle())
+                .overlay(Circle().strokeBorder(palette.dash.opacity(0.8), lineWidth: 1))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+    }
+
+    static func symbol(for category: String) -> String {
+        switch category {
+        case "amore-pink": return "heart.fill"
+        case "amore-yujie": return "crown.fill"
+        case "amore-shaonian": return "paperplane.fill"
+        case "amore-guofeng": return "tree.fill"
+        case "amore-cyber": return "bolt.fill"
+        case "amore-bazong": return "diamond.fill"
+        case "amore-xuezhang": return "sun.max.fill"
+        case "amore-gongzi": return "fan.fill"
+        case "amore-saibo": return "gamecontroller.fill"
+        case "amore-senxi": return "leaf.fill"
+        case "amore-knight": return "shield.fill"
+        case "amore-vampire": return "moon.stars.fill"
+        case "amore-doctor": return "cross.case.fill"
+        case "amore-esports": return "trophy.fill"
+        default: return "sparkles"
+        }
     }
 }
 
@@ -814,10 +867,9 @@ extension View {
         } else { self }
     }
 
-    @ViewBuilder
+    /// 单一分支：主题切换时不改变视图身份，整个界面的状态不会被重置。
     func amoreThemedTint() -> some View {
-        if let palette = AmoreThemed.palette { self.tint(palette.tint) }
-        else { self }
+        tint(AmoreThemed.palette?.tint)
     }
 }
 

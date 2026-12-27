@@ -213,23 +213,6 @@ struct ComposerView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .topLeading) {
-            // 小贴纸只压胶囊上沿角落，不挡输入文字。
-            if AmorePink.isActive {
-                AmoreSticker(name: "amore_bow_input", width: 28).equatable().offset(x: 6, y: -12)
-            } else if AmoreYujie.isActive {
-                AmoreSticker(name: "yujie_rose", width: 22).equatable().offset(x: 8, y: -10)
-            } else if let hero = AmoreThemed.heroImage {
-                AmoreSticker(name: hero, width: 36).equatable().offset(x: 6, y: -16)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if AmorePink.isActive {
-                AmoreSticker(name: "amore_strawberry_input", width: 22).equatable().offset(x: -6, y: -10)
-            } else if AmoreYujie.isActive {
-                AmoreSticker(name: "yujie_bow", width: 24).equatable().offset(x: -6, y: -11)
-            }
-        }
         .padding(.horizontal, presentation.horizontalInset)
         .padding(.bottom, presentation.bottomInset(appearance: appearance, safeArea: bottomSafeAreaInset))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }

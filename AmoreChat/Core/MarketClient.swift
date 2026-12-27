@@ -205,13 +205,19 @@ enum MarketDocument {
     /// Convert a downloaded public document into model context. The caller still owns the
     /// downloaded file and decides whether to keep it locally.
     static func text(at url: URL) throws -> String {
+        let value = try rawText(at: url)
+        return url.pathExtension.lowercased() == "json" ? ContextJSON.readable(value) : value
+    }
+
+    /// 原始文本（JSON 不转可读版）：导入人设/世界书库时保留结构供 ContextJSON 解析。
+    static func rawText(at url: URL) throws -> String {
         let ext = url.pathExtension.lowercased()
         switch ext {
         case "txt", "text", "md", "markdown", "json":
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard !data.isEmpty, let value = String(data: data, encoding: .utf8),
                   !value.contains("\0") else { throw MarketError.invalidResponse }
-            return ext == "json" ? ContextJSON.readable(value) : value
+            return value
         case "docx":
             return try OfficeDocumentText.docx(url)
         case "pdf":

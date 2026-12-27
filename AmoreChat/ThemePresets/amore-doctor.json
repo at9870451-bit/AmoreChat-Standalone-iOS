@@ -32,7 +32,7 @@
   "user_bubble": {
     "bg": "#CDEEE6",
     "fg": "#1E3A3A",
-    "radius": 22,
+    "radius": 20,
     "alpha": 0.96,
     "borderWidth": 1.2,
     "borderColor": "#8FD0C4",
@@ -42,7 +42,7 @@
   "assistant_bubble": {
     "bg": "#FCFEFD",
     "fg": "#1E3A3A",
-    "radius": 22,
+    "radius": 20,
     "alpha": 0.96,
     "borderWidth": 1.2,
     "borderColor": "#8FD0C4",

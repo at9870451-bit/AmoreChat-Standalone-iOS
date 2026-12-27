@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var page: SettingsPage?
     @State private var showVoice = false
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
+    @AppStorage(AmoreAmbientSettings.enabledKey) private var ambientParticles = true
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
     @AppStorage("standalone.appLanguage") private var language = "system"
     @AppStorage("standalone.fontScale") private var fontScale = 1.0
@@ -69,15 +70,8 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 20)
-            .overlay(alignment: .topLeading) {
-                if AmorePink.isActive {
-                    AmoreSticker(name: "amore_cat_left", width: 52).equatable()
-                        .offset(x: -10, y: 330)
-                } else if AmoreYujie.isActive {
-                    AmoreSticker(name: "yujie_cat", width: 44).equatable()
-                        .offset(x: -6, y: 330)
-                }
-            }
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
         }
         .background {
                 if AmoreThemed.isActive { AmoreThemedBackground() }
@@ -109,51 +103,56 @@ struct SettingsView: View {
     }
 
     private var header: some View {
-        HStack {
-            Spacer()
-            if AmorePink.isActive { AmoreSticker(name: "amore_bow_pink", width: 54).equatable() }
-            else if AmoreYujie.isActive { AmoreSticker(name: "yujie_crown", width: 48).equatable() }
-            Text("设置").font(AmoreThemed.isActive ? .system(size: 28, weight: .bold)
-                                                  : .headline.weight(.semibold))
-                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
-            if AmorePink.isActive { AmoreSticker(name: "amore_bow_blue", width: 38).equatable() }
-            else if AmoreYujie.isActive { AmoreSticker(name: "yujie_rose", width: 34).equatable() }
-            Spacer()
-            if !embedded {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 42, height: 42)
+        VStack(spacing: 4) {
+            HStack {
+                Spacer()
+                if AmorePink.isActive { AmoreSticker(name: "amore_bow_pink", width: 36).equatable() }
+                else if AmoreYujie.isActive { AmoreSticker(name: "yujie_crown", width: 34).equatable() }
+                else if AmoreThemed.isActive { AmoreThemeMotif(size: 26) }
+                Text("设置").font(AmoreThemed.isActive ? .system(size: 28, weight: .bold)
+                                                      : .headline.weight(.semibold))
                     .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
-                    .background(AmorePink.isActive ? Color.white
-                                : (AmoreThemed.isActive ? AmoreThemed.fieldBackground : ChatTheme.surface), in: Circle())
-                    .overlay(Circle().strokeBorder(
-                        AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
-                        style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
-                                           dash: AmoreThemed.isActive ? [7, 5] : [])))
-            }
-            .accessibilityLabel("关闭设置")
-            .accessibilityIdentifier("settings.close")
-            } else {
-                Color.clear.frame(width: 42, height: 42)
-            }
-        }
-        .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
-        .overlay(alignment: .bottomTrailing) {
-            if AmorePink.isActive {
-                AmoreSticker(name: "amore_girl_settings", width: 130).equatable()
-                    .offset(x: 6, y: 34)
-            } else if AmoreYujie.isActive {
-                // 设置横幅：御姐主图 + 珍珠小贴纸。
-                ZStack(alignment: .bottomLeading) {
-                    AmoreSticker(name: "yujie_woman", width: 104).equatable()
-                    AmoreSticker(name: "yujie_pearl", width: 34).equatable().offset(x: -16, y: 6)
+                    .lineLimit(1)
+                if AmorePink.isActive { AmoreSticker(name: "amore_bow_blue", width: 28).equatable() }
+                else if AmoreYujie.isActive { AmoreSticker(name: "yujie_rose", width: 26).equatable() }
+                Spacer()
+                if !embedded {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 42, height: 42)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                            .background(AmorePink.isActive ? Color.white
+                                        : (AmoreThemed.isActive ? AmoreThemed.fieldBackground : ChatTheme.surface), in: Circle())
+                            .overlay(Circle().strokeBorder(
+                                AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
+                                style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
+                                                   dash: AmoreThemed.isActive ? [7, 5] : [])))
+                    }
+                    .accessibilityLabel("关闭设置")
+                    .accessibilityIdentifier("settings.close")
+                } else {
+                    Color.clear.frame(width: 42, height: 42)
                 }
-                .offset(x: 6, y: 34)
-            } else if let hero = AmoreThemed.heroImage {
-                // 设置横幅：新增主题主图。
-                AmoreSticker(name: hero, width: 120).equatable()
-                    .offset(x: 6, y: 34)
+            }
+            .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
+            // 设置横幅：主图只出现在这里与聊天空状态，预留 104 高不压下方卡片。
+            if AmoreThemed.isActive {
+                HStack(alignment: .bottom) {
+                    Spacer(minLength: 0)
+                    if AmorePink.isActive {
+                        AmoreSticker(name: "amore_girl_settings", width: 110, maxHeight: 104).equatable()
+                    } else if AmoreYujie.isActive {
+                        ZStack(alignment: .bottomLeading) {
+                            AmoreSticker(name: "yujie_woman", width: 92, maxHeight: 104).equatable()
+                            AmoreSticker(name: "yujie_pearl", width: 24).equatable().offset(x: -14, y: 4)
+                        }
+                    } else if let hero = AmoreThemed.heroImage {
+                        AmoreSticker(name: hero, width: 92, maxHeight: 104).equatable()
+                    }
+                }
+                .frame(height: 104)
+                .allowsHitTesting(false)
             }
         }
         .padding(.top, 6)
@@ -210,11 +209,15 @@ struct SettingsView: View {
                 Image(systemName: symbol).font(.system(size: 20)).frame(width: 22)
             }
             Text(title).font(AmoreThemed.isActive ? .system(size: 17) : .body)
+                .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 4)
             if let value {
                 Text(value)
                     .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 150, alignment: .trailing)
             }
             Image(systemName: disclosure).font(.subheadline.weight(.semibold))
                 .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.muted)
@@ -231,6 +234,7 @@ struct SettingsView: View {
             ForEach([AppearanceMode.system, .dark, .light]) { mode in
                 Button {
                     appearance = mode.rawValue
+                    if mode != .light { ThemeManager.shared.useNativeAppearance() }
                 } label: {
                     if appearanceMode == mode { Label(mode.displayName, systemImage: "checkmark") }
                     else { Text(mode.displayName) }
@@ -305,6 +309,23 @@ struct SettingsView: View {
         case .personalization:
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    Toggle("主题动态背景", isOn: $ambientParticles)
+                        .tint(AmoreThemed.isActive ? AmoreThemed.tint : .green)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 53)
+                        .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface, in: Capsule())
+                        .overlay {
+                            if AmoreThemed.isActive {
+                                Capsule().strokeBorder(AmoreThemed.dash,
+                                    style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                            }
+                        }
+                        .accessibilityIdentifier("settings.ambientParticles")
+                    Text("聊天页按主题飘落/闪烁的轻量粒子；关闭后只保留静态背景。系统开启「减弱动态效果」时自动停。")
+                        .font(.footnote)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                        .padding(.horizontal, 16)
                     Toggle("思考内容自动折叠", isOn: $autoFoldReasoning)
                         .tint(AmoreThemed.isActive ? AmoreThemed.tint : .green)
                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
