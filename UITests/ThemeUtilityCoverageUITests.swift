@@ -17,10 +17,16 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         openFromSettings()
     }
     private func openFromSettings() {
-        let entry = app.buttons["settings.row.themes"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        for _ in 0..<5 { if entry.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(entry.isHittable); entry.tap()
+        if !app.buttons["theme.custom.new"].exists {
+            let entry = app.buttons["settings.row.themes"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 8))
+            for _ in 0..<5 { if entry.isHittable { break }; app.swipeUp() }
+            XCTAssertTrue(entry.isHittable); entry.tap()
+        }
+        let customNew = app.buttons["theme.custom.new"]
+        XCTAssertTrue(customNew.waitForExistence(timeout: 8))
+        for _ in 0..<8 { if customNew.isHittable { break }; app.swipeUp() }
+        customNew.tap()
         XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 8))
     }
     private func waitGone(_ item: XCUIElement) {
@@ -281,6 +287,8 @@ final class ThemeUtilityCoverageUITests: XCTestCase {
         XCTAssertEqual(try jsonString(try readDocument()), try jsonString(updated))
         app.buttons["operit.theme.close"].tap()
         alert.buttons.matching(identifier: "operit.theme.leave.discard").firstMatch.tap()
+        XCTAssertTrue(app.buttons["theme.center.close"].waitForExistence(timeout: 8))
+        app.buttons["theme.center.close"].tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
         openFromSettings()
         XCTAssertEqual(try jsonString(try readDocument()), try jsonString(original), "Discard must restore the applied document including removal of the new unknown object")

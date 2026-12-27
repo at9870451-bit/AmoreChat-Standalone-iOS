@@ -206,17 +206,56 @@ import UIKit
     }
 
     private func row(_ session: SidebarSnapshot.Item) -> some View {
-        let selected = controller.currentID == session.id
-        let title = session.title.isEmpty ? "新对话" : session.title
-        let height = max(44, rowHeight)
+        SidebarRowView(session: session,
+                       selected: controller.currentID == session.id,
+                       managing: managing,
+                       height: max(44, rowHeight),
+                       itemFontSize: itemFontSize,
+                       headerFontSize: headerFontSize,
+                       selectedBackground: selectedBackground,
+                       isImporting: controller.isImporting,
+                       canDelete: canDelete,
+                       onOpen: { item in
+                           controller.open(item.id)
+                           if !controller.isImporting, !controller.isGenerating,
+                              controller.currentID == item.id { onClose() }
+                       },
+                       onRename: { item in renameText = item.title; renameID = item.id },
+                       onPin: { item in controller.pin(item.id) },
+                       onDelete: { item in deletionID = item.id })
+            .equatable()
+    }
 
-        return HStack(spacing: 0) {
-            Button {
-                controller.open(session.id)
-                if !controller.isImporting, !controller.isGenerating, controller.currentID == session.id {
-                    onClose()
-                }
-            } label: {
+}
+
+
+/// 抽屉行 equatable：sessions 变化时未变行不重算 body，抽屉滑动/滚动只合成。
+private struct SidebarRowView: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session == rhs.session && lhs.selected == rhs.selected
+            && lhs.managing == rhs.managing && lhs.height == rhs.height
+            && lhs.itemFontSize == rhs.itemFontSize && lhs.headerFontSize == rhs.headerFontSize
+            && lhs.selectedBackground == rhs.selectedBackground
+            && lhs.isImporting == rhs.isImporting && lhs.canDelete == rhs.canDelete
+    }
+    let session: SidebarSnapshot.Item
+    let selected: Bool
+    let managing: Bool
+    let height: CGFloat
+    let itemFontSize: CGFloat
+    let headerFontSize: CGFloat
+    let selectedBackground: Color
+    let isImporting: Bool
+    let canDelete: Bool
+    let onOpen: (SidebarSnapshot.Item) -> Void
+    let onRename: (SidebarSnapshot.Item) -> Void
+    let onPin: (SidebarSnapshot.Item) -> Void
+    let onDelete: (SidebarSnapshot.Item) -> Void
+
+    var body: some View {
+        let title = session.title.isEmpty ? "新对话" : session.title
+        HStack(spacing: 0) {
+            Button { onOpen(session) } label: {
                 HStack(spacing: 8) {
                     if session.isPinned {
                         Image(systemName: "pin.fill")
@@ -237,13 +276,16 @@ import UIKit
             .buttonStyle(.plain)
             .accessibilityIdentifier("sidebar.session.\(session.id)")
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .contextMenu { sessionActions(session) }
+            .contextMenu { actions }
 
             if selected || managing {
-                Menu {
-                    sessionActions(session)
-                } label: {
-                    icon("ellipsis", minHeight: height)
+                Menu { actions } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16))
+                        .foregroundStyle(ChatTheme.muted)
+                        .frame(width: 44)
+                        .frame(minHeight: height)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("管理 \(title)")
@@ -253,20 +295,13 @@ import UIKit
         .background(selected ? selectedBackground : Color.clear, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    @ViewBuilder
-    private func sessionActions(_ session: SidebarSnapshot.Item) -> some View {
-        Button("重命名", systemImage: "pencil") {
-            renameText = session.title
-            renameID = session.id
-        }
-        .disabled(controller.isImporting)
-        Button(session.isPinned ? "取消置顶" : "置顶", systemImage: session.isPinned ? "pin.slash" : "pin") {
-            controller.pin(session.id)
-        }
-        .disabled(controller.isImporting)
-        Button("删除", systemImage: "trash", role: .destructive) {
-            deletionID = session.id
-        }
-        .disabled(!canDelete)
+    @ViewBuilder private var actions: some View {
+        Button("重命名", systemImage: "pencil") { onRename(session) }
+            .disabled(isImporting)
+        Button(session.isPinned ? "取消置顶" : "置顶",
+               systemImage: session.isPinned ? "pin.slash" : "pin") { onPin(session) }
+            .disabled(isImporting)
+        Button("删除", systemImage: "trash", role: .destructive) { onDelete(session) }
+            .disabled(!canDelete)
     }
 }

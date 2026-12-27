@@ -39,15 +39,34 @@ enum ThemeOwnedImageCache {
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 32
+        cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
+
+    /// 降采样到最长边 1536px 再缓存：主题背景/气泡图原图可能数千像素，
+    /// 全尺寸位图常驻并在每帧合成时缩放是滚动/抽屉卡顿源。
+    private static func downsampled(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 1536]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private static func store(_ image: UIImage, key: NSString) {
+        let pixels = Int(image.size.width * image.scale * image.size.height * image.scale)
+        cache.setObject(image, forKey: key, cost: pixels * 4)
+    }
 
     @MainActor static func image(reference: String) -> UIImage? {
         let key = "\(ThemeManager.shared.resourceScope)|\(reference)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard let url = ThemeManager.shared.ownedURL(reference),
-              let image = UIImage(contentsOfFile: url.path) else { return nil }
-        cache.setObject(image, forKey: key)
+              let data = try? Data(contentsOf: url),
+              let image = downsampled(data) else { return nil }
+        store(image, key: key)
         return image
     }
 
@@ -55,8 +74,17 @@ enum ThemeOwnedImageCache {
         let key = "\(ThemeManager.shared.resourceScope)|local|\(raw)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard let data = ThemeManager.shared.localImageData(raw),
-              let image = UIImage(data: data) else { return nil }
-        cache.setObject(image, forKey: key)
+              let image = downsampled(data) else { return nil }
+        store(image, key: key)
+        return image
+    }
+
+    /// 内置资源图同样缓存，避免每次 body 求值 UIImage(named:) 重建包装。
+    @MainActor static func bundledImage(named name: String) -> UIImage? {
+        let key = "bundle|\(name)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = UIImage(named: name) else { return nil }
+        store(image, key: key)
         return image
     }
 }
@@ -76,7 +104,11 @@ struct ThemeCanvas: View {
         let base = ThemeComposerAppearance.color(drawer?.bg, ChatTheme.canvas)
         let angle = ThemeProtocol.clamped(background?.angle, 0...360, fallback: 135) * .pi / 180
         let deltaX = sin(angle) / 2, deltaY = -cos(angle) / 2
+        // 蜜桃/御姐背景是不透明整层，下面的底色/渐变/图片层完全被盖住，
+        // 跳过渲染省掉全屏渐变模糊与图片层合成。
+        let themed = AmoreThemePalettes.palette(for: config.themeCategory) != nil
         ZStack {
+            if !themed {
             ThemeComposerAppearance.color(background?.color ?? root?.color, base)
             if background?.type == "gradient",
                let colors = background?.colors, colors.count >= 2, colors.count <= 8 {
@@ -99,8 +131,8 @@ struct ThemeCanvas: View {
                                 cropY: CGFloat(ThemeProtocol.clamped(background?.cropY, 0...1, fallback: 0.5)))
                 Color.black.opacity(ThemeProtocol.clamped(background?.overlayAlpha, 0...1, fallback: 0))
             }
-            if config.themeCategory == "amore-pink" { AmorePinkBackground() }
-            if config.themeCategory == "amore-yujie" { AmoreYujieBackground() }
+            }
+            if themed { AmoreThemedBackground(category: config.themeCategory) }
             if let o = config.operit, o.bool("use_background_image") { OperitBackground(values: o) }
             if page == "sidebar", let o = config.operit, o.bool("navigation_drawer_water_glass") { OperitGlass(water: true, radius: 0) }
         }
@@ -127,13 +159,13 @@ struct ThemeImageLayer: View {
             return ThemeOwnedImageCache.localImage(raw: raw ?? "")
         }
         if let url, url.scheme == "amoretheme", url.host == "bundle" {
-            return UIImage(named: url.lastPathComponent)
+            return ThemeOwnedImageCache.bundledImage(named: url.lastPathComponent)
         }
         if let last = url?.lastPathComponent, last.hasSuffix(".png") {
-            return UIImage(named: String(last.dropLast(4)))
+            return ThemeOwnedImageCache.bundledImage(named: String(last.dropLast(4)))
         }
         guard let bundledName else { return nil }
-        return UIImage(named: bundledName)
+        return ThemeOwnedImageCache.bundledImage(named: bundledName)
     }
 
     var body: some View {
@@ -185,7 +217,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                                      fallback: defaults)
         let shadowColor = ThemeColor.parse(ThemeProtocol.validColor(bubble?.shadowColor) ? bubble?.shadowColor : nil,
                                            fallback: .clear)
-        let shadowRadius = CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...64, fallback: 0))
+        let shadowRadius = CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...16, fallback: 0))
         let hasBubbleFill = ThemeProtocol.validColor(bubble?.bg)
         let painted = content
             .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),

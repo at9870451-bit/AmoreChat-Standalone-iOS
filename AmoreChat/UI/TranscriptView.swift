@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Observation
 
 /// Only a bounded visible suffix is laid out. Eager geometry is intentional: lazy
 /// estimated heights plus async Markdown and scrollTo a one-point sentinel could
@@ -14,9 +15,10 @@ struct TranscriptView: View {
     var isInteractionSuspended = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var feedback = MessageFeedbackStore()
-    @State private var nearBottom = true
-    @State private var followsLatest = true
-    @State private var userInteracting = false
+    /// 滚动状态隔离：scrollState.nearBottom/scrollState.followsLatest/scrollState.userInteracting 变化不再失效
+    /// 整个 TranscriptView body（ForEach 全部行重建+逐行 equatable 比较），
+    /// 只有读 scrollState.nearBottom 的跳转按钮叶子随之刷新。
+    @State private var scrollState = TranscriptScrollState()
     // nil follows a bounded latest page; history uses one explicit local page.
     @State private var historyWindow: Range<Int>?
     @State private var position = ScrollPosition(idType: UUID.self)
@@ -39,7 +41,7 @@ struct TranscriptView: View {
                         if window.lowerBound > 0 {
                             Button("加载更早的消息") {
                                 cancelScroll()
-                                followsLatest = false
+                                scrollState.followsLatest = false
                                 let earlier = VisibleMessageWindow.ending(at: window.lowerBound,
                                     count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
                                 historyWindow = earlier
@@ -62,7 +64,7 @@ struct TranscriptView: View {
                         if window.upperBound < storedMessages.count {
                             Button("查看后面的消息") {
                                 cancelScroll()
-                                followsLatest = false
+                                scrollState.followsLatest = false
                                 historyWindow = VisibleMessageWindow.around(window.upperBound,
                                     count: storedMessages.count, cost: { visibleCost(storedMessages[$0]) })
                                 position.scrollTo(id: storedMessages[window.upperBound].id, anchor: .top)
@@ -91,17 +93,17 @@ struct TranscriptView: View {
                 .simultaneousGesture(TapGesture().onEnded(onBackgroundTap))
                 .onScrollPhaseChange { previous, phase in
                     let wasUserInteraction = previous == .tracking || previous == .interacting || previous == .decelerating
-                    userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
-                    if userInteracting { followsLatest = nearBottom; cancelScroll() }
-                    else if wasUserInteraction && followsLatest { requestLatest(replace: true) }
+                    scrollState.userInteracting = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if scrollState.userInteracting { scrollState.followsLatest = scrollState.nearBottom; cancelScroll() }
+                    else if wasUserInteraction && scrollState.followsLatest { requestLatest(replace: true) }
                 }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 90
                 } action: { _, isAtBottom in
-                    nearBottom = isAtBottom
+                    scrollState.nearBottom = isAtBottom
                     // Layout growth is not a user scroll. Do not turn off following
                     // just because the next streamed line moved the true bottom.
-                    if userInteracting { followsLatest = isAtBottom }
+                    if scrollState.userInteracting { scrollState.followsLatest = isAtBottom }
                 }
 
                 if storedMessages.isEmpty {
@@ -109,43 +111,47 @@ struct TranscriptView: View {
                         if AmorePink.isActive {
                             // 固定宽高容器，贴纸 offset 全部收进容器内完整显示，不靠溢出摆放。
                             ZStack {
-                                AmoreSticker(name: "amore_girl_cloud", width: 232)
+                                AmoreSticker(name: "amore_girl_cloud", width: 232).equatable()
                                     .offset(y: 20)
-                                AmoreSticker(name: "amore_bow_big", width: 76)
+                                AmoreSticker(name: "amore_bow_big", width: 76).equatable()
                                     .offset(x: -108, y: -78)
-                                AmoreSticker(name: "amore_cat_face", width: 54)
+                                AmoreSticker(name: "amore_cat_face", width: 54).equatable()
                                     .offset(x: 112, y: -72)
-                                AmoreSticker(name: "amore_strawberry", width: 42)
+                                AmoreSticker(name: "amore_strawberry", width: 42).equatable()
                                     .offset(x: -124, y: 14)
-                                AmoreSticker(name: "amore_heart_blue", width: 28)
+                                AmoreSticker(name: "amore_heart_blue", width: 28).equatable()
                                     .offset(x: 66, y: -98)
-                                AmoreSticker(name: "amore_butterfly_pink", width: 36)
+                                AmoreSticker(name: "amore_butterfly_pink", width: 36).equatable()
                                     .offset(x: 126, y: 30)
-                                AmoreSticker(name: "amore_bow_blue", width: 36)
+                                AmoreSticker(name: "amore_bow_blue", width: 36).equatable()
                                     .offset(x: 120, y: -26)
-                                AmoreSticker(name: "amore_paw_chat", width: 30)
+                                AmoreSticker(name: "amore_paw_chat", width: 30).equatable()
                                     .offset(x: -120, y: -58)
                             }
                             .frame(width: 320, height: 248)
                         } else if AmoreYujie.isActive {
                             // 御姐主图 + 玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，全部收进容器。
                             ZStack {
-                                AmoreSticker(name: "yujie_woman", width: 196)
+                                AmoreSticker(name: "yujie_woman", width: 196).equatable()
                                     .offset(y: 16)
-                                AmoreSticker(name: "yujie_crown", width: 66)
+                                AmoreSticker(name: "yujie_crown", width: 66).equatable()
                                     .offset(x: -104, y: -84)
-                                AmoreSticker(name: "yujie_rose", width: 52)
+                                AmoreSticker(name: "yujie_rose", width: 52).equatable()
                                     .offset(x: 112, y: -70)
-                                AmoreSticker(name: "yujie_cat", width: 50)
+                                AmoreSticker(name: "yujie_cat", width: 50).equatable()
                                     .offset(x: -122, y: 22)
-                                AmoreSticker(name: "yujie_lipstick", width: 40)
+                                AmoreSticker(name: "yujie_lipstick", width: 40).equatable()
                                     .offset(x: 124, y: 30)
-                                AmoreSticker(name: "yujie_pearl", width: 36)
+                                AmoreSticker(name: "yujie_pearl", width: 36).equatable()
                                     .offset(x: 76, y: -102)
-                                AmoreSticker(name: "yujie_bow", width: 48)
+                                AmoreSticker(name: "yujie_bow", width: 48).equatable()
                                     .offset(x: -76, y: -104)
                             }
                             .frame(width: 320, height: 264)
+                        } else if let hero = AmoreThemed.heroImage {
+                            // 新增主题聊天空状态主图。
+                            AmoreSticker(name: hero, width: 220).equatable()
+                                .frame(width: 320, height: 264)
                         } else {
                             WhaleMark(size: 34)
                         }
@@ -156,15 +162,15 @@ struct TranscriptView: View {
                             .accessibilityIdentifier("home.welcome")
                         if AmorePink.isActive {
                             HStack(spacing: 2) {
-                                AmoreSticker(name: "amore_bow_pink", width: 40)
-                                AmoreSticker(name: "amore_strawberry_input", width: 26)
+                                AmoreSticker(name: "amore_bow_pink", width: 40).equatable()
+                                AmoreSticker(name: "amore_strawberry_input", width: 26).equatable()
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 24)
                         } else if AmoreYujie.isActive {
                             HStack(spacing: 2) {
-                                AmoreSticker(name: "yujie_rose", width: 30)
-                                AmoreSticker(name: "yujie_pearl", width: 24)
+                                AmoreSticker(name: "yujie_rose", width: 30).equatable()
+                                AmoreSticker(name: "yujie_pearl", width: 24).equatable()
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 24)
@@ -177,26 +183,19 @@ struct TranscriptView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if (!nearBottom || window.upperBound < storedMessages.count) && !storedMessages.isEmpty {
-                    Button {
-                        historyWindow = nil
-                        followsLatest = true
-                        userInteracting = false
-                        requestLatest(replace: true)
-                    } label: {
-                        Image(systemName: "arrow.down").font(.headline).padding(12)
-                            .background(ChatTheme.surface, in: Circle())
-                            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                    }
-                    .accessibilityLabel("跳转到最新消息")
-                    .accessibilityIdentifier("transcript.latest")
-                    .padding(18)
+                LatestJumpButton(scrollState: scrollState,
+                                 hasLater: window.upperBound < storedMessages.count,
+                                 isEmpty: storedMessages.isEmpty) {
+                    historyWindow = nil
+                    scrollState.followsLatest = true
+                    scrollState.userInteracting = false
+                    requestLatest(replace: true)
                 }
             }
             .onChange(of: controller.sentTurnRevision) { _, _ in
                 historyWindow = nil
-                followsLatest = true
-                userInteracting = false
+                scrollState.followsLatest = true
+                scrollState.userInteracting = false
                 requestLatest(replace: true)
             }
             .onChange(of: controller.isGenerating) { _, active in
@@ -205,7 +204,7 @@ struct TranscriptView: View {
             .onChange(of: viewport.size.height) { _, _ in requestLatest(replace: true) }
             .onChange(of: forceBottomSignal) { _, _ in
                 historyWindow = nil
-                followsLatest = true
+                scrollState.followsLatest = true
                 requestLatest(replace: true)
             }
             .onChange(of: isInteractionSuspended) { _, suspended in
@@ -223,14 +222,14 @@ struct TranscriptView: View {
                     let messages = controller.storedMessages
                     historyWindow = VisibleMessageWindow.around(index, count: messages.count,
                         cost: { visibleCost(messages[$0]) })
-                    followsLatest = false
+                    scrollState.followsLatest = false
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     position.scrollTo(id: jump.messageID, anchor: .center)
                 } else {
                     historyWindow = nil
-                    followsLatest = true
-                    userInteracting = false
+                    scrollState.followsLatest = true
+                    scrollState.userInteracting = false
                     requestLatest(replace: true)
                 }
             }
@@ -264,7 +263,7 @@ struct TranscriptView: View {
     }
 
     private func requestLatest(replace: Bool = false) {
-        guard followsLatest, !userInteracting, !isInteractionSuspended, scenePhase == .active,
+        guard scrollState.followsLatest, !scrollState.userInteracting, !isInteractionSuspended, scenePhase == .active,
               !controller.storedMessages.isEmpty else { return }
         if replace { cancelScroll() }
         guard scrollUpdate == nil else { return }
@@ -277,7 +276,7 @@ struct TranscriptView: View {
             // stale estimated sentinel rect, arbitrary sleep or animated row ID.
             await Task.yield()
             guard !Task.isCancelled, generation == scrollGeneration,
-                  controller.currentID == sessionID, followsLatest, !userInteracting,
+                  controller.currentID == sessionID, scrollState.followsLatest, !scrollState.userInteracting,
                   !isInteractionSuspended, scenePhase == .active else { return }
             var transaction = Transaction()
             transaction.animation = nil
@@ -324,8 +323,7 @@ private struct MessageHost: View {
 
 private struct MessageRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.message.content.utf8.count == rhs.message.content.utf8.count
-            && lhs.message.reasoning?.utf8.count == rhs.message.reasoning?.utf8.count
+        lhs.message.id == rhs.message.id
             && lhs.message == rhs.message && lhs.canRegenerate == rhs.canRegenerate
             && lhs.showContinue == rhs.showContinue && lhs.canContinue == rhs.canContinue
             && lhs.canReexecute == rhs.canReexecute && lhs.canEdit == rhs.canEdit
@@ -371,7 +369,9 @@ private struct MessageRow: View, Equatable {
 
     /// The assistant delivered an HTML document (+ JSON manifest) via the 小手机 protocol.
     private var miniAppDraft: MiniAppDraft? {
-        guard !isUser, message.status == .complete, !message.content.isEmpty else { return nil }
+        // 无围栏标记直接跳过：extract 会把全文按行切分扫描，每行 body 都付一遍。
+        guard !isUser, message.status == .complete,
+              message.content.contains("```") || message.content.contains("~~~") else { return nil }
         return MiniAppExtractor.extract(from: message.content)
     }
 
@@ -384,7 +384,9 @@ private struct MessageRow: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+        // miniAppDraft 只算一次（此前 shownContent 与卡片各 extract 一遍全文）。
+        let draft = miniAppDraft
+        return VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
             if let operit {
                 OperitMessageHeading(values: operit, user: isUser)
                     .padding(isUser ? .trailing : .leading, avatarLayout.avatarGutter)
@@ -395,7 +397,7 @@ private struct MessageRow: View, Equatable {
                     MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
                 }
                 if !message.content.isEmpty {
-                    let shownContent = miniAppDraft != nil
+                    let shownContent = draft != nil
                         ? MiniAppExtractor.visibleChatText(message.content) : message.content
                     Group {
                         if isUser {
@@ -417,7 +419,7 @@ private struct MessageRow: View, Equatable {
                     else { Text("正在生成…").font(.footnote).foregroundStyle(ChatTheme.muted).frame(minHeight: 37) }
                 }
                 if let operit { OperitMessageStatistics(message: message, values: operit) }
-                if let draft = miniAppDraft {
+                if let draft {
                     MiniAppCard(draft: draft) {
                         onOpenMiniApp(MiniAppLaunch(id: message.id.uuidString + "-" + draft.fingerprint,
                                                     draft: draft))
@@ -619,5 +621,32 @@ private struct MessageRow: View, Equatable {
     }
     private func setFeedback(_ value: Int) {
         feedback.toggle(value, for: message.id)
+    }
+}
+
+
+@MainActor @Observable
+private final class TranscriptScrollState {
+    var nearBottom = true
+    var followsLatest = true
+    var userInteracting = false
+}
+
+private struct LatestJumpButton: View {
+    let scrollState: TranscriptScrollState
+    let hasLater: Bool
+    let isEmpty: Bool
+    let action: () -> Void
+    var body: some View {
+        if (!scrollState.nearBottom || hasLater) && !isEmpty {
+            Button(action: action) {
+                Image(systemName: "arrow.down").font(.headline).padding(12)
+                    .background(ChatTheme.surface, in: Circle())
+                    .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+            }
+            .accessibilityLabel("跳转到最新消息")
+            .accessibilityIdentifier("transcript.latest")
+            .padding(18)
+        }
     }
 }

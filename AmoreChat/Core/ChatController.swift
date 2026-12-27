@@ -13,12 +13,14 @@ import CryptoKit
                 let session = ChatSession(draft: draft)
                 sessions.insert(session, at: 0)
                 currentID = session.id
-                persist()
+                persist(debounceMilliseconds: 900)
                 return
             }
             // The composer owns live input. Merge it at navigation/save boundaries,
             // not into the large sessions value for every keystroke.
-            persist()
+            // 草稿落盘防抖拉长：全量归档编码+原子写不该在每次停顿 250ms 时抢 CPU/IO；
+            // 切后台/发送/导航都有立即落盘兜底。
+            persist(debounceMilliseconds: 900)
         }
     }
     var attachments: [ChatAttachment] = [] {
@@ -29,10 +31,10 @@ import CryptoKit
                 let session = ChatSession(draftAttachments: attachments)
                 sessions.insert(session, at: 0)
                 currentID = session.id
-                persist()
+                persist(debounceMilliseconds: 900)
                 return
             }
-            persist()
+            persist(debounceMilliseconds: 900)
         }
     }
     // 深度思考/智能搜索已内置默认开启（输入栏不再有胶囊开关）：偏好默认 true，
@@ -67,9 +69,28 @@ import CryptoKit
     private(set) var sentTurnRevision = 0
     private(set) var transcriptRevision = 0
     /// Stable stored rows for the transcript; the one live assistant is observed separately.
+    @ObservationIgnored private var currentSessionIndexCache: Int?
+    /// 当前会话下标缓存（以 id 校验）：storedMessages 被头部/列表/抽屉在每次 body
+    /// 求值时读取，不再每次线性扫 sessions。
+    private var currentSessionIndex: Int? {
+        guard let currentID else { return nil }
+        if let cached = currentSessionIndexCache, sessions.indices.contains(cached),
+           sessions[cached].id == currentID { return cached }
+        let found = sessions.firstIndex(where: { $0.id == currentID })
+        currentSessionIndexCache = found
+        return found
+    }
     var storedMessages: [ChatMessage] {
-        guard let currentID else { return [] }
-        return sessions.first(where: { $0.id == currentID })?.messages ?? []
+        guard let index = currentSessionIndex else { return [] }
+        return sessions[index].messages
+    }
+    var currentSessionTitle: String? {
+        guard let index = currentSessionIndex else { return nil }
+        return sessions[index].title
+    }
+    var hasStoredMessages: Bool {
+        guard let index = currentSessionIndex else { return false }
+        return !sessions[index].messages.isEmpty
     }
     var activeStreamedReply: ChatMessage? {
         replyBuffer?.sessionID == currentID ? streamedReply : nil
@@ -124,7 +145,7 @@ import CryptoKit
     @ObservationIgnored private var pendingServerModels: [BackendServerModel]?
     @ObservationIgnored private var replyFlushTask: Task<Void, Never>?
     @ObservationIgnored private var streamCheckpointTask: Task<Void, Never>?
-    private let replyPublicationInterval: TimeInterval = 1.0 / 30.0
+    private let replyPublicationInterval: TimeInterval = 1.0 / 20.0
 
     init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
          catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
@@ -1250,7 +1271,7 @@ import CryptoKit
         streamCheckpointTask?.cancel()
         streamCheckpointTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) }
+                do { try await Task.sleep(for: .seconds(2.5)) }
                 catch { return }
                 guard !Task.isCancelled, let self, self.streamIdentity == identity,
                       self.replyBuffer?.replyID == replyID else { return }
@@ -1282,11 +1303,11 @@ import CryptoKit
         if let pending = archiveWriteTask { await pending.value }
     }
 
-    private func persist() {
+    private func persist(debounceMilliseconds: Int = 250) {
         guard !isImporting else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) }
+            do { try await Task.sleep(for: .milliseconds(debounceMilliseconds)) }
             catch { return }
             guard !Task.isCancelled, let self, !self.isImporting else { return }
             self.saveTask = nil

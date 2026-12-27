@@ -22,7 +22,17 @@ struct ComposerView: View {
     /// Reports actual rendered bounds; no layout formula is duplicated by tests.
     var onLayoutChange: ((String, CGRect) -> Void)? = nil
     private var config: ThemeConfig { themeConfig ?? ThemeManager.shared.config }
-    private var presentation: ThemeComposerPresentation { ThemeComposerPresentation(values: config.operit) }
+    private var presentation: ThemeComposerPresentation {
+        guard themeConfig == nil else { return ThemeComposerPresentation(values: config.operit) }
+        let version = ThemeManager.shared.configVersion
+        if appearanceCache.presentationVersion == version, let cached = appearanceCache.presentation {
+            return cached
+        }
+        let value = ThemeComposerPresentation(values: config.operit)
+        appearanceCache.presentationVersion = version
+        appearanceCache.presentation = value
+        return value
+    }
 
     @FocusState private var messageFocused: Bool
     @State private var attachmentsOpen = false
@@ -38,17 +48,39 @@ struct ComposerView: View {
     @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var chipSize: CGFloat = 13.5
 
-    private var hasText: Bool { !controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// 短路扫描：trimmingCharacters 会整串拷贝，长草稿每字都付一遍。
+    private var hasText: Bool { controller.draft.contains { !$0.isWhitespace } }
     private var hasContent: Bool { hasText || !controller.attachments.isEmpty }
+    /// appearance 在一次 body 里被读十余次：按 (主题版本, 状态位) 缓存，
+    /// 每字输入只重算一次状态位，不再反复扫草稿/重建外观结构。
+    /// themeConfig 注入（测试/预览）时绕过缓存，保证注入值即时生效。
+    private final class AppearanceCache {
+        var key = ""
+        var value: ThemeComposerAppearance?
+        var presentationVersion = -1
+        var presentation: ThemeComposerPresentation?
+    }
+    @State private var appearanceCache = AppearanceCache()
+
     private var appearance: ThemeComposerAppearance {
         var active: [String] = []
         if holdingToSpeak || speechInputActive || speechFinishing || speechPermissionPending { active.append("recording") }
         if controller.isGenerating { active.append("sending") }
-        if attachmentsOpen || !controller.attachments.isEmpty || controller.draft.contains("\n") || controller.draft.count > 52 { active.append("expanded") }
+        // draft.count 是字素级 O(n)：先用 utf8 长度挡掉短草稿。
+        let longDraft = controller.draft.utf8.count > 52 && controller.draft.count > 52
+        if attachmentsOpen || !controller.attachments.isEmpty || controller.draft.contains("\n") || longDraft { active.append("expanded") }
         if hasText { active.append("typing") }
         if messageFocused { active.append("focus") }
         if keyboardVisible { active.append("keyboard") }
-        return ThemeComposerAppearance(original: config.inputBar, navigation: config.navigation?.bottom, active: active)
+        guard themeConfig == nil else {
+            return ThemeComposerAppearance(original: config.inputBar, navigation: config.navigation?.bottom, active: active)
+        }
+        let key = "\(ThemeManager.shared.configVersion)|\(active.joined(separator: ","))"
+        if appearanceCache.key == key, let cached = appearanceCache.value { return cached }
+        let value = ThemeComposerAppearance(original: config.inputBar, navigation: config.navigation?.bottom, active: active)
+        appearanceCache.key = key
+        appearanceCache.value = value
+        return value
     }
     private func control(_ kind: String) -> ThemeConfig.InputBar.Control? { appearance.original?.buttons?[kind] }
     private var inputText: Color { ThemeComposerAppearance.color(appearance.original?.fg, Color(uiColor: .label)) }
@@ -142,11 +174,12 @@ struct ComposerView: View {
                 errorRow(inputError)
             }
             // 单行胶囊：左 +、中间输入、右麦克风/发送；深度思考与智能搜索已内置默认开，
-            // 不再有胶囊开关行。多行输入时输入框按 lineLimit 长高，默认单行约 56pt。
+            // 不再有胶囊开关行。多行输入时输入框按 lineLimit 长高，默认单行高约 44pt
+            // （行内命中区 40 + 上下各 2）。
             singleLineLayout
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 2)
 
             if attachmentsOpen {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -174,7 +207,7 @@ struct ComposerView: View {
         .overlay {
             // 粉主题粉虚线胶囊边 / 御姐金虚线边；非主题保持原单行样式（appearance 自带边）。
             if AmoreThemed.isActive {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(AmoreThemed.dash,
                                   style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
                     .allowsHitTesting(false)
@@ -183,16 +216,18 @@ struct ComposerView: View {
         .overlay(alignment: .topLeading) {
             // 小贴纸只压胶囊上沿角落，不挡输入文字。
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_bow_input", width: 40).offset(x: 6, y: -18)
+                AmoreSticker(name: "amore_bow_input", width: 28).equatable().offset(x: 6, y: -12)
             } else if AmoreYujie.isActive {
-                AmoreSticker(name: "yujie_rose", width: 30).offset(x: 8, y: -16)
+                AmoreSticker(name: "yujie_rose", width: 22).equatable().offset(x: 8, y: -10)
+            } else if let hero = AmoreThemed.heroImage {
+                AmoreSticker(name: hero, width: 36).equatable().offset(x: 6, y: -16)
             }
         }
         .overlay(alignment: .topTrailing) {
             if AmorePink.isActive {
-                AmoreSticker(name: "amore_strawberry_input", width: 30).offset(x: -6, y: -16)
+                AmoreSticker(name: "amore_strawberry_input", width: 22).equatable().offset(x: -6, y: -10)
             } else if AmoreYujie.isActive {
-                AmoreSticker(name: "yujie_bow", width: 32).offset(x: -6, y: -16)
+                AmoreSticker(name: "yujie_bow", width: 24).equatable().offset(x: -6, y: -11)
             }
         }
         .padding(.horizontal, presentation.horizontalInset)
@@ -275,12 +310,12 @@ struct ComposerView: View {
     private var singleLineLayout: some View {
         VStack(alignment: .leading, spacing: 4) {
             pendingAttachments
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 2) {
                 attachmentAction
                 entry.frame(maxWidth: .infinity)
                 trailingActions
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
         }
         .accessibilityIdentifier("composer.singleline.layout")
     }
@@ -304,7 +339,7 @@ struct ComposerView: View {
                         Image(systemName: ThemeComposerButtonStyle.symbol(control("attach")?.glyph,
                                                                           fallback: attachmentsOpen ? "xmark.circle" : "plus.circle"))
                     }
-                    .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 27))
+                    .buttonStyle(ThemeComposerButtonStyle(token: control("attach"), baseTint: inputText, baseIconSize: 24))
                     .disabled(controller.isGenerating || controller.isImporting || speechInputActive || controller.isAttachingFile)
                     .accessibilityLabel(attachmentsOpen ? "收起附件选项" : "添加附件")
                     .accessibilityIdentifier(elementID("attach.toggle"))
@@ -328,7 +363,7 @@ struct ComposerView: View {
             .font(.body.weight(.semibold))
             .foregroundStyle(speechInputActive ? ComposerColors.blue : ComposerColors.text)
             .lineLimit(1...5)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 40)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).updating($voiceTouchDown) { _, down, _ in down = true })
             .onChange(of: voiceTouchDown) { _, down in
@@ -376,7 +411,7 @@ struct ComposerView: View {
         Button(action: sendMessage) {
             Image(systemName: ThemeComposerButtonStyle.symbol(control("send")?.glyph, fallback: "arrow.up"))
         }
-        .buttonStyle(sendStyle(size: 17))
+        .buttonStyle(sendStyle(size: 16))
         .disabled(!canSend)
         .accessibilityLabel("发送消息")
         .accessibilityIdentifier(elementID("send"))
@@ -402,7 +437,7 @@ struct ComposerView: View {
         }
         .buttonStyle(ThemeComposerButtonStyle(token: control("voice"),
             baseTint: ThemeComposerAppearance.color(appearance.original?.voiceFg, speechInputActive ? ChatTheme.accent : inputText),
-            baseBackground: ThemeComposerAppearance.color(appearance.original?.voiceBg, .clear), baseIconSize: 25))
+            baseBackground: ThemeComposerAppearance.color(appearance.original?.voiceBg, .clear), baseIconSize: 22))
         .disabled(speechFinishing || controller.isLoading || controller.isGenerating || controller.isImporting)
         .accessibilityLabel(speechFinishing ? "正在整理语音" : (speechInputActive ? "结束语音输入" : (showsKeyboard ? "切换键盘" : "语音输入")))
         .accessibilityIdentifier(elementID(showsKeyboard ? "keyboard" : "speech"))

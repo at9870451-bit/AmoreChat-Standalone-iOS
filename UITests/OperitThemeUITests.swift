@@ -14,6 +14,10 @@ final class OperitThemeUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         if !entry.isHittable { app.swipeUp() }
         entry.tap()
+        let customNew = app.buttons["theme.custom.new"]
+        XCTAssertTrue(customNew.waitForExistence(timeout: 8))
+        for _ in 0..<8 { if customNew.isHittable { break }; app.swipeUp() }
+        customNew.tap()
         XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 10))
         return app
     }
@@ -30,8 +34,14 @@ final class OperitThemeUITests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "theme-save-apply-succeeded"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["operit.theme.close"].tap()
+        XCTAssertTrue(app.buttons["theme.center.close"].waitForExistence(timeout: 8))
+        app.buttons["theme.center.close"].tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
         app.buttons["settings.row.themes"].tap()
+        let customNew = app.buttons["theme.custom.new"]
+        XCTAssertTrue(customNew.waitForExistence(timeout: 8))
+        for _ in 0..<8 { if customNew.isHittable { break }; app.swipeUp() }
+        customNew.tap()
         XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
         app.buttons["operit.theme.reset"].tap()

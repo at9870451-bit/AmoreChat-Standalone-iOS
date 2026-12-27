@@ -25,6 +25,18 @@ struct MarketItem: Codable, Identifiable, Sendable, Equatable {
     let owner: String
     let createdAt: Date
     let downloadUrl: String
+    // 以下为新版后端可选字段：旧后端不返回时全部解码为 nil，不影响列表。
+    var coverUrl: String? = nil
+    var tags: [String]? = nil
+    var gender: String? = nil
+    var intro: String? = nil
+
+    /// 卡片/详情展示简介：优先 intro，退回 description。
+    var displayIntro: String {
+        if let intro, !intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return intro }
+        return description
+    }
+    var displayTags: [String] { tags ?? [] }
 }
 
 enum MarketError: LocalizedError {
@@ -89,8 +101,17 @@ actor MarketClient {
         try FileManager.default.moveItem(at: temporary, to: destination)
     }
 
+    /// 上传可选扩展字段：封面图（JPEG 数据）、标签、性别、简介。
+    /// 旧后端忽略未知 multipart 字段时仍可上传主体文件。
+    struct UploadExtras: Sendable {
+        var coverJPEG: Data? = nil
+        var tags: [String] = []
+        var gender: String? = nil
+        var intro: String? = nil
+    }
+
     func upload(file: URL, kind: MarketKind, title: String, description: String,
-                token: String) async throws -> MarketItem {
+                token: String, extras: UploadExtras = UploadExtras()) async throws -> MarketItem {
         let boundary = "AmoreMarket-" + UUID().uuidString
         let multipart = FileManager.default.temporaryDirectory
             .appendingPathComponent("market-upload-" + UUID().uuidString)
@@ -103,6 +124,18 @@ actor MarketClient {
         try field("kind", kind.rawValue)
         try field("title", title)
         try field("description", description)
+        if !extras.tags.isEmpty,
+           let tagsData = try? JSONSerialization.data(withJSONObject: extras.tags),
+           let tagsText = String(data: tagsData, encoding: .utf8) {
+            try field("tags", tagsText)
+        }
+        if let gender = extras.gender, !gender.isEmpty { try field("gender", gender) }
+        if let intro = extras.intro, !intro.isEmpty { try field("intro", intro) }
+        if let cover = extras.coverJPEG, !cover.isEmpty {
+            try output.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"cover\"; filename=\"cover.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
+            try output.write(contentsOf: cover)
+            try output.write(contentsOf: Data("\r\n".utf8))
+        }
         let safeName = file.lastPathComponent.replacingOccurrences(of: "\"", with: "")
         try output.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
         let input = try FileHandle(forReadingFrom: file)

@@ -5,7 +5,7 @@ import WebKit
 /// A deliberately small, offline Markdown renderer; unsupported LaTeX remains readable.
 struct RichTextView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
+        lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
             && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor && lhs.operit == rhs.operit
@@ -114,7 +114,8 @@ struct RichTextView: View, Equatable {
             .foregroundColor(bubbleTextColor ?? (!isReasoning && !isPlainText
                 ? ThemeComposerAppearance.color(assistantBubble?.fg, ChatTheme.text) : nil))
             .lineSpacing(CGFloat(ThemeProtocol.clamped(assistantBubble?.lineSpacing, 0...64, fallback: isReasoning ? 6 : 8)) * (operit?.bounded("font_scale", 0.8...1.5) ?? 1))
-            .textSelection(.enabled)
+            // 不挂 .textSelection：每块文本的选择手势/布局 machinery 是滚动卡顿源；
+            // 复制/选择文本仍走消息行菜单与选择页。
     }
     private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -125,7 +126,7 @@ struct RichTextView: View, Equatable {
             }.padding(.horizontal, 12).padding(.vertical, 8)
             FittingHorizontalBlock {
                 Text(highlighted)
-                    .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                    .font(.system(.footnote, design: .monospaced))
                     .fixedSize(horizontal: true, vertical: false).padding(12)
             }
         }.background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12))

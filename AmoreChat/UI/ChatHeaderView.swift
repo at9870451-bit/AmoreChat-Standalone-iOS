@@ -40,17 +40,17 @@ struct ChatHeaderView: View {
             .fixedSize()
             .background {
                 if AmoreThemed.isActive {
-                    Circle().fill(AmoreYujie.isActive ? AmoreYujie.sheetBackground.opacity(0.96)
-                                  : Color.white.opacity(0.96))
+                    Circle().fill(AmorePink.isActive ? Color.white.opacity(0.96)
+                                  : AmoreThemed.sheetBackground.opacity(0.96))
                         .overlay(Circle().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
-                        .shadow(color: AmoreThemed.dash.opacity(0.25), radius: 8, y: 3)
+                        .shadow(color: AmoreThemed.dash.opacity(0.20), radius: 5, y: 2)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
             .accessibilityLabel("打开历史对话")
             .accessibilityIdentifier("root.sidebar.open")
-            if !controller.storedMessages.isEmpty || !title.isEmpty {
+            if controller.hasStoredMessages || !title.isEmpty {
                 Button { onModels() } label: {
-                    Text(title.isEmpty ? (controller.sessions.first(where: { $0.id == controller.currentID })?.title ?? "新对话") : title)
+                    Text(title.isEmpty ? (controller.currentSessionTitle ?? "新对话") : title)
                         .font(.system(size: titleSize, weight: .regular)).foregroundStyle(fg).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -85,7 +85,7 @@ struct ChatHeaderView: View {
                         .buttonStyle(ChatHeaderBareButtonStyle())
                     Button { onWorldBook() } label: { Label("世界书", systemImage: "book.closed") }
                         .buttonStyle(ChatHeaderBareButtonStyle())
-                    Button { onMarket() } label: { Label("人设与世界书市场", systemImage: "books.vertical") }
+                    Button { onMarket() } label: { Label("市场", systemImage: "books.vertical") }
                         .buttonStyle(ChatHeaderBareButtonStyle())
                 } label: {
                     Image(systemName: "plus.message")
@@ -102,14 +102,14 @@ struct ChatHeaderView: View {
             .fixedSize()
             .background {
                 if AmoreThemed.isActive {
-                    Capsule().fill(AmoreYujie.isActive ? AmoreYujie.sheetBackground.opacity(0.96)
-                                   : Color.white.opacity(0.96))
+                    Capsule().fill(AmorePink.isActive ? Color.white.opacity(0.96)
+                                   : AmoreThemed.sheetBackground.opacity(0.96))
                         .overlay(Capsule().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
-                        .shadow(color: AmoreThemed.dash.opacity(0.25), radius: 8, y: 3)
+                        .shadow(color: AmoreThemed.dash.opacity(0.20), radius: 5, y: 2)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
         }
-        .foregroundStyle(AmoreYujie.isActive ? AmoreYujie.accentText : (AmorePink.isActive ? AmorePink.primary : tint))
+        .foregroundStyle(AmorePink.isActive ? AmorePink.primary : (AmoreThemed.isActive ? AmoreThemed.accentText : tint))
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)

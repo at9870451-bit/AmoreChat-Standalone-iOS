@@ -149,8 +149,12 @@ final class ContextLibraryStore {
     }
 
     func replace(_ value: ContextLibrary) {
+        // 无变化不赋值/不写盘：避免整库观察者（主题 config 等）无谓失效。
+        guard value != library else { return }
+        let personaChanged = value.selectedPersonaID != library.selectedPersonaID
         library = value
         if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if personaChanged { ThemeManager.shared.refreshActiveCategory() }
     }
 
     func save() { replace(library) }

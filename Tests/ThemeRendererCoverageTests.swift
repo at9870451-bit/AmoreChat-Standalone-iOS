@@ -218,7 +218,7 @@ import AVFoundation
             for floating in [false, true] {
                 values.setToggle("chat_input_floating", floating)
                 XCTAssertEqual(try config(values).inputBar?.radius, floating ? 28 : 8)
-                XCTAssertEqual(ThemeComposerPresentation(values: values).horizontalInset, floating ? 14 : 0)
+                XCTAssertEqual(ThemeComposerPresentation(values: values).horizontalInset, floating ? 20 : 0)
             }
             values.setToggle("chat_input_transparent", true)
             XCTAssertEqual(try config(values).inputBar?.bg, "#00000000")

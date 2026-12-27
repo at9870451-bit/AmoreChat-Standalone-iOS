@@ -46,7 +46,7 @@ struct ThemeComposerAppearance {
     }
 
     var radius: CGFloat { number(original?.radius ?? navigation?.radius, \.radius, 0...64, 29) }
-    var textHeight: CGFloat { number(original?.height, \.height, 32...220, 44) }
+    var textHeight: CGFloat { number(original?.height, \.height, 32...220, 40) }
     func widget(side: String) -> some View {
         let decoration = original?.decoration ?? ""
         return Group {
@@ -82,7 +82,8 @@ struct ThemeComposerAppearance {
         let glass = number(original?.glassAlpha, \.glassAlpha, 0...1, 1)
         let blur = number(original?.blur ?? navigation?.blur, \.blur, 0...64, 0)
         let stroke = number(original?.borderWidth, \.borderWidth, 0...8, 0.7)
-        let depth = number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0)
+        // 阴影半径封顶 6：大模糊在输入/滚动时逐帧离屏合成，降级后视觉差很小。
+        let depth = min(6, number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0))
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
                 ZStack {
@@ -99,7 +100,7 @@ struct ThemeComposerAppearance {
                 }
             }.clipShape(shape)
         .overlay { shape.strokeBorder(border, lineWidth: CGFloat(stroke)) }
-        .shadow(color: shadow, radius: CGFloat(depth))
+        .shadow(color: shadow, radius: CGFloat(depth), y: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -120,8 +121,8 @@ struct ThemeComposerPresentation {
     // selected as a whole, rather than by exchanging two toolbar controls.
     var attachmentFirst: Bool { layout == .agent }
     var horizontalInset: CGFloat {
-        guard let floating = values?.explicitInputFloating else { return 12 }
-        return floating ? 14 : 0
+        guard let floating = values?.explicitInputFloating else { return 20 }
+        return floating ? 20 : 0
     }
     func bottomInset(appearance: ThemeComposerAppearance, safeArea: CGFloat) -> CGFloat {
         max(appearance.bottom, safeArea) + (values?.explicitInputFloating == true ? 8 : 0)
@@ -148,7 +149,7 @@ struct ThemeComposerButtonStyle: ButtonStyle {
         let variant = !enabled ? token?.disabled : (configuration.isPressed ? token?.pressed : nil)
         let tint = ThemeComposerAppearance.color(variant?.icon ?? token?.icon, baseTint)
         let fill = ThemeComposerAppearance.color(variant?.bg ?? token?.bg, baseBackground)
-        let hit = max(44, ThemeProtocol.clamped(token?.minSize, 36...64, fallback: 44))
+        let hit = max(40, ThemeProtocol.clamped(token?.minSize, 36...64, fallback: 40))
         let size = ThemeProtocol.clamped(token?.iconSize ?? token?.size, 10...32, fallback: baseIconSize)
         let visual = max(30, hit - 14, size + 8)
         let radius = ThemeProtocol.clamped(token?.radius, 0...64, fallback: surfaceSized ? 19 : visual / 2)

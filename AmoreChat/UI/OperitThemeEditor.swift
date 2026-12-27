@@ -75,7 +75,7 @@ import UniformTypeIdentifiers
                 }.font(.subheadline).padding(12).background(.regularMaterial).disabled(saving || scope != manager.resourceScope)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("主题中心").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("自定义主题").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { navigate(.close) }.accessibilityIdentifier("operit.theme.close") }
                 ToolbarItem(placement: .topBarTrailing) {

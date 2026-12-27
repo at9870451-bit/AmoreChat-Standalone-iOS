@@ -28,7 +28,10 @@ final class ThemeManager {
     private var previewing = false
     private var automatic = false
     private var localOnly = true
-    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink", -4: "amore-yujie"]
+    private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink", -4: "amore-yujie",
+        -5: "amore-shaonian", -6: "amore-guofeng", -7: "amore-cyber", -8: "amore-senxi",
+        -9: "amore-bazong", -10: "amore-xuezhang", -11: "amore-gongzi", -12: "amore-saibo",
+        -13: "amore-knight", -14: "amore-vampire", -15: "amore-doctor", -16: "amore-esports"]
     /// 「蜜桃云朵 · 粉蓝梦境」是默认主题：首次启动、无已选主题、重置后都套用它；
     /// 用户自己切走的主题保存在 localState.applied，不会被默认逻辑覆盖。
     static let defaultThemeID: Int64 = -3
@@ -37,8 +40,37 @@ final class ThemeManager {
     @ObservationIgnored private var presetCache: [Int64: (ThemeConfig, ThemeJSONValue)] = [:]
     @ObservationIgnored private var personaConfigCache: (personaID: String, config: ThemeConfig)?
     private var revision: UInt64 = 0
+    /// 轻量主题类别：isActive 只读它，不再经 config 牵连 baseConfig/localState/
+    /// ContextLibrary.library 三处观察（任一变化曾使全页读 isActive 的视图失效）。
+    private(set) var activeCategory: String?
+    /// RootView 高频读取的派生值，变更时算一次，避免 Root body 读整个 config。
+    private(set) var chatHeaderOverlayMode = false
+    private(set) var statusBarHidden = false
+    private(set) var operitAppearance: AppearanceMode?
+    /// config/localState 每次变更 +1，供视图侧缓存（输入栏外观等）做失效键。
+    private(set) var configVersion = 0
+    @ObservationIgnored private var lastCatalogueRefresh: Date?
+    @ObservationIgnored private var lastGallerySource: [ThemeSummary]?
     private var localState = ThemeLocalState() {
-        didSet { personaConfigCache = nil }
+        didSet { personaConfigCache = nil; configVersion &+= 1; refreshActiveCategory() }
+    }
+
+    /// 与 config getter 相同的 persona 优先规则，但只在变更时算一次。
+    func refreshActiveCategory() {
+        var resolved = baseConfig
+        if let id = ContextLibraryStore.shared.library.selectedPersonaID?.uuidString,
+           let doc = localState.personaApplied?[id],
+           let decoded = ThemeProtocol.decode(doc)?.0,
+           Self.localImagesExist(in: doc, store: store) {
+            resolved = decoded.resolvingOperit()
+        }
+        if activeCategory != resolved.themeCategory { activeCategory = resolved.themeCategory }
+        let overlay = resolved.operit?.bool("chat_header_overlay_mode") == true
+        if chatHeaderOverlayMode != overlay { chatHeaderOverlayMode = overlay }
+        let hidden = resolved.operit?.bool("status_bar_hidden") == true
+        if statusBarHidden != hidden { statusBarHidden = hidden }
+        let appearance = resolved.operit?.appearance
+        if operitAppearance != appearance { operitAppearance = appearance }
     }
 
     private var baseConfig: ThemeConfig = .default
@@ -55,7 +87,7 @@ final class ThemeManager {
             personaConfigCache = (id, resolved)
             return resolved
         }
-        set { baseConfig = newValue }
+        set { baseConfig = newValue; configVersion &+= 1; refreshActiveCategory() }
     }
     func targetDocument(_ target: String?) -> ThemeJSONValue {
         if let target { return localState.personaApplied?[target] ?? sourceDocument ?? .object([:]) }
@@ -143,7 +175,14 @@ final class ThemeManager {
         return state
     }
 
-    func start() async { selectAccount(); await refreshFromServer() }
+    func start() async {
+        selectAccount()
+        // 多个入口（启动/账号变化/90 秒轮询）共用：目录 4 分钟内不重复拉取，
+        // 避免周期性网络+写盘+gallery 赋值打断交互。主题中心手动刷新走 refreshGallery 不受限。
+        if let lastCatalogueRefresh, Date.now.timeIntervalSince(lastCatalogueRefresh) < 240 { return }
+        lastCatalogueRefresh = .now
+        await refreshFromServer()
+    }
 
     private func restoreApplied() {
         guard let document = localState.applied,
@@ -290,7 +329,7 @@ final class ThemeManager {
             let items = try await client.themes(token: nil)
             guard requestRevision == revision else { return }
             let safeItems = items.filter { $0.id > 0 && $0.code.count <= 96 && $0.name.count <= 160 }
-            try store.saveCatalogue(safeItems)
+            if lastGallerySource != safeItems { try store.saveCatalogue(safeItems) }
             var complete: [ThemeSummary] = []
             for item in safeItems {
                 guard requestRevision == revision else { return }
@@ -308,15 +347,18 @@ final class ThemeManager {
             }
             guard requestRevision == revision else { return }
             let missing = safeItems.count - complete.count
-            gallery = mergeGallery(complete)
-            if missing > 0 { lastError = "已下载可用主题；有 \(missing) 个主题详情暂不可用，点击刷新重试。" }
-            else { lastError = nil }
+            lastGallerySource = safeItems
+            let merged = mergeGallery(complete)
+            if gallery != merged { gallery = merged }
+            let message = missing > 0 ? "已下载可用主题；有 \(missing) 个主题详情暂不可用，点击刷新重试。" : nil
+            if lastError != message { lastError = message }
         } catch { report(error) }
     }
 
     func refreshFavorites() async {
         selectAccount()
-        favorites = localState.favorites.map(Self.normalizedName)
+        let next = localState.favorites.map(Self.normalizedName)
+        if favorites != next { favorites = next }
     }
 
     func refreshFromServer() async {

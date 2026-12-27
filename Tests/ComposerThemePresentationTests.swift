@@ -85,7 +85,7 @@ final class ComposerThemePresentationTests: XCTestCase {
             let presentation = ThemeComposerPresentation(values: resolved.operit)
             XCTAssertEqual(appearance.radius, 29)
             XCTAssertEqual(appearance.bottom, 10)
-            XCTAssertEqual(presentation.horizontalInset, 12)
+            XCTAssertEqual(presentation.horizontalInset, 20)
             XCTAssertFalse(presentation.attachmentFirst)
             for safeArea in [CGFloat(0), 21, 34] {
                 XCTAssertEqual(presentation.bottomInset(appearance: appearance, safeArea: safeArea), max(10, safeArea))
@@ -111,14 +111,14 @@ final class ComposerThemePresentationTests: XCTestCase {
             let resolved = try config("{\"operit\":{\"strings\":{\"input_style\":\"\(style)\"}}}")
             let presentation = ThemeComposerPresentation(values: resolved.operit)
             XCTAssertEqual(presentation.attachmentFirst, style == "agent")
-            XCTAssertEqual(presentation.horizontalInset, 12)
+            XCTAssertEqual(presentation.horizontalInset, 20)
             XCTAssertEqual(ThemeComposerAppearance(original: resolved.inputBar).radius, 29)
         }
         for floating in [false, true] {
             let resolved = try config("{\"operit\":{\"booleans\":{\"chat_input_floating\":\(floating)}}}")
             let presentation = ThemeComposerPresentation(values: resolved.operit)
             let appearance = ThemeComposerAppearance(original: resolved.inputBar)
-            XCTAssertEqual(presentation.horizontalInset, floating ? 14 : 0)
+            XCTAssertEqual(presentation.horizontalInset, floating ? 20 : 0)
             XCTAssertEqual(appearance.radius, floating ? 28 : 8)
             XCTAssertEqual(resolved.inputBar?.shadow, floating ? 8 : 0)
             XCTAssertEqual(presentation.bottomInset(appearance: appearance, safeArea: 34), floating ? 42 : 34)
@@ -148,6 +148,6 @@ final class ComposerThemePresentationTests: XCTestCase {
         XCTAssertEqual(resolved.inputBar?.radius, 35)
         XCTAssertEqual(resolved.inputBar?.shadow, 5)
         XCTAssertFalse(ThemeComposerPresentation(values: resolved.operit).attachmentFirst)
-        XCTAssertEqual(ThemeComposerPresentation(values: resolved.operit).horizontalInset, 12)
+        XCTAssertEqual(ThemeComposerPresentation(values: resolved.operit).horizontalInset, 20)
     }
 }

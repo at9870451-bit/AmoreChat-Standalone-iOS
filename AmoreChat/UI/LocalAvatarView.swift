@@ -15,7 +15,7 @@ struct LocalAvatarView: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(AmoreThemed.isActive ? (AmoreYujie.isActive ? AmoreYujie.iconWine : AmorePink.iconPink) : ChatTheme.raised)
+            Circle().fill(AmoreThemed.isActive ? AmoreThemed.iconCycle[0] : ChatTheme.raised)
             if let image {
                 Image(uiImage: image)
                     .resizable()

@@ -20,8 +20,14 @@ final class ThemeCenterCoverageUITests: XCTestCase {
             XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 8))
             app.buttons["sidebar.settings"].tap()
         }
-        let entry = app.buttons["settings.row.themes"]
-        reveal(entry); entry.tap()
+        if !app.buttons["theme.custom.new"].exists {
+            let entry = app.buttons["settings.row.themes"]
+            reveal(entry); entry.tap()
+        }
+        let customNew = app.buttons["theme.custom.new"]
+        XCTAssertTrue(customNew.waitForExistence(timeout: 8))
+        for _ in 0..<8 { if customNew.isHittable { break }; app.swipeUp() }
+        customNew.tap()
         XCTAssertTrue(app.buttons["operit.theme.tab.basic"].waitForExistence(timeout: 8))
     }
     private func element(_ identifier: String) -> XCUIElement {
@@ -129,6 +135,7 @@ final class ThemeCenterCoverageUITests: XCTestCase {
     }
     private func closeToRoot() {
         app.buttons["operit.theme.close"].tap()
+        XCTAssertTrue(app.buttons["theme.center.close"].waitForExistence(timeout: 5)); app.buttons["theme.center.close"].tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 5)); app.buttons["settings.close"].tap()
     }
     private func font(_ prefix: String) {
@@ -202,7 +209,7 @@ final class ThemeCenterCoverageUITests: XCTestCase {
                     "show_input_processing_status", "show_chat_floating_dots_animation"]
         exerciseToggles(keys)
         let title = app.textFields["operit.custom_chat_title"]
-        replace(title, "主题标题持久化"); app.navigationBars["主题中心"].tap()
+        replace(title, "主题标题持久化"); app.navigationBars["自定义主题"].tap()
         save(); closeToRoot()
         let reasoning = app.buttons["message.reasoning"]
         XCTAssertTrue(reasoning.waitForExistence(timeout: 8)); reasoning.tap()
@@ -327,6 +334,8 @@ final class ThemeCenterCoverageUITests: XCTestCase {
         XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "0")
         save(); toggle("use_system_theme", true)
         app.buttons["operit.theme.close"].tap(); app.alerts["有未保存的主题更改"].buttons.matching(identifier: "operit.theme.leave.save").firstMatch.tap()
+        XCTAssertTrue(app.buttons["theme.center.close"].waitForExistence(timeout: 8))
+        app.buttons["theme.center.close"].tap()
         XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 8))
         openEditor(fromRoot: false)
         XCTAssertEqual(app.switches["operit.theme.system"].value as? String, "1")

@@ -296,8 +296,15 @@ struct ThemeSummary: Codable, Identifiable, Sendable, Equatable {
 
 /// #RRGGBB / #RRGGBBAA parsing with a safe fallback.
 enum ThemeColor {
+    /// hex 解析在每行/每控件 body 里被反复调用（trim+扫描）；合法 hex 缓存解析结果。
+    private final class Box { let color: Color; init(_ color: Color) { self.color = color } }
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>(); cache.countLimit = 256; return cache
+    }()
+
     static func parse(_ hex: String?, fallback: Color) -> Color {
         guard let hex else { return fallback }
+        if let cached = cache.object(forKey: hex as NSString) { return cached.color }
         var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("#") { s.removeFirst() }
         guard (s.count == 6 || s.count == 8), let value = UInt64(s, radix: 16) else { return fallback }
@@ -313,6 +320,8 @@ enum ThemeColor {
             b = Double(value & 0xFF) / 255
             a = 1
         }
-        return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        let color = Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        cache.setObject(Box(color), forKey: hex as NSString)
+        return color
     }
 }

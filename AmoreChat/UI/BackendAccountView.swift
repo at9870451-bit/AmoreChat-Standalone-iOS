@@ -186,7 +186,7 @@ struct BackendAccountView: View {
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.text)
                             .frame(width: 38, height: 38)
-                            .background(AmoreThemed.isActive ? (AmoreYujie.isActive ? AmoreYujie.iconWine : AmorePink.iconPink) : ChatTheme.raised, in: Circle())
+                            .background(AmoreThemed.isActive ? AmoreThemed.iconCycle[0] : ChatTheme.raised, in: Circle())
                             .overlay {
                                 Circle().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
                                                       style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))

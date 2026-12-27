@@ -3,9 +3,273 @@ import PhotosUI
 import UIKit
 import ImageIO
 
+/// 主题中心分两区：「主题」内置主题网格；「自定义主题」用户自己建的
+/// （编辑器/JSON 导入/草稿/收藏与云主题入口都在这一区，新建按钮也在这区）。
+/// 选中态跨区唯一：当前主题只有一个 applied，选自定义时内置区无选中，
+/// 选内置时自定义区无选中（见 isCustomApplied / selectedBuiltinID）。
 @MainActor
 struct ThemeStudioView: View {
-    var body: some View { OperitThemeEditor() }
+    @Environment(\.dismiss) private var dismiss
+    @State private var editor = false
+    @State private var legacyGallery = false
+    private var manager: ThemeManager { ThemeManager.shared }
+
+    /// 内置主题（amore-* 预设，含默认蜜桃云朵排第一，新主题依次排后）。
+    private var builtIn: [ThemeSummary] {
+        manager.gallery.filter { $0.code.hasPrefix("amore-") }
+            .sorted { ($0.id < 0 ? -$0.id : 1000 + $0.id) < ($1.id < 0 ? -$1.id : 1000 + $1.id) }
+    }
+    /// 自定义区收藏：非内置的收藏（云主题等）；内置收藏仍在「主题」区呈现。
+    private var customFavorites: [ThemeSummary] {
+        manager.favorites.filter { !$0.code.hasPrefix("amore-") }
+    }
+    /// 当前是否自定义主题（编辑器保存应用后 category == "diy"）。
+    private var isCustomApplied: Bool { manager.activeCategory == "diy" }
+    /// 内置区选中 id：自定义生效时为 nil，保证跨区只有一个选中。
+    private var selectedBuiltinID: Int64? { isCustomApplied ? nil : manager.appliedThemeId }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Label(manager.appliedThemeName ?? "默认主题", systemImage: "paintpalette")
+                        .font(.headline)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                    if manager.syncing { ProgressView().controlSize(.small) }
+                    if let error = manager.lastError {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    builtInSection
+                    customSection
+                }.padding(16)
+            }
+            .background {
+                if AmoreThemed.isActive { AmoreThemedBackground() }
+                else { ThemeCanvas(page: "settings").ignoresSafeArea() }
+            }
+            .navigationTitle("主题中心")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }.accessibilityIdentifier("theme.center.close")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("恢复默认") { Task { await manager.resetToDefault() } }
+                        .disabled(manager.syncing).accessibilityIdentifier("theme.reset")
+                }
+            }
+            .sheet(isPresented: $editor) { OperitThemeEditor().amoreThemedSheet() }
+            .sheet(isPresented: $legacyGallery) { LegacyThemeStudioView().amoreThemedSheet() }
+            .task {
+                await manager.start()
+                await manager.refreshFavorites()
+            }
+        }
+    }
+
+    private func sectionTitle(_ title: String, subtitle: String, trailing: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.title3.bold())
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+            Text(subtitle).font(.caption)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+            Spacer()
+            if let trailing {
+                Text(trailing).font(.caption)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+            }
+        }
+    }
+
+    // MARK: - 「主题」区：内置网格
+
+    private var builtInSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("主题", subtitle: "内置主题", trailing: "\(builtIn.count) 个")
+                .accessibilityIdentifier("theme.section.builtin")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(builtIn) { item in builtInCard(item) }
+            }
+        }
+    }
+
+    private func builtInCard(_ item: ThemeSummary) -> some View {
+        let palette = AmoreThemePalettes.palette(for: item.code)
+        let selected = selectedBuiltinID == item.id
+        return Button {
+            Task { await manager.apply(themeId: item.id, name: item.name) }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    if let palette {
+                        LinearGradient(colors: palette.gradient,
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    } else { ChatTheme.raised }
+                    if let hero = palette?.heroImage {
+                        Image(hero).resizable().scaledToFit().frame(height: 96)
+                    } else {
+                        Image(systemName: "paintpalette").font(.title2)
+                            .foregroundStyle(ChatTheme.accent)
+                    }
+                }
+                .frame(height: 110)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                HStack(spacing: 6) {
+                    Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    if item.code == ThemeManager.defaultThemeCode {
+                        Text("默认").font(.caption2)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(ChatTheme.raised, in: Capsule())
+                    }
+                    Spacer()
+                    if selected {
+                        Label("使用中", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(palette?.text ?? ChatTheme.text)
+            }
+            .padding(10)
+            .background(palette?.card ?? ChatTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 20))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(selected ? (palette?.dash ?? ChatTheme.accent)
+                                           : (palette?.dash.opacity(0.45) ?? ChatTheme.line),
+                                  style: StrokeStyle(lineWidth: selected ? 2.5 : 1,
+                                                     dash: selected ? [] : [7, 5]))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(manager.syncing || selected)
+        .accessibilityIdentifier("theme.apply.\(item.code)")
+        .accessibilityValue(selected ? "使用中" : "")
+    }
+
+    // MARK: - 「自定义主题」区：新建 / 编辑导入 / 草稿 / 收藏 / 云主题
+
+    private var customSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("自定义主题", subtitle: "自己建的主题")
+                .accessibilityIdentifier("theme.section.custom")
+            Button {
+                editor = true
+            } label: {
+                Label("新建自定义主题", systemImage: "plus.circle.fill")
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("theme.custom.new")
+            HStack(spacing: 12) {
+                Button {
+                    editor = true
+                } label: {
+                    Label("编辑 / 导入", systemImage: "slider.horizontal.3")
+                        .frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("theme.custom.edit")
+                Button {
+                    legacyGallery = true
+                } label: {
+                    Label("云主题与收藏", systemImage: "cloud")
+                        .frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("theme.custom.gallery")
+            }
+            if isCustomApplied {
+                customRow(name: manager.appliedThemeName ?? "自定义主题",
+                          detail: "使用中", selected: true) { editor = true }
+                    .accessibilityIdentifier("theme.custom.current")
+            }
+            if manager.draftDocument != nil {
+                customRow(name: "本机草稿", detail: "继续编辑", selected: false) { editor = true }
+                    .accessibilityIdentifier("theme.custom.draft")
+            }
+            if !customFavorites.isEmpty {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(customFavorites) { item in favoriteCard(item) }
+                }
+            }
+            if !isCustomApplied && manager.draftDocument == nil && customFavorites.isEmpty {
+                Text("还没有自定义主题，点「新建自定义主题」创建，或从「云主题与收藏」里挑。")
+                    .font(.footnote)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+            }
+        }
+    }
+
+    private func customRow(name: String, detail: String, selected: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "paintbrush")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(detail).font(.caption)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+            .padding(12)
+            .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
+                                  style: StrokeStyle(lineWidth: selected ? 2.5 : 1,
+                                                     dash: selected ? [] : [7, 5]))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func favoriteCard(_ item: ThemeSummary) -> some View {
+        let selected = !isCustomApplied && manager.appliedThemeId == item.id
+        return Button {
+            Task { await manager.apply(themeId: item.id, name: item.name) }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 14).fill(ChatTheme.raised).frame(height: 110)
+                    .overlay {
+                        if let image = item.previewUrl {
+                            ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: 1, blur: 0)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                        } else {
+                            Image(systemName: "paintpalette").font(.title2)
+                                .foregroundStyle(ChatTheme.accent)
+                        }
+                    }
+                HStack(spacing: 6) {
+                    Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Spacer()
+                    if selected {
+                        Label("使用中", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+            }
+            .padding(10)
+            .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 20))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(selected ? (AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.accent)
+                                           : ChatTheme.line,
+                                  lineWidth: selected ? 2.5 : 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(manager.syncing || selected)
+        .accessibilityIdentifier("theme.apply.\(item.code)")
+        .accessibilityValue(selected ? "使用中" : "")
+    }
 }
 
 @MainActor
@@ -39,7 +303,7 @@ struct LegacyThemeStudioView: View {
                 if tab == .diy { editorActions }
             }
             .background { ThemeCanvas(page: "settings").ignoresSafeArea() }
-            .navigationTitle("主题中心")
+            .navigationTitle("云主题与收藏")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
