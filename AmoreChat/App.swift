@@ -183,10 +183,12 @@ private struct TabBarDrawerChrome<Content: View>: View {
     var leadingInset: CGFloat = 16
     let content: Content
     init(drawer: DrawerModel, drawerWidth: CGFloat, canvasWidth: CGFloat,
+         leadingInset: CGFloat = 16,
          @ViewBuilder content: () -> Content) {
         self.drawer = drawer
         self.drawerWidth = drawerWidth
         self.canvasWidth = canvasWidth
+        self.leadingInset = leadingInset
         self.content = content()
     }
     var body: some View {
