@@ -443,4 +443,299 @@ struct RootView: View {
             Text(speech.errorText ?? "")
         }
     }
+
+    private func drawerWidth(for width: CGFloat) -> CGFloat { min(340, width * 0.783) }
+
+    /// 用系统键盘动画时长/曲线过渡 tab 占位与输入栏位置，背景不跳。
+    private func keyboardAnimation(_ note: Notification) -> Animation? {
+        guard !reduceMotion,
+              let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
+              duration > 0 else { return nil }
+        return .easeOut(duration: duration)
+    }
+
+    /// 覆盖式抽屉：聊天页原地不动、完整可见（输入栏/tab 不移位不被切），
+    /// 抽屉从左侧滑入盖在上层，右侧露出段叠遮罩、点遮罩关闭。
+    /// 旧实现把聊天卡右移整个抽屉宽（约 78% 屏宽）却只纵向缩放，右侧必然出屏；
+    /// 等比缩放塞进剩余约 22% 宽度又小到不可读，故选覆盖式。
+    /// 动画只动抽屉 offset 与遮罩 opacity（transform/合成层），不改聊天页布局。
+    private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat,
+                              rawBottomInset: CGFloat) -> some View {
+        let sidebarWidth = drawerWidth(for: size.width)
+        let fullHeight = size.height
+        // 只读布尔：拖动 translation 在 DrawerModel 内，Root 不随每帧重算。
+        let exposed = drawer.isOpen || drawer.isDragging
+        let panEnabled = selectedTab == .chat && !settingsOpen && !modelSettingsOpen && !historySearchOpen
+            && !personaOpen && !worldBookOpen && scenePhase == .active
+        return ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                if !ThemeManager.shared.chatHeaderOverlayMode { header }
+                if let title = controller.currentMarketTitle {
+                    HStack(spacing: 7) {
+                        Image(systemName: "books.vertical.fill").font(.system(size: 13))
+                        Text("已注入：").font(.system(size: 13))
+                        Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button { controller.clearMarketContext() } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除市场上下文")
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20).padding(.vertical, 6)
+                    .background(ChatTheme.surface.opacity(0.9))
+                }
+                if controller.isLoading {
+                    ProgressView("正在读取会话…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Frozen(key: "transcript|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
+                        TranscriptView(controller: controller,
+                                       onReadAloud: { text in
+                            guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
+                            if reader.isSpeaking { reader.stop() }
+                            else { reader.read(text, voiceID: readerVoiceID) }
+                        }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
+                                       forceBottomSignal: forceBottomSignal, jump: historyJump,
+                                       isInteractionSuspended: exposed || settingsOpen || modelSettingsOpen || historySearchOpen)
+                    }
+                    .equatable()
+                }
+                Frozen(key: "composer|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
+                    ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
+                                 onInputFocus: { forceBottomSignal &+= 1 },
+                                 onSpeechStart: beginSpeech, onSpeechStop: finishSpeech,
+                                 speechInputActive: speech.isStarting || speech.isRecording || speech.isFinishing,
+                                 speechPartial: speech.transcript, speechFinishing: speech.isFinishing,
+                                 speechPermissionPending: speech.requestingPermission,
+                                 dismissKeyboardSignal: keyboardDismissSignal,
+                                 bottomSafeAreaInset: bottomInset)
+                }
+                .equatable()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeightBox.height = $0 }
+            }
+            // 内容避开状态栏，壁纸仍铺满整屏（聊天页不移动，见下）。
+            .padding(.top, topInset)
+            .frame(width: size.width, height: fullHeight, alignment: .top)
+            .background {
+                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)") {
+                    ZStack {
+                        ThemeCanvas()
+                        ThemeAmbientOverlay()
+                    }
+                }
+                .equatable()
+            }
+            .overlay(alignment: .top) {
+                if ThemeManager.shared.chatHeaderOverlayMode {
+                    header.padding(.top, topInset)
+                }
+            }
+            .overlay { ThemeFestivalSplash() }
+            // 聊天页不缩放、不移位、不裁剪：抽屉开关全程布局不变，无中间态跳变。
+            .allowsHitTesting(!exposed)
+            .accessibilityHidden(exposed)
+            .zIndex(0)
+            if exposed {
+                // 遮罩叶子只动画 opacity；关闭按钮只占抽屉右侧露出段，点露出段关闭。
+                DrawerScrim(drawer: drawer, width: sidebarWidth,
+                            size: CGSize(width: size.width, height: fullHeight))
+                    .zIndex(1)
+                DrawerPanel(drawer: drawer, width: sidebarWidth) {
+                    Button { setSidebar(false) } label: {
+                        Color.clear
+                            .frame(width: max(0, size.width - sidebarWidth), height: fullHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭侧边栏")
+                    .accessibilityIdentifier("root.sidebar.close")
+                }
+                .offset(x: sidebarWidth)
+                .zIndex(1)
+            }
+            // 抽屉常驻（关时移出屏外），首次打开不重建列表；只动画 offset。
+            // 底 inset 只留 home indicator：tab 栏在抽屉下方被盖住，页脚不再悬空。
+            DrawerPanel(drawer: drawer, width: sidebarWidth) {
+                Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
+                    SidebarView(controller: controller,
+                                topSafeAreaInset: topInset,
+                                bottomSafeAreaInset: rawBottomInset,
+                                onClose: { setSidebar(false) },
+                                onSettings: { setSidebar(false); settingsOpen = true },
+                                onSearch: {
+                                    keyboardDismissSignal &+= 1
+                                    cancelSpeech()
+                                    reader.stop()
+                                    historySearchOpen = true
+                                })
+                        .frame(width: sidebarWidth, height: fullHeight, alignment: .topLeading)
+                        .overlay(alignment: .trailing) {
+                            // 右缘细线代替大阴影：移动层不做逐帧模糊。
+                            Rectangle()
+                                .fill(AmoreThemed.isActive ? AmoreThemed.dash.opacity(0.55) : ChatTheme.line)
+                                .frame(width: 0.5)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                }
+                .equatable()
+            }
+            .zIndex(2)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipped()
+        .background {
+            SidebarPanGesture(isOpen: drawer.isOpen, enabled: panEnabled,
+                              openingRegionHeight: max(0, fullHeight - composerHeightBox.height),
+                onChange: { start, translation in
+                    let began = drawer.update(start: start, translation: translation,
+                        enabled: panEnabled,
+                        openingRegionHeight: max(0, fullHeight - composerHeightBox.height))
+                    if began && !drawer.isOpen {
+                        keyboardDismissSignal &+= 1
+                        cancelSpeech()
+                    }
+                }, onEnd: { _, projected, cancelled in
+                    let destination = cancelled ? drawer.isOpen : drawer.destination(
+                        width: sidebarWidth, predictedTranslation: projected.width)
+                    setSidebar(destination)
+                })
+        }
+        .onChange(of: size.width) { _, _ in setSidebar(drawer.isOpen) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { setSidebar(drawer.isOpen) }
+        }
+    }
+
+    /// 底栏占位高度：键盘弹起时底栏隐藏、占位归零，输入栏贴键盘。
+    /// tab 栏高 46 + 底边距 8 + 与输入栏间距 8。
+    private var tabBarReserve: CGFloat { keyboardVisible ? 0 : 62 }
+
+    private func selectTab(_ tab: RootTab) {
+        if tab == .market { visitedMarket = true }
+        if tab == .settings { visitedSettings = true }
+        if tab != .chat {
+            keyboardDismissSignal &+= 1
+            cancelSpeech()
+            reader.stop()
+            setSidebar(false)
+        }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            selectedTab = tab
+        }
+    }
+
+    /// 胶囊底栏：粉主题白粉底粉虚线边、选中主粉底白图标；御姐深色底金虚线边、选中酒红；
+    /// 非主题保持系统表面色、选中 accent。浮在输入栏下方（会话页两条胶囊上下排）。
+    private var tabBar: some View {
+        // 只留 3 图标（22pt），无文字；选中胶囊高 40，整栏高 46。
+        // 标题仍走 accessibilityLabel，VoiceOver 可读。
+        HStack(spacing: 2) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                let selected = selectedTab == tab
+                Button { selectTab(tab) } label: {
+                    Image(systemName: tab.symbol)
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(tabForeground(selected: selected))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(tabSelectionBackground(selected: selected), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityIdentifier("tab.\(tab.rawValue)")
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        .background(tabBarBackground, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(tabBarBorder,
+                              style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
+                                                 dash: AmoreThemed.isActive ? [7, 5] : []))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(AmoreThemed.isDark ? 0.30 : 0.10), radius: 6, y: 2)
+    }
+
+    private var tabBarBackground: Color {
+        if AmorePink.isActive { return Color(red: 1, green: 0.975, blue: 0.985).opacity(0.97) }
+        if AmoreThemed.isActive { return AmoreThemed.sheetBackground.opacity(0.96) }
+        return ChatTheme.surface.opacity(0.97)
+    }
+    private var tabBarBorder: Color {
+        AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line
+    }
+    private func tabForeground(selected: Bool) -> Color {
+        if selected { return AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
+        if AmoreThemed.isActive { return AmoreThemed.accentText }
+        return ChatTheme.muted
+    }
+    private func tabSelectionBackground(selected: Bool) -> Color {
+        guard selected else { return .clear }
+        if AmoreThemed.isActive { return AmoreThemed.primary }
+        return ChatTheme.accent
+    }
+
+    private func prepareSpeech() {
+        guard !speech.hasPermissions, !speech.requestingPermission else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--isolated-ui-test") { return }
+        #endif
+        speechPermissionTask?.cancel()
+        speechPermissionTask = Task { guard !Task.isCancelled else { return }; await speech.preparePermissions() }
+    }
+
+    private func beginSpeech() {
+        guard !controller.isGenerating && !controller.isImporting else { return }
+        guard speech.hasPermissions else { prepareSpeech(); return }
+        reader.stop()
+        keyboardDismissSignal &+= 1
+        speechStartTask?.cancel()
+        let locale = language == "system" ? Locale.current : Locale(identifier: language)
+        speechStartTask = Task {
+            guard !Task.isCancelled else { return }
+            await speech.start(locale: locale)
+        }
+    }
+
+    private func finishSpeech() {
+        speechStartTask?.cancel()
+        speechStartTask = nil
+        speech.stop()
+    }
+
+    private func cancelSpeech() {
+        speechStartTask?.cancel()
+        speechStartTask = nil
+        speechPermissionTask?.cancel()
+        speechPermissionTask = nil
+        speech.cancel()
+    }
+
+    private func setSidebar(_ open: Bool) {
+        guard open != drawer.isOpen || drawer.isDragging else { drawer.resetDrag(); return }
+        if open && !drawer.isOpen && !drawer.isDragging {
+            keyboardDismissSignal &+= 1
+            cancelSpeech()
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+            drawer.isOpen = open
+            drawer.resetDrag()
+        }
+    }
+
+    private var header: some View {
+        Frozen(key: "header|\(ThemeManager.shared.activeCategory ?? "-")|\(readerMuted)|\(ThemeManager.shared.configVersion)") {
+        ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
+                       onSidebar: { setSidebar(!drawer.isOpen) },
+                       onModels: { modelSettingsOpen = true },
+                       onPersona: { personaOpen = true },
+                       onWorldBook: { worldBookOpen = true })
+        }
+        .equatable()
+    }
 }
