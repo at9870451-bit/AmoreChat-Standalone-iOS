@@ -396,7 +396,7 @@ extension View {
 }
 
 /// 当前是否蜜桃或御姐任一贴纸主题。
-enum AmoreThemed {
+@MainActor enum AmoreThemed {
     @MainActor static var isActive: Bool { AmorePink.isActive || AmoreYujie.isActive }
     static var text: Color { AmoreYujie.isActive ? AmoreYujie.text : AmorePink.text }
     static var muted: Color { AmoreYujie.isActive ? AmoreYujie.muted : AmorePink.muted }
