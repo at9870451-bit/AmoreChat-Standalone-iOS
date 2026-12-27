@@ -324,6 +324,7 @@ struct RootView: View {
             // consumes the status-bar inset; the keyboard still constrains the bottom.
             .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
+    }
 
     var body: some View {
         canvas
