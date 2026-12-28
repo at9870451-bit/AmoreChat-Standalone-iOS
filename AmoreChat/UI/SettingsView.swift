@@ -127,7 +127,7 @@ struct SettingsView: View {
                             .overlay(Circle().strokeBorder(
                                 AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
                                 style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
-                                                   dash: AmoreThemed.isActive ? [7, 5] : [])))
+                                                   dash: AmoreThemed.dashPattern)))
                     }
                     .accessibilityLabel("关闭设置")
                     .accessibilityIdentifier("settings.close")
@@ -318,7 +318,7 @@ struct SettingsView: View {
                         .overlay {
                             if AmoreThemed.isActive {
                                 Capsule().strokeBorder(AmoreThemed.dash,
-                                    style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                    style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                             }
                         }
                         .accessibilityIdentifier("settings.ambientParticles")
@@ -335,7 +335,7 @@ struct SettingsView: View {
                         .overlay {
                             if AmoreThemed.isActive {
                                 Capsule().strokeBorder(AmoreThemed.dash,
-                                    style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                    style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                             }
                         }
                         .accessibilityIdentifier("settings.reasoning.autoFold")
@@ -378,7 +378,7 @@ private struct AmorePinkDashedLine: View {
     }
     var body: some View {
         Line()
-            .stroke(AmoreThemed.dash, style: StrokeStyle(lineWidth: 1, dash: [7, 5]))
+            .stroke(AmoreThemed.dash, style: AmoreThemed.strokeStyle(lineWidth: 1))
             .frame(height: 1)
             .accessibilityHidden(true)
     }
@@ -411,16 +411,16 @@ extension View {
         } else { self }
     }
 
-    /// 行卡：主题卡底 + 虚线边（粉/金）；隐藏系统分隔线避免双线。
+    /// 行卡：主题卡底 + 主题形状边框；隐藏系统分隔线避免双线。
     @ViewBuilder
     func amorePinkSecondaryRow() -> some View {
         if AmoreThemed.isActive {
             listRowBackground(
                 ZStack {
                     AmoreThemed.card
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    AmoreThemed.cardShape(radius: 14)
                         .strokeBorder(AmoreThemed.dash,
-                                      style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                      style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                         .padding(2)
                 }
             )

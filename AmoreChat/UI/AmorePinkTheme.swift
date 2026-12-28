@@ -274,8 +274,13 @@ struct AmoreThemeMotif: View {
                 .font(.system(size: size * 0.52, weight: .semibold))
                 .foregroundStyle(palette.accentText)
                 .frame(width: size, height: size)
-                .background(palette.card.opacity(0.96), in: Circle())
-                .overlay(Circle().strokeBorder(palette.dash.opacity(0.8), lineWidth: 1))
+                .background {
+                    let shape = AmoreInsetShape(
+                        kind: AmoreVisualStyle.forCategory(palette.category)?.iconShape ?? .capsule,
+                        radius: size * 0.32)
+                    shape.fill(palette.card.opacity(0.96))
+                        .overlay(shape.strokeBorder(palette.dash.opacity(0.8), lineWidth: 1))
+                }
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
         }
@@ -396,51 +401,24 @@ private struct AmoreYujieBackgroundContent: View {
             RadialGradient(
                 colors: [AmoreYujie.iconPurple.opacity(0.5), .clear],
                 center: .bottomLeading, startRadius: 0, endRadius: 320)
-            Canvas { context, size in
-                // 固定种子 LCG：细闪位置每帧一致，不闪烁、不依赖随机数。
-                var seed: UInt64 = 0x9E3779B97F4A7C15
-                func next() -> Double {
-                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                    return Double(seed >> 33) / Double(UInt32.max)
-                }
-                let count = max(60, Int(size.width * size.height / 5200))
-                for _ in 0..<count {
-                    let x = next() * size.width
-                    let y = next() * size.height
-                    let diameter = 1.2 + next() * 2.6
-                    let alpha = 0.25 + next() * 0.6
-                    let rect = CGRect(x: x - diameter / 2, y: y - diameter / 2,
-                                      width: diameter, height: diameter)
-                    context.fill(Path(ellipseIn: rect),
-                                 with: .color(AmoreYujie.accentText.opacity(alpha)))
-                    if diameter > 3.1 {
-                        // 大一点的闪点加十字星芒。
-                        var star = Path()
-                        let r = diameter * 2.4
-                        star.move(to: CGPoint(x: x - r, y: y)); star.addLine(to: CGPoint(x: x + r, y: y))
-                        star.move(to: CGPoint(x: x, y: y - r)); star.addLine(to: CGPoint(x: x, y: y + r))
-                        context.stroke(star, with: .color(AmoreYujie.accentText.opacity(alpha * 0.55)),
-                                       lineWidth: 0.7)
-                    }
-                }
+            if let style = AmoreVisualStyle.forCategory("amore-yujie"),
+               let palette = AmoreThemePalettes.palette(for: "amore-yujie") {
+                AmoreThemeTexture(palette: palette, style: style)
             }
         }
     }
 }
 
-/// 深色半透明卡片：圆角 28、1.5 金虚线边框、酒红阴影。
+/// 御姐卡片：微圆角实线金边 + 内双线框（不再虚线）。
 struct AmoreYujieCard: ViewModifier {
     var radius: CGFloat = 28
     func body(content: Content) -> some View {
-        content
-            .background(AmoreYujie.card.opacity(0.88),
-                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(AmoreYujie.dash,
-                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+        content.background {
+            if let palette = AmoreThemePalettes.palette(for: "amore-yujie"),
+               let style = AmoreVisualStyle.forCategory("amore-yujie") {
+                AmoreThemeCardSurface(palette: palette, style: style)
             }
-            .shadow(color: AmoreYujie.primary.opacity(0.28), radius: 5, y: 2)
+        }
     }
 }
 
@@ -486,8 +464,10 @@ struct AmoreYujieIconCircle: View {
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(slot == 1 ? AmoreYujie.sheetBackground : AmoreYujie.text)
             .frame(width: 44, height: 44)
-            .background(AmoreYujie.iconCycle[slot], in: Circle())
-            .overlay(Circle().strokeBorder(AmoreYujie.gold.opacity(0.55), lineWidth: 1))
+            .background(AmoreYujie.iconCycle[slot],
+                        in: AmoreInsetShape(kind: .micro, radius: 10))
+            .overlay(AmoreInsetShape(kind: .micro, radius: 10)
+                .strokeBorder(AmoreYujie.gold.opacity(0.55), lineWidth: 1))
             .accessibilityHidden(true)
     }
 }
@@ -710,70 +690,27 @@ struct AmorePaletteBackground: View {
                                center: .topTrailing, startRadius: 0, endRadius: 340)
                 RadialGradient(colors: [palette.glowBottom.opacity(palette.isDark ? 0.45 : 0.5), .clear],
                                center: .bottomLeading, startRadius: 0, endRadius: 320)
-                Canvas { context, size in
-                    if palette.sparkle {
-                        var seed: UInt64 = 0x2545F4914F6CDD1D
-                        func next() -> Double {
-                            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                            return Double(seed >> 33) / Double(UInt32.max)
-                        }
-                        let count = max(60, Int(size.width * size.height / 5200))
-                        for _ in 0..<count {
-                            let x = next() * size.width
-                            let y = next() * size.height
-                            let diameter = 1.2 + next() * 2.6
-                            let alpha = 0.25 + next() * 0.6
-                            let rect = CGRect(x: x - diameter / 2, y: y - diameter / 2,
-                                              width: diameter, height: diameter)
-                            context.fill(Path(ellipseIn: rect),
-                                         with: .color(palette.dot.opacity(alpha)))
-                            if diameter > 3.1 {
-                                var star = Path()
-                                let r = diameter * 2.4
-                                star.move(to: CGPoint(x: x - r, y: y)); star.addLine(to: CGPoint(x: x + r, y: y))
-                                star.move(to: CGPoint(x: x, y: y - r)); star.addLine(to: CGPoint(x: x, y: y + r))
-                                context.stroke(star, with: .color(palette.dot.opacity(alpha * 0.55)),
-                                               lineWidth: 0.7)
-                            }
-                        }
-                    } else {
-                        let spacing: CGFloat = 42
-                        var row = 0
-                        var y: CGFloat = spacing / 2
-                        while y < size.height + spacing {
-                            var x: CGFloat = (row % 2 == 0) ? spacing / 2 : spacing
-                            while x < size.width + spacing {
-                                let diameter: CGFloat = ((row + Int(x / spacing)) % 3 == 0) ? 8 : 5
-                                let rect = CGRect(x: x - diameter / 2, y: y - diameter / 2,
-                                                  width: diameter, height: diameter)
-                                context.fill(Path(ellipseIn: rect),
-                                             with: .color(palette.dot.opacity(0.5)))
-                                x += spacing
-                            }
-                            y += spacing
-                            row += 1
-                        }
-                    }
+                if let style = AmoreVisualStyle.forCategory(palette.category) {
+                    AmoreThemeTexture(palette: palette, style: style)
                 }
             }
         }
     }
 }
 
-/// 新增主题通用虚线卡片。
+/// 主题卡片：形状/边框/发光按视觉语言（切角/叶形/尖拱/盾形/无边…）。
 struct AmorePaletteCard: ViewModifier {
     let palette: AmoreThemePalette
     var radius: CGFloat = 28
     func body(content: Content) -> some View {
-        content
-            .background(palette.card.opacity(palette.isDark ? 0.88 : 0.96),
-                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay {
+        content.background {
+            if let style = AmoreVisualStyle.forCategory(palette.category) {
+                AmoreThemeCardSurface(palette: palette, style: style)
+            } else {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(palette.dash,
-                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                    .fill(palette.card.opacity(palette.isDark ? 0.88 : 0.96))
             }
-            .shadow(color: palette.dash.opacity(palette.isDark ? 0.28 : 0.16), radius: 5, y: 2)
+        }
     }
 }
 
@@ -818,8 +755,14 @@ struct AmoreThemedIconCircle: View {
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .background(palette.iconCycle[slot], in: Circle())
-                .overlay(Circle().strokeBorder(palette.dash.opacity(0.55), lineWidth: 1))
+                .background(palette.iconCycle[slot],
+                            in: AmoreInsetShape(
+                                kind: AmoreVisualStyle.forCategory(palette.category)?.iconShape ?? .capsule,
+                                radius: 14))
+                .overlay(AmoreInsetShape(
+                            kind: AmoreVisualStyle.forCategory(palette.category)?.iconShape ?? .capsule,
+                            radius: 14)
+                    .strokeBorder(palette.dash.opacity(0.55), lineWidth: 1))
                 .accessibilityHidden(true)
         } else {
             Image(systemName: symbol)

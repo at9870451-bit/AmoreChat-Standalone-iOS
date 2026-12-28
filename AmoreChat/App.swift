@@ -143,34 +143,31 @@ private struct Frozen<Content: View>: View, Equatable {
 /// 输入栏高度只供抽屉手势区域计算，存普通盒子：高度变化不失效 RootView。
 @MainActor private final class ComposerHeightBox { var height: CGFloat = 144 }
 
-/// 抽屉遮罩叶子：唯一读 progress 的小视图之一，拖动每帧只刷新它。
-private struct DrawerScrim: View {
+/// 抽屉在下（fix1 原抽屉，ThemeCanvas 背景铺满整屏），聊天页整卡右移 + 微缩放 + 圆角，
+/// 右侧露出约 18% 聊天卡。唯一读 progress 的叶子，拖动每帧只动
+/// offset/scale/clip（合成层），聊天内容本身被 Frozen 冻结不重算。
+private struct ChatCardChrome<Content: View>: View {
     let drawer: DrawerModel
-    let width: CGFloat
+    let drawerWidth: CGFloat
     let size: CGSize
-    var body: some View {
-        Color.black.opacity(0.32 * drawer.progress(width: width))
-            .frame(width: size.width, height: size.height)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// 抽屉面板叶子：offset/命中随 progress/isOpen 变化，内容本身被 Frozen 冻结。
-private struct DrawerPanel<Content: View>: View {
-    let drawer: DrawerModel
-    let width: CGFloat
     let content: Content
-    init(drawer: DrawerModel, width: CGFloat, @ViewBuilder content: () -> Content) {
+    init(drawer: DrawerModel, drawerWidth: CGFloat, size: CGSize,
+         @ViewBuilder content: () -> Content) {
         self.drawer = drawer
-        self.width = width
+        self.drawerWidth = drawerWidth
+        self.size = size
         self.content = content()
     }
     var body: some View {
+        let progress = drawer.progress(width: drawerWidth)
+        let scale = 1 - 0.035 * progress
+        // 左缘落在 drawerWidth（约 82% 屏宽）：offset 补偿缩放的居中内缩。
+        let offset = progress * (drawerWidth - size.width * 0.0175)
         content
-            .offset(x: -width * (1 - drawer.progress(width: width)))
-            .allowsHitTesting(drawer.isOpen && !drawer.isDragging)
-            .accessibilityHidden(!drawer.isOpen || drawer.isDragging)
+            .clipShape(RoundedRectangle(cornerRadius: 30 * progress, style: .continuous))
+            .shadow(color: .black.opacity(0.28 * progress), radius: 24, x: -8, y: 0)
+            .scaleEffect(scale)
+            .offset(x: offset)
     }
 }
 
@@ -444,7 +441,7 @@ struct RootView: View {
         }
     }
 
-    private func drawerWidth(for width: CGFloat) -> CGFloat { min(340, width * 0.783) }
+    private func drawerWidth(for width: CGFloat) -> CGFloat { min(420, width * 0.82) }
 
     /// 用系统键盘动画时长/曲线过渡 tab 占位与输入栏位置，背景不跳。
     private func keyboardAnimation(_ note: Notification) -> Animation? {
@@ -454,11 +451,9 @@ struct RootView: View {
         return .easeOut(duration: duration)
     }
 
-    /// 覆盖式抽屉：聊天页原地不动、完整可见（输入栏/tab 不移位不被切），
-    /// 抽屉从左侧滑入盖在上层，右侧露出段叠遮罩、点遮罩关闭。
-    /// 旧实现把聊天卡右移整个抽屉宽（约 78% 屏宽）却只纵向缩放，右侧必然出屏；
-    /// 等比缩放塞进剩余约 22% 宽度又小到不可读，故选覆盖式。
-    /// 动画只动抽屉 offset 与遮罩 opacity（transform/合成层），不改聊天页布局。
+    /// fix1 原抽屉在下（内容宽约 82% 屏宽，ThemeCanvas 背景铺满整屏），聊天页整卡
+    /// 右移 + 微缩放 + 圆角，右侧露出约 18% 聊天卡，点露出段关闭。
+    /// 动画只动聊天卡 offset/scale/clip（合成层），不改聊天页内部布局。
     private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat,
                               rawBottomInset: CGFloat) -> some View {
         let sidebarWidth = drawerWidth(for: size.width)
@@ -468,6 +463,28 @@ struct RootView: View {
         let panEnabled = selectedTab == .chat && !settingsOpen && !modelSettingsOpen && !historySearchOpen
             && !personaOpen && !worldBookOpen && scenePhase == .active
         return ZStack(alignment: .topLeading) {
+            // 抽屉常驻聊天卡下方（关时被整卡盖住），首次打开不重建列表。
+            // 底 inset 只留 home indicator：tab 栏随聊天卡移走/淡出。
+            Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
+                SidebarView(controller: controller,
+                            topSafeAreaInset: topInset,
+                            bottomSafeAreaInset: rawBottomInset,
+                            contentWidth: sidebarWidth,
+                            onClose: { setSidebar(false) },
+                            onSettings: { setSidebar(false); settingsOpen = true },
+                            onSearch: {
+                                keyboardDismissSignal &+= 1
+                                cancelSpeech()
+                                reader.stop()
+                                historySearchOpen = true
+                            })
+                    .frame(width: size.width, height: fullHeight, alignment: .topLeading)
+            }
+            .equatable()
+            .allowsHitTesting(exposed && !drawer.isDragging)
+            .accessibilityHidden(!exposed)
+            .zIndex(0)
+            ChatCardChrome(drawer: drawer, drawerWidth: sidebarWidth, size: size) {
             VStack(spacing: 0) {
                 if !ThemeManager.shared.chatHeaderOverlayMode { header }
                 if let title = controller.currentMarketTitle {
@@ -533,56 +550,22 @@ struct RootView: View {
                 }
             }
             .overlay { ThemeFestivalSplash() }
-            // 聊天页不缩放、不移位、不裁剪：抽屉开关全程布局不变，无中间态跳变。
-            .allowsHitTesting(!exposed)
             .accessibilityHidden(exposed)
-            .zIndex(0)
-            if exposed {
-                // 遮罩叶子只动画 opacity；关闭按钮只占抽屉右侧露出段，点露出段关闭。
-                DrawerScrim(drawer: drawer, width: sidebarWidth,
-                            size: CGSize(width: size.width, height: fullHeight))
-                    .zIndex(1)
-                DrawerPanel(drawer: drawer, width: sidebarWidth) {
+            .overlay {
+                // 点露出的聊天卡关闭：按钮随卡一起移位，只在打开且未拖动时命中。
+                if exposed {
                     Button { setSidebar(false) } label: {
-                        Color.clear
-                            .frame(width: max(0, size.width - sidebarWidth), height: fullHeight)
-                            .contentShape(Rectangle())
+                        Color.clear.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .allowsHitTesting(drawer.isOpen && !drawer.isDragging)
                     .accessibilityLabel("关闭侧边栏")
                     .accessibilityIdentifier("root.sidebar.close")
                 }
-                .offset(x: sidebarWidth)
-                .zIndex(1)
             }
-            // 抽屉常驻（关时移出屏外），首次打开不重建列表；只动画 offset。
-            // 底 inset 只留 home indicator：tab 栏在抽屉下方被盖住，页脚不再悬空。
-            DrawerPanel(drawer: drawer, width: sidebarWidth) {
-                Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
-                    SidebarView(controller: controller,
-                                topSafeAreaInset: topInset,
-                                bottomSafeAreaInset: rawBottomInset,
-                                onClose: { setSidebar(false) },
-                                onSettings: { setSidebar(false); settingsOpen = true },
-                                onSearch: {
-                                    keyboardDismissSignal &+= 1
-                                    cancelSpeech()
-                                    reader.stop()
-                                    historySearchOpen = true
-                                })
-                        .frame(width: sidebarWidth, height: fullHeight, alignment: .topLeading)
-                        .overlay(alignment: .trailing) {
-                            // 右缘细线代替大阴影：移动层不做逐帧模糊。
-                            Rectangle()
-                                .fill(AmoreThemed.isActive ? AmoreThemed.dash.opacity(0.55) : ChatTheme.line)
-                                .frame(width: 0.5)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                }
-                .equatable()
+            .allowsHitTesting(!exposed || drawer.isOpen)
             }
-            .zIndex(2)
+            .zIndex(1)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
@@ -627,8 +610,8 @@ struct RootView: View {
         }
     }
 
-    /// 胶囊底栏：粉主题白粉底粉虚线边、选中主粉底白图标；御姐深色底金虚线边、选中酒红；
-    /// 非主题保持系统表面色、选中 accent。浮在输入栏下方（会话页两条胶囊上下排）。
+    /// 底栏形状按主题：蜜桃胶囊虚线 / 御姐霸总微圆实线 / 赛博切角 /
+    /// 森系叶形 / 骑士盾形 / 血族尖拱 / 电竞斜切；非主题胶囊。
     private var tabBar: some View {
         // 只留 3 图标（22pt），无文字；选中胶囊高 40，整栏高 46。
         // 标题仍走 accessibilityLabel，VoiceOver 可读。
@@ -640,7 +623,9 @@ struct RootView: View {
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(tabForeground(selected: selected))
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(tabSelectionBackground(selected: selected), in: Capsule())
+                        .background(tabSelectionBackground(selected: selected),
+                                    in: AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule,
+                                                        radius: 20))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -650,15 +635,22 @@ struct RootView: View {
             }
         }
         .padding(3)
-        .background(tabBarBackground, in: Capsule())
+        .background(tabBarBackground,
+                    in: AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule,
+                                        radius: 23))
         .overlay {
-            Capsule()
-                .strokeBorder(tabBarBorder,
-                              style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.7,
-                                                 dash: AmoreThemed.isActive ? [7, 5] : []))
-                .allowsHitTesting(false)
+            if AmoreThemed.style?.borderWidth != 0 {
+                AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule, radius: 23)
+                    .strokeBorder(tabBarBorder,
+                                  style: AmoreThemed.isActive
+                                      ? AmoreThemed.strokeStyle(lineWidth: 1.5)
+                                      : StrokeStyle(lineWidth: 0.7))
+                    .allowsHitTesting(false)
+            }
         }
-        .shadow(color: .black.opacity(AmoreThemed.isDark ? 0.30 : 0.10), radius: 6, y: 2)
+        .shadow(color: AmoreThemed.style?.glow == true ? AmoreThemed.dash.opacity(0.45)
+                : .black.opacity(AmoreThemed.isDark ? 0.30 : 0.10),
+                radius: AmoreThemed.style?.glow == true ? 10 : 6, y: 2)
     }
 
     private var tabBarBackground: Color {

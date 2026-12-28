@@ -6,6 +6,9 @@ import UIKit
     @Bindable var controller: ChatController
     var topSafeAreaInset: CGFloat = 0
     var bottomSafeAreaInset: CGFloat = 0
+    /// 抽屉内容宽（约 82% 屏宽）；ThemeCanvas 背景铺满整屏，
+    /// 聊天卡右移露出的圆角下也不露白。
+    var contentWidth: CGFloat? = nil
     let onClose: () -> Void
     let onSettings: () -> Void
     let onSearch: () -> Void
@@ -43,9 +46,10 @@ import UIKit
                 .padding(.bottom, max(0, bottomSafeAreaInset))
         }
         .padding(.top, max(0, topSafeAreaInset))
+        .frame(width: contentWidth, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(ThemeComposerAppearance.color(ThemeManager.shared.config.operit?.bool("use_custom_navigation_drawer_accent_color") == true ? ThemeManager.shared.config.operit?.hex("custom_navigation_drawer_accent_color") : ThemeManager.shared.config.navigation?.drawer?.fg, ChatTheme.text))
-        .background { ThemeCanvas(page: "sidebar").ignoresSafeArea(.container, edges: .bottom) }
+        .background { ThemeCanvas(page: "sidebar").ignoresSafeArea() }
         .sheet(isPresented: $showsAvatarEditor) {
             AvatarSetupView()
         }

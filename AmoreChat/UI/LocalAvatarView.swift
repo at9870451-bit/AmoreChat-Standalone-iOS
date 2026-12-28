@@ -32,7 +32,7 @@ struct LocalAvatarView: View {
         .clipShape(Circle())
         .overlay {
             Circle().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
-                                  style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                  style: AmoreThemed.strokeStyle(lineWidth: 1.5))
         }
         .accessibilityLabel(image == nil ? "默认头像" : "本机头像")
     }

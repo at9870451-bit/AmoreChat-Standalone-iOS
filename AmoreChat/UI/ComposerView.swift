@@ -205,11 +205,13 @@ struct ComposerView: View {
             } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
         }
         .overlay {
-            // 粉主题粉虚线胶囊边 / 御姐金虚线边；非主题保持原单行样式（appearance 自带边）。
-            if AmoreThemed.isActive {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+            // 输入栏边框按主题形状：蜜桃虚线胶囊 / 赛博切角发光 / 血族尖拱…
+            if let visual = AmoreThemed.style, visual.borderWidth > 0 {
+                AmoreInsetShape(kind: visual.tabShape, radius: 24)
                     .strokeBorder(AmoreThemed.dash,
-                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                                  style: visual.strokeStyle(lineWidth: 1.5))
+                    .shadow(color: visual.glow ? AmoreThemed.dash.opacity(0.5) : .clear,
+                            radius: visual.glow ? 8 : 0)
                     .allowsHitTesting(false)
             }
         }

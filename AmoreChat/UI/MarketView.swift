@@ -174,7 +174,7 @@ struct MarketView: View {
                 .overlay {
                     Capsule().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
                                            style: StrokeStyle(lineWidth: 1.5,
-                                                              dash: AmoreThemed.isActive ? [7, 5] : []))
+                                                              dash: AmoreThemed.dashPattern))
                 }
                 .contentShape(Capsule())
             }
@@ -276,7 +276,7 @@ struct MarketView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .aspectRatio(0.72, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(AmoreThemed.cardShape())
         .overlay(alignment: .topLeading) {
             Text(item.kind.title)
                 .font(.system(size: 11, weight: .semibold))
@@ -289,14 +289,14 @@ struct MarketView: View {
         }
         .overlay {
             if AmoreThemed.isActive {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                AmoreThemed.cardShape()
                     .strokeBorder(AmoreThemed.dash.opacity(0.65),
-                                  style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                  style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                     .allowsHitTesting(false)
             }
         }
         .shadow(color: .black.opacity(AmoreThemed.isDark ? 0.35 : 0.12), radius: 6, y: 3)
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(AmoreThemed.cardShape())
         .accessibilityLabel("\(item.title)，\(item.kind.title)")
     }
 
@@ -473,7 +473,7 @@ private struct MarketSearchView: View {
                     .overlay {
                         Capsule().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
                                                style: StrokeStyle(lineWidth: 1.5,
-                                                                  dash: AmoreThemed.isActive ? [7, 5] : []))
+                                                                  dash: AmoreThemed.dashPattern))
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -592,7 +592,7 @@ private struct FlowChips: View {
                         .overlay {
                             if AmoreThemed.isActive {
                                 Capsule().strokeBorder(AmoreThemed.dash,
-                                                       style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                                                       style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                             }
                         }
                 }
@@ -776,7 +776,7 @@ private struct MarketUploadView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
                                   style: StrokeStyle(lineWidth: 1.5,
-                                                     dash: AmoreThemed.isActive ? [7, 5] : []))
+                                                     dash: AmoreThemed.dashPattern))
             }
             .gesture(
                 DragGesture()
@@ -1134,19 +1134,20 @@ private struct MarketDetailView: View {
                     MarketCoverImage(urlString: item.coverUrl, kind: item.kind)
                         .frame(maxWidth: .infinity)
                         .frame(height: 340)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .clipShape(AmoreThemed.cardShape())
                         .overlay {
                             if AmoreThemed.isActive {
-                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                AmoreThemed.cardShape()
                                     .strokeBorder(AmoreThemed.dash.opacity(0.65),
-                                                  style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                                  style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                                     .allowsHitTesting(false)
                             }
                         }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.title)
-                            .font(.system(size: 26, weight: .bold))
+                            .font(AmoreThemed.titleFont(size: 26, weight: .bold))
+                            .tracking(AmoreThemed.titleTracking)
                             .foregroundStyle(textColor)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -1236,7 +1237,7 @@ private struct MarketDetailView: View {
                                     Capsule().strokeBorder(
                                         AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line,
                                         style: StrokeStyle(lineWidth: 1.5,
-                                                           dash: AmoreThemed.isActive ? [7, 5] : []))
+                                                           dash: AmoreThemed.dashPattern))
                                 }
                                 .contentShape(Capsule())
                         }
@@ -1307,11 +1308,11 @@ private struct MarketDetailView: View {
         .padding(16)
         .background(AmoreThemed.isActive ? AmoreThemed.card.opacity(AmoreThemed.isDark ? 0.88 : 0.96)
                         : ChatTheme.surface,
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    in: AmoreThemed.cardShape())
         .overlay {
             if AmoreThemed.isActive {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(AmoreThemed.dash, style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                AmoreThemed.cardShape()
+                    .strokeBorder(AmoreThemed.dash, style: AmoreThemed.strokeStyle(lineWidth: 1.5))
                     .allowsHitTesting(false)
             }
         }

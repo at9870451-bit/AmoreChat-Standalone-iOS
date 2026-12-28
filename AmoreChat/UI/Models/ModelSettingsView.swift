@@ -184,7 +184,7 @@ struct ModelSettingsView: View {
                     .overlay {
                         if AmoreThemed.isActive {
                             Rectangle().strokeBorder(AmoreThemed.dash,
-                                style: StrokeStyle(lineWidth: 1.2, dash: [7, 5]))
+                                style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                         }
                     }
             }

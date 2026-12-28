@@ -42,7 +42,7 @@ import SwiftUI
                 .background(AmoreThemed.sheetBackground, in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(AmoreThemed.dash,
-                                           style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                                           style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                 }
                 .accessibilityIdentifier("account.auth.mode")
                 .disabled(account.doingNetworkWork)
@@ -202,7 +202,7 @@ private extension View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(AmoreThemed.dash,
-                                      style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                                      style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                 }
         } else { self }
     }

@@ -189,7 +189,7 @@ struct BackendAccountView: View {
                             .background(AmoreThemed.isActive ? AmoreThemed.iconCycle[0] : ChatTheme.raised, in: Circle())
                             .overlay {
                                 Circle().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
-                                                      style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                                                      style: AmoreThemed.strokeStyle(lineWidth: 1.2))
                             }
                     }
                     .buttonStyle(.plain)
@@ -302,7 +302,7 @@ struct BackendAccountView: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 14)
                         .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
-                                      style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                                      style: AmoreThemed.strokeStyle(lineWidth: 1.5))
                 }
         }
         .buttonStyle(.plain)
@@ -319,7 +319,7 @@ struct BackendAccountView: View {
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line.opacity(0.5),
                                   style: StrokeStyle(lineWidth: AmoreThemed.isActive ? 1.5 : 0.6,
-                                                     dash: AmoreThemed.isActive ? [7, 5] : []))
+                                                     dash: AmoreThemed.dashPattern))
                     .allowsHitTesting(false)
             }
     }

@@ -38,11 +38,15 @@ struct ChatHeaderView: View {
             .foregroundStyle(ThemeComposerAppearance.color(o?.hex("chat_header_history_icon_color"), tint))
             .fixedSize()
             .background {
-                if AmoreThemed.isActive {
-                    Circle().fill(AmorePink.isActive ? Color.white.opacity(0.96)
-                                  : AmoreThemed.sheetBackground.opacity(0.96))
-                        .overlay(Circle().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
-                        .shadow(color: AmoreThemed.dash.opacity(0.20), radius: 5, y: 2)
+                if let visual = AmoreThemed.style {
+                    let shape = AmoreInsetShape(kind: visual.iconShape, radius: 14)
+                    shape.fill(AmorePink.isActive ? Color.white.opacity(0.96)
+                               : AmoreThemed.sheetBackground.opacity(0.96))
+                        .overlay(shape.strokeBorder(AmoreThemed.dash,
+                                                    style: visual.strokeStyle(lineWidth: 1.5)))
+                        .shadow(color: visual.glow ? AmoreThemed.dash.opacity(0.5)
+                                : AmoreThemed.dash.opacity(0.20),
+                                radius: visual.glow ? 8 : 5, y: 2)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
             .accessibilityLabel("打开历史对话")
@@ -50,7 +54,9 @@ struct ChatHeaderView: View {
             if controller.hasStoredMessages || !title.isEmpty {
                 Button { onModels() } label: {
                     Text(title.isEmpty ? (controller.currentSessionTitle ?? "新对话") : title)
-                        .font(.system(size: titleSize, weight: .regular)).foregroundStyle(fg).lineLimit(1)
+                        .font(AmoreThemed.titleFont(size: titleSize, weight: .regular))
+                        .tracking(AmoreThemed.titleTracking)
+                        .foregroundStyle(fg).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -98,11 +104,15 @@ struct ChatHeaderView: View {
             .buttonStyle(ChatHeaderBareButtonStyle())
             .fixedSize()
             .background {
-                if AmoreThemed.isActive {
-                    Capsule().fill(AmorePink.isActive ? Color.white.opacity(0.96)
-                                   : AmoreThemed.sheetBackground.opacity(0.96))
-                        .overlay(Capsule().strokeBorder(AmoreThemed.dash, lineWidth: 1.5))
-                        .shadow(color: AmoreThemed.dash.opacity(0.20), radius: 5, y: 2)
+                if let visual = AmoreThemed.style {
+                    let shape = AmoreInsetShape(kind: visual.tabShape, radius: 22)
+                    shape.fill(AmorePink.isActive ? Color.white.opacity(0.96)
+                               : AmoreThemed.sheetBackground.opacity(0.96))
+                        .overlay(shape.strokeBorder(AmoreThemed.dash,
+                                                    style: visual.strokeStyle(lineWidth: 1.5)))
+                        .shadow(color: visual.glow ? AmoreThemed.dash.opacity(0.5)
+                                : AmoreThemed.dash.opacity(0.20),
+                                radius: visual.glow ? 8 : 5, y: 2)
                 } else { ChatHeaderGlassSurface(tint: glassTint) }
             }
         }

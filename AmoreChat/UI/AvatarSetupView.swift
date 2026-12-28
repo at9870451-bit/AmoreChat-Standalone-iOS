@@ -46,7 +46,7 @@ struct AvatarSetupView: View {
                             .overlay {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                                     .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
-                                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                                                  style: AmoreThemed.strokeStyle(lineWidth: 1.5))
                             }
                     }
                     .avatarSetupPickerStyle()

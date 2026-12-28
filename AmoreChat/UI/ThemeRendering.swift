@@ -221,9 +221,13 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                                            fallback: .clear)
         let shadowRadius = CGFloat(ThemeProtocol.clamped(bubble?.shadow, 0...16, fallback: 0))
         let hasBubbleFill = ThemeProtocol.validColor(bubble?.bg)
+        let visual = showsMotif ? AmoreThemed.style : nil
+        let shape = AmoreInsetShape(kind: visual?.bubbleShape ?? .rounded,
+                                    radius: visual?.bubbleRadius ?? radius)
         let painted = content
             .font(.system(size: CGFloat(ThemeProtocol.clamped(bubble?.fontSize, 10...36, fallback: 16.5)),
-                          weight: Self.weight(bubble?.fontWeight)))
+                          weight: Self.weight(bubble?.fontWeight),
+                          design: visual?.titleDesign ?? .default))
             .foregroundStyle(color)
             .padding(.leading, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_left" : "bubble_ai_content_padding_left", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
             .padding(.trailing, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_right" : "bubble_ai_content_padding_right", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
@@ -233,24 +237,31 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                 ZStack {
                     if hasBubbleFill {
                         // 阴影只挂气泡形状层：此前挂在整段文本上，
-                        // 每行滚动都要对文本做离屏模糊。
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(ThemeColor.parse(bubble?.bg, fallback: .clear).opacity(alpha))
-                            .shadow(color: shadowColor, radius: shadowRadius)
+                        // 每行滚动都要对文本做离屏模糊。形状按主题视觉语言。
+                        shape.fill(ThemeColor.parse(bubble?.bg, fallback: .clear).opacity(alpha))
+                            .shadow(color: visual?.glow == true ? AmoreThemed.dash.opacity(0.5) : shadowColor,
+                                    radius: visual?.glow == true ? 9 : shadowRadius)
                     }
                     if let image = bubble?.imageUrl {
                         ThemeImageLayer(raw: image, bundledName: nil, fit: false, alpha: alpha, blur: 0)
-                            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                            .clipShape(shape)
                     }
                     if let operit { OperitBubbleSurface(values: operit, user: isUser, radius: radius) }
                 }
             }
             .overlay {
-                if ThemeProtocol.validColor(bubble?.borderColor) {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(ThemeColor.parse(bubble?.borderColor, fallback: .clear),
-                                      lineWidth: CGFloat(ThemeProtocol.clamped(bubble?.borderWidth, 0...8, fallback: 0)))
+                // 国风无边框；蜜桃虚线、其余实线。
+                if ThemeProtocol.validColor(bubble?.borderColor), visual?.borderWidth != 0 {
+                    shape.strokeBorder(ThemeColor.parse(bubble?.borderColor, fallback: .clear),
+                                       style: visual?.strokeStyle(lineWidth: CGFloat(ThemeProtocol.clamped(bubble?.borderWidth, 0...8, fallback: 1.2)))
+                                           ?? StrokeStyle(lineWidth: CGFloat(ThemeProtocol.clamped(bubble?.borderWidth, 0...8, fallback: 0))))
                         .allowsHitTesting(false)
+                }
+                if visual?.leadingAccentBar == true, hasBubbleFill {
+                    HStack(spacing: 0) {
+                        Rectangle().fill(AmoreThemed.dash.opacity(0.8)).frame(width: 3)
+                        Spacer(minLength: 0)
+                    }.clipShape(shape).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: isUser ? .topTrailing : .topLeading) {
