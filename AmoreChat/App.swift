@@ -333,7 +333,7 @@ struct RootView: View {
         .statusBarHidden(ThemeManager.shared.statusBarHidden)
     }
 
-    var body: some View {
+    private var styledOverlays: some View {
         styledCanvas
         .overlay(alignment: .top) {
             Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)") {
@@ -407,6 +407,10 @@ struct RootView: View {
         .onChange(of: controller.completedReplyText) { _, reply in
             if let reply { handleCompletedReply(reply) }
         }
+    }
+
+    private var styledSheets: some View {
+        styledOverlays
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
@@ -466,6 +470,10 @@ struct RootView: View {
         } message: {
             Text(extrasNotice ?? "")
         }
+    }
+
+    var body: some View {
+        styledSheets
     }
 
     private func dismissAnnouncement() {
