@@ -75,6 +75,7 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ModelCapabilities.swift" \
   "$ROOT/AmoreChat/Core/ThemeModel.swift" \
   "$ROOT/AmoreChat/Core/OperitThemeValues.swift" \
   "$ROOT/AmoreChat/Core/OperitThemeDefaults.swift" \
@@ -99,6 +100,7 @@ xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" \
   "$ROOT/AmoreChat/Core/BackgroundRefreshPolicy.swift" \
   "$ROOT/AmoreChat/Core/BackgroundPublicConfigStore.swift" \
   "$ROOT/AmoreChat/Core/BackendAPI.swift" \
+  "$ROOT/AmoreChat/Core/ModelCapabilities.swift" \
   "$ROOT/AmoreChat/Core/ThemeModel.swift" \
   "$ROOT/AmoreChat/Core/OperitThemeValues.swift" \
   "$ROOT/AmoreChat/Core/OperitThemeDefaults.swift" \
