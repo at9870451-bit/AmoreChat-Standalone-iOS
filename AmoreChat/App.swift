@@ -353,7 +353,7 @@ struct RootView: View {
         .statusBarHidden(ThemeManager.shared.statusBarHidden)
     }
 
-    private var styledOverlays: some View {
+    private var styledBase: some View {
         styledCanvas
         .overlay(alignment: .top) {
             Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)") {
@@ -401,6 +401,10 @@ struct RootView: View {
                 .accessibilityIdentifier("autonomy.notice")
             }
         }
+    }
+
+    private var styledOverlays: some View {
+        styledBase
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             // A locked background cold launch may have been unable to read BYOK
