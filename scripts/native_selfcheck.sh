@@ -62,6 +62,7 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/MiniAppStore.swift" \
   "$ROOT/AmoreChat/Core/BuiltInPersona.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/PersonaRuntime.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/PersonaEngine.swift" \

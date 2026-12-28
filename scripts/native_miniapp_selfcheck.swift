@@ -51,11 +51,11 @@ import Foundation
 
         // The built-in persona carries the keyword, the output contract, the
         // WeChat dark UI reference and the real-model chat requirement.
-        precondition(BuiltInPersona.instruction.contains("小手机"))
-        precondition(BuiltInPersona.instruction.contains("window.PolarisRoom"))
-        precondition(BuiltInPersona.instruction.contains("whenReady()"))
-        precondition(BuiltInPersona.instruction.contains("微信"))
-        precondition(BuiltInPersona.instruction.contains("严禁写死回复"))
+        precondition(BuiltInPersona.instruction(mentionsMiniApp: true).contains("小手机"))
+        precondition(BuiltInPersona.instruction(mentionsMiniApp: true).contains("window.PolarisRoom"))
+        precondition(BuiltInPersona.instruction(mentionsMiniApp: true).contains("whenReady()"))
+        precondition(BuiltInPersona.instruction(mentionsMiniApp: true).contains("微信"))
+        precondition(BuiltInPersona.instruction(mentionsMiniApp: true).contains("严禁写死回复"))
 
         // Main chat hides the generated code fences behind the mini-app card.
         let visible = MiniAppExtractor.visibleChatText(content)
