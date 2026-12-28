@@ -154,10 +154,10 @@ struct PhoneSpaceView: View {
         }
     }
 
-    private var textColor: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
-    private var mutedColor: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
-    private var primaryColor: Color { AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent }
-    private var onPrimaryColor: Color { AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
+    private var textColor: Color { miniThemed.text : ChatTheme.text }
+    private var mutedColor: Color { miniThemed.muted : ChatTheme.muted }
+    private var primaryColor: Color { miniThemed.primary : ChatTheme.accent }
+    private var onPrimaryColor: Color { miniThemed.onPrimary : .white }
     private var dashColor: Color { AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line }
 
     private func iconTint(_ index: Int) -> Color {
@@ -1120,7 +1120,7 @@ private struct DesktopPixelWidget: View {
             .accessibilityIdentifier("phone.desktop.pixelWidget")
             Text(bubbleText ?? "连戳我三下")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                .foregroundStyle(miniThemed.muted : ChatTheme.muted)
                 .lineLimit(1)
         }
     }
@@ -1173,7 +1173,7 @@ private struct PhoneCardModifier: ViewModifier {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .amoreGlass(radius: 24,
-                        tint: AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent)
+                        tint: miniThemed.primary : ChatTheme.accent)
     }
 }
 
@@ -1183,7 +1183,7 @@ extension View {
 
 // MARK: - 内置 app 页面（本地数据、可交互）
 
-private enum MiniColors {
+@MainActor private enum MiniColors {
     static var text: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
     static var muted: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
     static var primary: Color { AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent }

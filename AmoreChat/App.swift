@@ -488,6 +488,10 @@ struct RootView: View {
             reader.stop()
             VoicePlayer.shared.stop()
         }
+    }
+
+    private var styledSheets: some View {
+        styledOverlays
         .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
         .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
         .sheet(isPresented: $settingsOpen) {
@@ -535,7 +539,7 @@ struct RootView: View {
     }
 
     var body: some View {
-        styledOverlays
+        styledSheets
     }
 
     private func dismissAnnouncement() {
