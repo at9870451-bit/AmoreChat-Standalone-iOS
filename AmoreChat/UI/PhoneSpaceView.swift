@@ -154,10 +154,10 @@ struct PhoneSpaceView: View {
         }
     }
 
-    private var textColor: Color { miniThemed.text : ChatTheme.text }
-    private var mutedColor: Color { miniThemed.muted : ChatTheme.muted }
-    private var primaryColor: Color { miniThemed.primary : ChatTheme.accent }
-    private var onPrimaryColor: Color { miniThemed.onPrimary : .white }
+    private var textColor: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
+    private var mutedColor: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
+    private var primaryColor: Color { AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent }
+    private var onPrimaryColor: Color { AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
     private var dashColor: Color { AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line }
 
     private func iconTint(_ index: Int) -> Color {
@@ -1120,7 +1120,7 @@ private struct DesktopPixelWidget: View {
             .accessibilityIdentifier("phone.desktop.pixelWidget")
             Text(bubbleText ?? "连戳我三下")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(miniThemed.muted : ChatTheme.muted)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 .lineLimit(1)
         }
     }
@@ -1173,7 +1173,7 @@ private struct PhoneCardModifier: ViewModifier {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .amoreGlass(radius: 24,
-                        tint: miniThemed.primary : ChatTheme.accent)
+                        tint: AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent)
     }
 }
 
