@@ -127,7 +127,7 @@ struct ComposerView: View {
                 .multilineTextAlignment(appearance.alignment)
                 .tint(ThemeComposerAppearance.color(appearance.original?.caret, ComposerColors.blue))
                 .foregroundStyle(inputText)
-                .frame(minHeight: appearance.textHeight, alignment: .topLeading)
+                .frame(minHeight: appearance.textHeight, alignment: .leading)
                 // Text entry stays transparent unless the user explicitly chooses
                 // a separate inner surface in the local theme editor.
                 .background {
@@ -151,7 +151,7 @@ struct ComposerView: View {
             }
             .padding(.leading, appearance.widgetInset(for: "leading"))
             .padding(.trailing, appearance.widgetInset(for: "trailing"))
-            .frame(minHeight: appearance.textHeight, alignment: .top)
+            .frame(minHeight: appearance.textHeight, alignment: .center)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
@@ -201,13 +201,14 @@ struct ComposerView: View {
         }
         .background {
             if presentation.waterGlass || presentation.liquidGlass {
-                OperitGlass(water: presentation.waterGlass, radius: appearance.radius)
+                OperitGlass(water: presentation.waterGlass, radius: 24)
             } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
         }
         .overlay {
-            // 输入栏边框按主题形状：蜜桃虚线胶囊 / 赛博切角发光 / 血族尖拱…
+            // 输入栏形状与主题解耦：任何主题都是完整胶囊，不斜切/切角溢出，
+            // 图标与点击区始终在框内；主题特色只保留边框颜色/虚线/发光。
             if let visual = AmoreThemed.style, visual.borderWidth > 0 {
-                AmoreInsetShape(kind: visual.tabShape, radius: 24)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(AmoreThemed.dash,
                                   style: visual.strokeStyle(lineWidth: 1.5))
                     .shadow(color: visual.glow ? AmoreThemed.dash.opacity(0.5) : .clear,

@@ -410,7 +410,12 @@ import CryptoKit
         let safeTitle = String(title.prefix(80)).replacingOccurrences(of: "\n", with: " ")
         let block = "【\(safeTitle)】\n\(clean)"
         if let previous = session.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !previous.isEmpty {
-            session.marketPrompt = String((previous + "\n\n" + block).prefix(2_000_000))
+            // 不静默截断：超限明确报错，旧注入保持不变。
+            guard previous.count + block.count + 2 <= 2_000_000 else {
+                errorText = "已注入内容与新内容合计超过 200 万字，未注入新内容；请先移除旧注入。"
+                return false
+            }
+            session.marketPrompt = previous + "\n\n" + block
         } else {
             session.marketPrompt = block
         }
@@ -604,10 +609,24 @@ import CryptoKit
     }
 
     private func currentContextPrompt(query: String? = nil) -> String? {
-        let q = query ?? sessions.first(where: { $0.id == currentID })?
-            .messages.last(where: { $0.role == .user })?.content ?? ""
+        // 世界书关键词扫描当前输入 + 最近几轮对话：触发词在上一轮出现时本轮仍生效，
+        // 不会因为只看最后一句而丢条目。人设/常驻条目与 query 无关，每轮必注入。
+        let recent = sessions.first(where: { $0.id == currentID })?
+            .messages.suffix(6).map(\.content).joined(separator: "\n") ?? ""
+        let q = [query ?? "", recent].filter { !$0.isEmpty }.joined(separator: "\n")
         return ContextLibraryStore.shared.library.injectionText(
             query: q, sessions: sessions, currentSessionID: currentID)
+    }
+
+    /// 主动图片生成成功后把图片作为一条助手消息落进当前会话（Markdown 图片渲染）。
+    func appendProactiveImage(url: String, sessionID: UUID?) {
+        // 写回触发它的会话，生成期间切换聊天也不会串。
+        guard let id = sessionID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let message = ChatMessage(role: .assistant, content: "![主动图片](\(url))")
+        sessions[index].messages.append(message)
+        sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
+        persist()
     }
 
     func send() {

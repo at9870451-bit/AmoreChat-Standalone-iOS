@@ -85,6 +85,9 @@ private struct PersonaEditor: View {
     @State private var tab = 0
     @State private var showingJSON = false
     @State private var importError = ""
+    @State private var voices: [VoiceOption] = VoiceOption.localDefaults
+    @State private var voiceNotice = ""
+    @State private var voiceLoading = false
     let onSave: (PersonaProfile) -> Void
 
     init(initial: PersonaProfile, onSave: @escaping (PersonaProfile) -> Void) {
@@ -107,6 +110,7 @@ private struct PersonaEditor: View {
                 }
             }
             .navigationTitle(value.name.isEmpty ? "新增人设" : "编辑人设")
+            .task { await loadVoices() }
             .sheet(isPresented: $showingJSON) {
                 AnyDocumentPicker(onPick: { url in
                     showingJSON = false
@@ -158,6 +162,66 @@ private struct PersonaEditor: View {
             Text(value.globalInjectionType == .auto ? "自动：不添加类型标签。" : "注入时标注为\(value.globalInjectionType.title)。")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        Section("音色") {
+            if voiceLoading {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在加载音色…") }
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Picker("人设音色", selection: Binding(
+                get: { value.voiceId ?? "" },
+                set: { id in
+                    value.voiceId = id.isEmpty ? nil : id
+                    value.voiceName = voices.first { $0.id == id }?.name
+                })) {
+                Text("未设置（用默认朗读）").tag("")
+                ForEach(voices) { voice in
+                    Text(voice.subtitle.isEmpty ? voice.name : "\(voice.name) · \(voice.subtitle)")
+                        .tag(voice.id)
+                }
+                if let current = value.voiceId, !current.isEmpty,
+                   !voices.contains(where: { $0.id == current }) {
+                    Text(value.voiceName ?? current).tag(current)
+                }
+            }
+            if let selected = voices.first(where: { $0.id == value.voiceId }),
+               let preview = selected.previewUrl, !preview.isEmpty {
+                Button {
+                    Task {
+                        do { try await VoicePlayer.shared.playPreview(url: preview) }
+                        catch { voiceNotice = error.localizedDescription }
+                    }
+                } label: { Label("试听音色", systemImage: "play.circle") }
+            }
+            if !voiceNotice.isEmpty {
+                Text(voiceNotice).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("回复朗读与主动语音将按此音色合成；接口未上线时使用本地默认音色。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section("主动输出") {
+            Toggle("主动语音", isOn: $value.proactiveVoiceEnabled)
+            if value.proactiveVoiceEnabled {
+                Picker("语音频率", selection: $value.voiceFrequency) {
+                    ForEach(ProactiveFrequency.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented)
+            }
+            Toggle("主动图片", isOn: $value.proactiveImageEnabled)
+            if value.proactiveImageEnabled {
+                Picker("图片频率", selection: $value.imageFrequency) {
+                    ForEach(ProactiveFrequency.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented)
+            }
+            Text("开启后聊天回复会按频率自动播放语音 / 附带图片；模型或接口不支持时中文提示并保留文字回复。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func loadVoices() async {
+        voiceLoading = true
+        let result = await BackendExtrasClient.fetchVoices(token: nil)
+        voices = result.voices
+        voiceNotice = result.notice ?? ""
+        voiceLoading = false
     }
 
     @ViewBuilder private var promptTab: some View {
@@ -184,7 +248,8 @@ private struct PersonaEditor: View {
             Toggle("允许回忆过去对话", isOn: $value.recallPast)
                 .disabled(!value.memoryEnabled)
             Stepper("记忆注入条数：\(value.memoryCount)", value: $value.memoryCount, in: 0...50)
-            Stepper("世界书注入条数：\(value.worldBookCount)", value: $value.worldBookCount, in: 0...50)
+            Text("世界书：启用的全部注入（常驻条目每轮必进，关键词条目命中即进），不按条数截断。")
+                .font(.caption).foregroundStyle(.secondary)
             Text("只在本机已有会话中做有限关键词匹配，不请求服务器，也不上传记忆。")
                 .font(.caption).foregroundStyle(.secondary)
         }

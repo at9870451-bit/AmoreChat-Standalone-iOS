@@ -69,6 +69,13 @@ struct ModelSettingsView: View {
                                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                                     Text(current.provider == .amoreServer ? "AmoreChat 模型" : current.modelID)
                                         .font(.subheadline).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                                    ModelCapabilityTags(tags: (current.provider == .amoreServer
+                                        ? backend.serverModels.first { String($0.id) == current.modelID }?.capabilityTags
+                                        : nil) ?? ModelCapabilities.tags(
+                                            modelName: current.serverModelName ?? current.modelID,
+                                            label: current.label,
+                                            supportsSearch: current.allowsWebSearch ? true : nil,
+                                            supportsThinking: current.allowsThinking))
                                 }
                             } icon: {
                                 Image(systemName: "checkmark.circle.fill")
@@ -205,8 +212,7 @@ struct ModelSettingsView: View {
                     Text(model.label).font(.body.weight(.medium)).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     Text(model.model).font(.subheadline)
                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted).lineLimit(2)
-                    Text(capabilityLine(model))
-                        .font(.caption2).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                    ModelCapabilityTags(tags: ["服务器额度"] + model.capabilityTags)
                 }
                 Spacer(minLength: 0)
                 if active {
@@ -223,13 +229,6 @@ struct ModelSettingsView: View {
         .accessibilityLabel("选择服务器模型 \(model.label)，使用服务器 token 额度")
         .accessibilityValue(active ? "当前使用" : "未选择")
         .accessibilityIdentifier("model.server.\(model.id)")
-    }
-
-    private func capabilityLine(_ model: BackendServerModel) -> String {
-        var parts = ["服务器额度"]
-        if model.supportsThinking { parts.append("思考") }
-        if model.webSearchEnabled { parts.append("智能搜索") }
-        return parts.joined(separator: " · ")
     }
 
     private func profileRow(_ profile: ModelProfile) -> some View {
@@ -249,6 +248,10 @@ struct ModelSettingsView: View {
                             .font(.subheadline)
                             .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                             .lineLimit(2)
+                        ModelCapabilityTags(tags: ModelCapabilities.tags(
+                            modelName: profile.modelID, label: profile.label,
+                            supportsSearch: profile.allowsWebSearch ? true : nil,
+                            supportsThinking: profile.allowsThinking))
                     }
                     Spacer(minLength: 0)
                     if catalog.activeID == profile.id {
@@ -290,6 +293,27 @@ struct ModelSettingsView: View {
             .disabled(controller.isGenerating)
             .accessibilityLabel("管理\(profile.label)")
             .accessibilityIdentifier("model.manage.\(profile.id.uuidString)")
+        }
+    }
+}
+
+/// 模型能力标签行：支持图片 / 支持音色 / 支持搜索 / 支持推理等。
+struct ModelCapabilityTags: View {
+    let tags: [String]
+    var body: some View {
+        if !tags.isEmpty {
+            HStack(spacing: 5) {
+                ForEach(tags, id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption2)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule(style: .continuous)
+                            .fill((AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent).opacity(0.12)))
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(tags.joined(separator: "、"))
         }
     }
 }

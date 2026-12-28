@@ -90,6 +90,7 @@ struct RichTextView: View, Equatable {
                             codeBlock(language, code, highlighted: highlighted)
                         case .table(let rows, let columns): table(rows, columns: columns)
                         case .formula(let input, let display, let html): formulaView(input, display: display, html: html)
+                        case .image(let url, let alt): messageImage(url: url, alt: alt)
                         }
                     }
                 }
@@ -108,6 +109,33 @@ struct RichTextView: View, Equatable {
 
     private func inlineTail(for block: MessageRenderSnapshot.Block) -> String {
         canAppendTailInline && rendering.snapshot?.blocks.last?.id == block.id ? rendering.tail : ""
+    }
+
+    @ViewBuilder private func messageImage(url raw: String, alt: String) -> some View {
+        if let url = URL(string: raw) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                        .frame(maxWidth: 320, maxHeight: 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                case .failure:
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("图片加载失败", systemImage: "photo")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(raw).font(.caption2).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                default:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("图片加载中…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 60)
+                }
+            }
+            .accessibilityLabel(alt.isEmpty ? "回复图片" : alt)
+        }
     }
 
     private func prose(_ text: Text) -> some View {

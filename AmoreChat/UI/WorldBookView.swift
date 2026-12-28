@@ -26,7 +26,9 @@ struct WorldBookView: View {
                                 if !book.description.isEmpty {
                                     Text(book.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
-                                Text(book.content.isEmpty ? "暂无正文" : "\(book.content.count) 字")
+                                Text(book.entries?.isEmpty == false
+                                     ? "\(book.entries!.count) 条目（常驻 \(book.entries!.filter(\.constant).count)）"
+                                     : (book.content.isEmpty ? "暂无正文" : "\(book.content.count) 字"))
                                     .font(.caption2).foregroundStyle(.tertiary)
                             }
                             Spacer()
@@ -114,6 +116,21 @@ private struct WorldBookEditor: View {
                         .font(.body)
                     if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
                 }
+                Section("条目（常驻每轮注入；关键词命中才注入）") {
+                    if let entries = book.entries, !entries.isEmpty {
+                        ForEach(entries) { entry in
+                            entryEditor(entry)
+                        }
+                    } else {
+                        Text("暂无条目：上方正文将全文常驻注入。添加条目后改为按条目注入。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        var entries = book.entries ?? []
+                        entries.append(WorldBookEntry(title: "新条目", constant: true))
+                        book.entries = entries
+                    } label: { Label("添加条目", systemImage: "plus") }
+                }
                 Section {
                     Toggle("启用", isOn: $book.enabled)
                 }
@@ -140,13 +157,20 @@ private struct WorldBookEditor: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     let text = try ContextFileReader.text(from: url)
                     let fallback = url.deletingPathExtension().lastPathComponent
-                    let parsed = url.pathExtension.lowercased() == "json"
-                        ? ContextJSON.world(text, fallback: fallback)
-                        : (fallback, text)
-                    if book.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        book.name = parsed.0
+                    if url.pathExtension.lowercased() == "json" {
+                        let parsed = ContextJSON.worldBook(text, fallback: fallback)
+                        if book.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            book.name = parsed.name
+                        }
+                        book.content = parsed.entries == nil ? parsed.content : ""
+                        book.entries = parsed.entries
+                    } else {
+                        if book.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            book.name = fallback
+                        }
+                        book.content = text
+                        book.entries = nil
                     }
-                    book.content = parsed.1
                     importing = false
                 } catch {
                     importing = false
@@ -156,6 +180,51 @@ private struct WorldBookEditor: View {
             }
             .onChange(of: showingPicker) { _, open in if !open { importing = false } }
         }
+    }
+
+    private func entryBinding(_ entry: WorldBookEntry) -> Binding<WorldBookEntry> {
+        Binding(get: {
+            book.entries?.first { $0.id == entry.id } ?? entry
+        }, set: { updated in
+            guard var entries = book.entries,
+                  let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+            entries[index] = updated
+            book.entries = entries
+        })
+    }
+
+    @ViewBuilder private func entryEditor(_ entry: WorldBookEntry) -> some View {
+        let binding = entryBinding(entry)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("条目标题", text: binding.title)
+                Button(role: .destructive) {
+                    book.entries?.removeAll { $0.id == entry.id }
+                    if book.entries?.isEmpty == true { book.entries = nil }
+                } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("删除条目")
+            }
+            HStack {
+                Toggle("启用", isOn: binding.enabled)
+                Toggle("常驻", isOn: binding.constant)
+            }.font(.subheadline)
+            if !binding.wrappedValue.constant {
+                TextField("触发关键词（逗号分隔）", text: Binding(
+                    get: { binding.wrappedValue.keywords.joined(separator: "，") },
+                    set: { raw in
+                        var updated = binding.wrappedValue
+                        updated.keywords = raw.split(whereSeparator: { ",，、;；".contains($0) })
+                            .map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty }
+                        binding.wrappedValue = updated
+                    }))
+                    .font(.subheadline)
+            }
+            TextEditor(text: binding.content)
+                .frame(minHeight: 70)
+                .font(.body)
+        }
+        .padding(.vertical, 4)
     }
 }
 

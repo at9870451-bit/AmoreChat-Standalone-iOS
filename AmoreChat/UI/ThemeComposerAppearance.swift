@@ -84,7 +84,8 @@ struct ThemeComposerAppearance {
         let stroke = number(original?.borderWidth, \.borderWidth, 0...8, 0.7)
         // 阴影半径封顶 6：大模糊在输入/滚动时逐帧离屏合成，降级后视觉差很小。
         let depth = min(6, number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0))
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
                 ZStack {
                     if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
@@ -95,7 +96,7 @@ struct ThemeComposerAppearance {
                 }.clipShape(shape)
                 if let widget = original?.decoration, ["christmas","spring"].contains(widget) {
                     Text(widget == "christmas" ? "🎄" : "🧧")
-                        .font(.system(size: 14)).padding(.trailing, 4).padding(.bottom, 2)
+                        .font(.system(size: 14)).padding(.trailing, 16).padding(.bottom, 4)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.clipShape(shape)
@@ -159,7 +160,8 @@ struct ThemeComposerButtonStyle: ButtonStyle {
         let pressedAlpha = ThemeProtocol.clamped(token?.pressedAlpha, 0...1, fallback: scaleOnPress ? 0.70 : 0.85)
         let opacity = ThemeProtocol.clamped(variant?.alpha, 0...1,
             fallback: alpha * (!enabled ? fallbackOpacity : (configuration.isPressed ? pressedAlpha : 1)))
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         configuration.label
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(tint)

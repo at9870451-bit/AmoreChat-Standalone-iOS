@@ -377,10 +377,13 @@ private struct AvailableModelsView: View {
             Button {
                 select(model)
             } label: {
-                Text(model)
-                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                    ModelCapabilityTags(tags: ModelCapabilities.tags(modelName: model))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .accessibilityLabel("选择模型 \(model)")
             .amorePinkSecondaryRow()

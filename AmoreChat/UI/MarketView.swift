@@ -1421,6 +1421,13 @@ private struct MarketDetailView: View {
             }
             if let index = library.personas.firstIndex(where: { $0.name == persona.name }) {
                 persona.id = library.personas[index].id
+                // 同名更新保留本机已设的音色与主动输出，不被导入覆盖丢失。
+                persona.voiceId = library.personas[index].voiceId
+                persona.voiceName = library.personas[index].voiceName
+                persona.proactiveVoice = library.personas[index].proactiveVoice
+                persona.proactiveImage = library.personas[index].proactiveImage
+                persona.proactiveVoiceFrequency = library.personas[index].proactiveVoiceFrequency
+                persona.proactiveImageFrequency = library.personas[index].proactiveImageFrequency
                 library.personas[index] = persona
             } else {
                 library.personas.append(persona)
@@ -1433,12 +1440,11 @@ private struct MarketDetailView: View {
             }
             return "已导入到人设库并启用「\(persona.name)」，可在聊天页人设里查看或停用。"
         case .worldbook:
-            let parsed = text.hasPrefix("{")
-                ? ContextJSON.world(text, fallback: item.title)
-                : (item.title, text)
-            var book = WorldBook(name: String(parsed.0.prefix(120)),
-                                 description: item.displayIntro,
-                                 content: parsed.1, enabled: true)
+            var book = text.hasPrefix("{")
+                ? ContextJSON.worldBook(text, fallback: item.title)
+                : WorldBook(name: item.title, description: "", content: text, enabled: true)
+            book.description = item.displayIntro
+            book.enabled = true
             if book.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 throw MarketError.server("导入失败：世界书正文为空，无法写入本地库。")
             }
@@ -1446,7 +1452,7 @@ private struct MarketDetailView: View {
                 book.id = library.worldBooks[index].id
                 library.worldBooks.remove(at: index)
             }
-            // 置顶保证在世界书注入条数上限内生效。
+            // 置顶便于查找；注入已无条数上限，全部启用世界书都会生效。
             library.worldBooks.insert(book, at: 0)
             store.replace(library)
             guard store.library.worldBooks.first?.id == book.id else {

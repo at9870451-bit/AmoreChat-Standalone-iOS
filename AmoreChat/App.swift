@@ -211,6 +211,9 @@ struct RootView: View {
     @State private var keyboardDismissSignal = 0
     @State private var forceBottomSignal = 0
     @State private var preparedForeground = false
+    @State private var announcements: [RemoteAnnouncement] = []
+    @Environment(\.openURL) private var openURL
+    @State private var extrasNotice: String?
     @State private var speechStartTask: Task<Void, Never>?
     @State private var speechPermissionTask: Task<Void, Never>?
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
@@ -370,6 +373,11 @@ struct RootView: View {
             }
         }
         .task(id: ThemeManager.shared.activeCategory) { AmoreSticker.prewarm() }
+        .task {
+            let fetched = await BackendExtrasClient.fetchAnnouncements()
+            let read = AnnouncementReadStore.readIDs
+            announcements = fetched.filter { !read.contains($0.id) }
+        }
         .onAppear {
             speech.onCompletion = { [weak controller, weak speech] text in
                 guard let controller, !text.isEmpty else { return }
@@ -397,10 +405,7 @@ struct RootView: View {
         }
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
-            if let reply, scenePhase == .active, !readerMuted, !settingsOpen, !modelSettingsOpen,
-               !speech.isStarting, !speech.isRecording, !speech.isFinishing {
-                reader.read(reply, voiceID: readerVoiceID)
-            }
+            if let reply { handleCompletedReply(reply) }
         }
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
@@ -412,6 +417,7 @@ struct RootView: View {
             if historyJump?.sessionID != id { historyJump = nil }
             cancelSpeech()
             reader.stop()
+            VoicePlayer.shared.stop()
         }
         .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
         .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
@@ -438,6 +444,96 @@ struct RootView: View {
             Button("好") { speech.errorText = nil }
         } message: {
             Text(speech.errorText ?? "")
+        }
+        .alert(announcements.first?.title.isEmpty == false ? announcements.first!.title : "公告",
+               isPresented: Binding(get: { !announcements.isEmpty }, set: { _ in })) {
+            if let raw = announcements.first?.url, let url = URL(string: raw),
+               url.scheme == "https" {
+                Button("查看详情") {
+                    dismissAnnouncement()
+                    openURL(url)
+                }
+            }
+            Button("知道了") { dismissAnnouncement() }
+        } message: {
+            Text(announcements.first?.body ?? "")
+        }
+        .alert("提示", isPresented: Binding(
+            get: { extrasNotice != nil },
+            set: { if !$0 { extrasNotice = nil } }
+        )) {
+            Button("好") { extrasNotice = nil }
+        } message: {
+            Text(extrasNotice ?? "")
+        }
+    }
+
+    private func dismissAnnouncement() {
+        guard let first = announcements.first else { return }
+        AnnouncementReadStore.markRead(first.id)
+        let rest = Array(announcements.dropFirst())
+        announcements = []
+        // 等当前弹窗收起后再弹下一条，否则 SwiftUI 不会重新呈现。
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            announcements = rest
+        }
+    }
+
+    /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
+    private func handleCompletedReply(_ reply: String) {
+        guard scenePhase == .active, !settingsOpen, !modelSettingsOpen,
+              !speech.isStarting, !speech.isRecording, !speech.isFinishing else { return }
+        let persona = ContextLibraryStore.shared.library.selectedPersona
+        var spokeProactively = false
+        if let persona {
+            let voiceCount = nextProactiveCount(personaID: persona.id, kind: "voice")
+            let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
+            if persona.proactiveVoiceEnabled, !readerMuted,
+               persona.voiceFrequency.shouldTrigger(replyCount: voiceCount) {
+                spokeProactively = true
+                speakWithPersonaVoice(reply, persona: persona, fallbackToLocal: !readerMuted)
+            }
+            if persona.proactiveImageEnabled,
+               persona.imageFrequency.shouldTrigger(replyCount: imageCount),
+               !reply.contains("![") {
+                let token = backend.currentAccessToken
+                let sessionID = controller.currentID
+                Task { @MainActor in
+                    do {
+                        let url = try await BackendExtrasClient.generateImage(
+                            prompt: String(reply.prefix(500)), token: token)
+                        controller.appendProactiveImage(url: url, sessionID: sessionID)
+                    } catch {
+                        extrasNotice = error.localizedDescription
+                    }
+                }
+            }
+        }
+        if !spokeProactively, !readerMuted {
+            reader.read(reply, voiceID: readerVoiceID)
+        }
+    }
+
+    private func nextProactiveCount(personaID: UUID, kind: String) -> Int {
+        let key = "amore.proactive.count.\(personaID.uuidString).\(kind)"
+        let next = UserDefaults.standard.integer(forKey: key) + 1
+        UserDefaults.standard.set(next, forKey: key)
+        return next
+    }
+
+    /// 按人设音色 TTS 播放；失败中文提示并可降级本地朗读，不崩溃。
+    private func speakWithPersonaVoice(_ text: String, persona: PersonaProfile,
+                                       fallbackToLocal: Bool) {
+        let token = backend.currentAccessToken
+        Task { @MainActor in
+            do {
+                try await VoicePlayer.shared.speak(text: text, voice: persona.selectedVoice,
+                                                   token: token)
+            } catch {
+                extrasNotice = error.localizedDescription
+                if fallbackToLocal { reader.read(text, voiceID: readerVoiceID) }
+            }
         }
     }
 
@@ -511,8 +607,12 @@ struct RootView: View {
                         TranscriptView(controller: controller,
                                        onReadAloud: { text in
                             guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
-                            if reader.isSpeaking { reader.stop() }
-                            else { reader.read(text, voiceID: readerVoiceID) }
+                            if VoicePlayer.shared.isPlaying { VoicePlayer.shared.stop() }
+                            else if reader.isSpeaking { reader.stop() }
+                            else if let persona = ContextLibraryStore.shared.library.selectedPersona,
+                                    persona.voiceId?.isEmpty == false {
+                                speakWithPersonaVoice(text, persona: persona, fallbackToLocal: true)
+                            } else { reader.read(text, voiceID: readerVoiceID) }
                         }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
                                        forceBottomSignal: forceBottomSignal, jump: historyJump,
                                        isInteractionSuspended: exposed || settingsOpen || modelSettingsOpen || historySearchOpen)
@@ -610,8 +710,7 @@ struct RootView: View {
         }
     }
 
-    /// 底栏形状按主题：蜜桃胶囊虚线 / 御姐霸总微圆实线 / 赛博切角 /
-    /// 森系叶形 / 骑士盾形 / 血族尖拱 / 电竞斜切；非主题胶囊。
+    /// 底栏形状与主题解耦：任何主题都是完整胶囊不溢出，主题只决定颜色/虚线/发光。
     private var tabBar: some View {
         // 只留 3 图标（22pt），无文字；选中胶囊高 40，整栏高 46。
         // 标题仍走 accessibilityLabel，VoiceOver 可读。
@@ -624,8 +723,7 @@ struct RootView: View {
                         .foregroundStyle(tabForeground(selected: selected))
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(tabSelectionBackground(selected: selected),
-                                    in: AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule,
-                                                        radius: 20))
+                                    in: Capsule(style: .continuous))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -635,12 +733,10 @@ struct RootView: View {
             }
         }
         .padding(3)
-        .background(tabBarBackground,
-                    in: AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule,
-                                        radius: 23))
+        .background(tabBarBackground, in: Capsule(style: .continuous))
         .overlay {
             if AmoreThemed.style?.borderWidth != 0 {
-                AmoreInsetShape(kind: AmoreThemed.style?.tabShape ?? .capsule, radius: 23)
+                Capsule(style: .continuous)
                     .strokeBorder(tabBarBorder,
                                   style: AmoreThemed.isActive
                                       ? AmoreThemed.strokeStyle(lineWidth: 1.5)

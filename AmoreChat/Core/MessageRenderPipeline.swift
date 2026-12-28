@@ -14,6 +14,7 @@ struct MessageRenderSnapshot: Sendable {
         case code(language: String, source: String, highlighted: AttributedString)
         case table(rows: [[AttributedString]], columns: Int)
         case formula(source: String, display: Bool, html: String?)
+        case image(url: String, alt: String)
 
         fileprivate var kind: Int {
             switch self {
@@ -22,6 +23,7 @@ struct MessageRenderSnapshot: Sendable {
             case .code: return 2
             case .table: return 3
             case .formula: return 4
+            case .image: return 5
             }
         }
     }
@@ -112,7 +114,16 @@ actor MessageRenderPipeline {
                 append(raw, kind: 4) { .formula(source: input, display: true, html: MathMarkup.html(input, display: true)) }
             } else {
                 index += 1
-                if line.isEmpty {
+                if let image = Self.imageReference(in: trimmed) {
+                    // 图片模型回复：Markdown 图或裸图片 URL 直接渲染为图片块。
+                    let rest = trimmed
+                        .replacingOccurrences(of: image.markdown, with: "")
+                        .trimmingCharacters(in: .whitespaces)
+                    if !rest.isEmpty {
+                        append(line + "\u{1}text", kind: 0) { .text(Self.markdown(rest)) }
+                    }
+                    append(line, kind: 5) { .image(url: image.url, alt: image.alt) }
+                } else if line.isEmpty {
                     append(line, kind: 1) { .blank }
                 } else if let styled = MathMarkup.styledInline(line) {
                     append(line, kind: 0) { .text(styled) }
@@ -125,6 +136,38 @@ actor MessageRenderPipeline {
         }
         try Task.checkCancellation()
         return .init(source: source, utf8Count: source.utf8.count, blocks: blocks)
+    }
+
+
+    /// 识别 ![alt](url) 与裸图片 URL（https 或本机生成图片 file://）。
+    static func imageReference(in line: String) -> (url: String, alt: String, markdown: String)? {
+        if let open = line.range(of: "!["),
+           let closeAlt = line.range(of: "](", range: open.upperBound..<line.endIndex),
+           let closeURL = line.range(of: ")", range: closeAlt.upperBound..<line.endIndex) {
+            let alt = String(line[open.upperBound..<closeAlt.lowerBound])
+            var url = String(line[closeAlt.upperBound..<closeURL.lowerBound])
+                .trimmingCharacters(in: .whitespaces)
+            if let space = url.firstIndex(of: " ") { url = String(url[..<space]) }
+            url = url.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+            if isImageURL(url, allowExtensionless: true) {
+                return (url, alt, String(line[open.lowerBound..<closeURL.upperBound]))
+            }
+        }
+        let bare = line.trimmingCharacters(in: CharacterSet(charactersIn: "<> \t"))
+        if isImageURL(bare), !bare.contains(" ") {
+            return (bare, "", line)
+        }
+        return nil
+    }
+
+    private static func isImageURL(_ raw: String, allowExtensionless: Bool = false) -> Bool {
+        guard let url = URL(string: raw), url.scheme == "https" || url.scheme == "file" else { return false }
+        let path = url.path.lowercased()
+        if [".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic"].contains(where: { path.hasSuffix($0) }) {
+            return true
+        }
+        // 无扩展名的图片 CDN 链接只在 Markdown 图语法里认，裸链接必须带图片扩展名。
+        return allowExtensionless
     }
 
     private static func markdown(_ source: String) -> AttributedString {

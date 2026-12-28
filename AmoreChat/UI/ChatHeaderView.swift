@@ -105,7 +105,7 @@ struct ChatHeaderView: View {
             .fixedSize()
             .background {
                 if let visual = AmoreThemed.style {
-                    let shape = AmoreInsetShape(kind: visual.tabShape, radius: 22)
+                    let shape = Capsule(style: .continuous)
                     shape.fill(AmorePink.isActive ? Color.white.opacity(0.96)
                                : AmoreThemed.sheetBackground.opacity(0.96))
                         .overlay(shape.strokeBorder(AmoreThemed.dash,

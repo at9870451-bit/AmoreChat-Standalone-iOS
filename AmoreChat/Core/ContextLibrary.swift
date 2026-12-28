@@ -17,12 +17,34 @@ enum GlobalInjectionType: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 世界书条目：constant 常驻每轮必注入；否则 keywords 任一命中当前上下文才注入。
+struct WorldBookEntry: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var title = ""
+    var keywords: [String] = []
+    var content = ""
+    var enabled = true
+    var constant = false
+
+    func isTriggered(by context: String) -> Bool {
+        guard enabled, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if constant { return true }
+        let haystack = context.lowercased()
+        return keywords.contains {
+            let key = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !key.isEmpty && haystack.contains(key)
+        }
+    }
+}
+
 struct WorldBook: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var name = ""
     var description = ""
     var content = ""
     var enabled = true
+    /// 可选以兼容旧存档；有条目时按条目注入（常驻+关键词），无条目时全文常驻。
+    var entries: [WorldBookEntry]? = nil
 }
 
 struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
@@ -39,8 +61,38 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     var memoryEnabled = false
     var recallPast = false
     var memoryCount = 8
+    /// 旧字段保留兼容存档；注入不再按条数截断世界书（见 injectionText）。
     var worldBookCount = 8
     var globalInjectionType: GlobalInjectionType = .identity
+    // 以下均为可选字段，旧存档缺键时按 nil 解码，不丢整库。
+    var voiceId: String? = nil
+    var voiceName: String? = nil
+    var proactiveVoice: Bool? = nil
+    var proactiveImage: Bool? = nil
+    var proactiveVoiceFrequency: ProactiveFrequency? = nil
+    var proactiveImageFrequency: ProactiveFrequency? = nil
+
+    var proactiveVoiceEnabled: Bool {
+        get { proactiveVoice ?? false }
+        set { proactiveVoice = newValue }
+    }
+    var proactiveImageEnabled: Bool {
+        get { proactiveImage ?? false }
+        set { proactiveImage = newValue }
+    }
+    var voiceFrequency: ProactiveFrequency {
+        get { proactiveVoiceFrequency ?? .occasional }
+        set { proactiveVoiceFrequency = newValue }
+    }
+    var imageFrequency: ProactiveFrequency {
+        get { proactiveImageFrequency ?? .occasional }
+        set { proactiveImageFrequency = newValue }
+    }
+    var selectedVoice: VoiceOption? {
+        guard let voiceId, !voiceId.isEmpty else { return nil }
+        return VoiceOption(id: voiceId, name: voiceName ?? voiceId, provider: nil,
+                           previewUrl: nil, gender: nil, language: nil, model: nil)
+    }
 }
 
 struct ContextLibrary: Codable, Equatable, Sendable {
@@ -86,14 +138,30 @@ struct ContextLibrary: Codable, Equatable, Sendable {
                 }
             }
         }
-        let limit = min(max(selectedPersona?.worldBookCount ?? 50, 0), 50)
-        for book in worldBooks.filter({ $0.enabled && !$0.content.trimmed.isEmpty }).prefix(limit) {
+        // 世界书百分百注入：启用的书全部进入，不按本数/条数截断；
+        // 有条目的书注入全部常驻条目 + 关键词命中条目，无条目的书全文常驻。
+        for book in worldBooks where book.enabled {
             let name = book.name.trimmed.isEmpty ? "世界书" : "世界书：\(book.name.trimmed)"
             let desc = book.description.trimmed.isEmpty ? "" : "简介：\(book.description.trimmed)\n"
-            parts.append("【\(name)】\n\(desc)\(book.content.trimmed)")
+            if let entries = book.entries, !entries.isEmpty {
+                let hit = entries.filter { $0.isTriggered(by: query) }
+                // 全书正文与条目并存时正文常驻；导入的书正文是条目的拼接，避免重复注入。
+                let main = book.content.trimmed
+                let copied = entries.contains { !$0.content.trimmed.isEmpty && main.contains($0.content.trimmed) }
+                let extra = main.isEmpty || copied ? [] : [main]
+                guard !hit.isEmpty || !extra.isEmpty else { continue }
+                let body = (extra + hit.map { entry -> String in
+                    entry.title.trimmed.isEmpty ? entry.content.trimmed
+                        : "【条目：\(entry.title.trimmed)】\n\(entry.content.trimmed)"
+                }).joined(separator: "\n\n")
+                parts.append("【\(name)】\n\(desc)\(body)")
+            } else if !book.content.trimmed.isEmpty {
+                parts.append("【\(name)】\n\(desc)\(book.content.trimmed)")
+            }
         }
+        // 不截断：人设全文 + 世界书全文每轮完整进入 system 上下文。
         let joined = parts.joined(separator: "\n\n").trimmed
-        return joined.isEmpty ? nil : String(joined.prefix(2_000_000))
+        return joined.isEmpty ? nil : joined
     }
 
     private func recall(query: String, sessions: [ChatSession], current: UUID?, count: Int) -> [String] {
