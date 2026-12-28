@@ -1183,45 +1183,56 @@ extension View {
 
 // MARK: - 内置 app 页面（本地数据、可交互）
 
-@MainActor private enum MiniColors {
+private enum MiniColors {
     static var text: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
     static var muted: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
     static var primary: Color { AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent }
     static var onPrimary: Color { AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
 }
 
-private func miniHeader(_ title: String, _ symbol: String) -> some View {
+@MainActor private func miniColor(_ key: MiniColorKey) -> Color {
+    switch key {
+    case .text: return MiniColors.text
+    case .muted: return MiniColors.muted
+    case .primary: return MiniColors.primary
+    case .onPrimary: return MiniColors.onPrimary
+    }
+}
+
+private enum MiniColorKey { case text, muted, primary, onPrimary }
+
+@MainActor private func miniHeader(_ title: String, _ symbol: String) -> some View {
     HStack(spacing: 8) {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(MiniColors.primary)
+            .foregroundStyle(miniColor(.primary))
             .accessibilityHidden(true)
         Text(title)
             .font(.system(size: 17, weight: .bold))
-            .foregroundStyle(MiniColors.text)
+            .foregroundStyle(miniColor(.text))
         Spacer(minLength: 0)
     }
 }
 
-private func miniAddRow(placeholder: String, text: Binding<String>,
+@MainActor private func miniAddRow(placeholder: String, text: Binding<String>,
                         buttonTitle: String = "添加",
                         action: @escaping () -> Void) -> some View {
     HStack(spacing: 8) {
         TextField(placeholder, text: text)
             .font(.system(size: 15))
-            .foregroundStyle(MiniColors.text)
+            .foregroundStyle(miniColor(.text))
             .submitLabel(.done)
             .onSubmit(action)
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
-            .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+            .amoreGlass(radius: 12, tint: miniColor(.primary), thin: true, shadowRadius: 3)
         Button(action: action) {
             Text(buttonTitle)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(MiniColors.onPrimary)
+                .foregroundStyle(miniColor(.onPrimary))
                 .padding(.horizontal, 14)
                 .frame(minHeight: 40)
-                .background(MiniColors.primary, in: Capsule(style: .continuous))
+                .background(miniColor(.primary), in: Capsule(style: .continuous))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -1244,21 +1255,21 @@ private struct MiniPhoneTasksPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(total == 0 ? "还没有任务" : "已完成 \(done) / \(total)")
                     .font(.system(size: 13))
-                    .foregroundStyle(MiniColors.muted)
+                    .foregroundStyle(miniColor(.muted))
                 ProgressView(value: total == 0 ? 0 : Double(done) / Double(total))
-                    .tint(MiniColors.primary)
+                    .tint(miniColor(.primary))
             }
             miniAddRow(placeholder: "新增任务…", text: $newTitle) { add() }
             if local.data.tasks.isEmpty {
                 Text("想到要做的事，先记在这里，完成了就勾掉。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(local.data.tasks) { task in
                 HStack(spacing: 10) {
                     Button { toggle(task.id) } label: {
                         Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 22))
-                            .foregroundStyle(task.done ? MiniColors.primary : MiniColors.muted)
+                            .foregroundStyle(task.done ? miniColor(.primary) : miniColor(.muted))
                             .frame(width: 32, height: 36)
                             .contentShape(Rectangle())
                     }
@@ -1266,13 +1277,13 @@ private struct MiniPhoneTasksPage: View {
                     .accessibilityLabel(task.done ? "标为未完成" : "标为完成")
                     Text(task.title)
                         .font(.system(size: 15))
-                        .foregroundStyle(task.done ? MiniColors.muted : MiniColors.text)
+                        .foregroundStyle(task.done ? miniColor(.muted) : miniColor(.text))
                         .strikethrough(task.done)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { local.data.tasks.removeAll { $0.id == task.id } } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 14))
-                            .foregroundStyle(MiniColors.muted)
+                            .foregroundStyle(miniColor(.muted))
                             .frame(width: 32, height: 36)
                             .contentShape(Rectangle())
                     }
@@ -1310,10 +1321,10 @@ private struct MiniPhoneWalletPage: View {
             miniHeader("钱包", "wallet.pass.fill")
             VStack(alignment: .leading, spacing: 4) {
                 Text("本地余额（记账）")
-                    .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                 Text(String(format: "¥%.2f", local.walletBalance))
                     .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundStyle(MiniColors.text)
+                    .foregroundStyle(miniColor(.text))
                     .monospacedDigit()
             }
             Picker("类型", selection: $isIncome) {
@@ -1323,21 +1334,21 @@ private struct MiniPhoneWalletPage: View {
             .pickerStyle(.segmented)
             HStack(spacing: 8) {
                 TextField("名目，如奶茶", text: $title)
-                    .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                    .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                     .padding(.horizontal, 12).frame(minHeight: 40)
-                    .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 12, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                 TextField("金额", text: $amountText)
                     .keyboardType(.decimalPad)
-                    .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                    .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                     .padding(.horizontal, 12).frame(width: 96, height: 40)
-                    .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 12, tint: miniColor(.primary), thin: true, shadowRadius: 3)
             }
             Button { add() } label: {
                 Text("记一笔")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(MiniColors.onPrimary)
+                    .foregroundStyle(miniColor(.onPrimary))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(MiniColors.primary, in: Capsule(style: .continuous))
+                    .background(miniColor(.primary), in: Capsule(style: .continuous))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -1346,27 +1357,27 @@ private struct MiniPhoneWalletPage: View {
             Divider()
             if local.data.wallet.isEmpty {
                 Text("还没有流水，记下第一笔吧。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(local.data.wallet) { entry in
                 HStack(spacing: 10) {
                     Image(systemName: entry.amount >= 0 ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                        .foregroundStyle(entry.amount >= 0 ? MiniColors.primary : MiniColors.muted)
+                        .foregroundStyle(entry.amount >= 0 ? miniColor(.primary) : miniColor(.muted))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.title)
-                            .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                            .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                         Text(PhoneSpaceView.entryDateText(entry.createdAt))
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                     }
                     Spacer(minLength: 0)
                     Text(String(format: "%@¥%.2f", entry.amount >= 0 ? "+" : "-", abs(entry.amount)))
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(entry.amount >= 0 ? MiniColors.primary : MiniColors.text)
+                        .foregroundStyle(entry.amount >= 0 ? miniColor(.primary) : miniColor(.text))
                         .monospacedDigit()
                     Button { local.data.wallet.removeAll { $0.id == entry.id } } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1374,7 +1385,7 @@ private struct MiniPhoneWalletPage: View {
                 }
             }
             Text("只是小手机里的本地记账，不接真实支付。")
-                .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
         }
         .phoneCard()
     }
@@ -1408,33 +1419,33 @@ private struct MiniPhoneFavoritesPage: View {
             miniAddRow(placeholder: "收藏一句话或一个名字…", text: $newItem) { add() }
             if local.data.favorites.isEmpty {
                 Text("还没有收藏，喜欢的东西先收进来。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(local.data.favorites, id: \.self) { item in
                 HStack(spacing: 10) {
                     Image(systemName: "heart.fill")
-                        .foregroundStyle(MiniColors.primary)
+                        .foregroundStyle(miniColor(.primary))
                         .accessibilityHidden(true)
                     Text(item)
-                        .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                        .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { pin(item) } label: {
                         Image(systemName: "pin")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("置顶")
                     Button { local.data.favorites.removeAll { $0 == item } } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("删除收藏")
                 }
                 .padding(12)
-                .amoreGlass(radius: 16, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 3)
             }
         }
         .phoneCard()
@@ -1464,7 +1475,7 @@ private struct MiniPhoneClonesPage: View {
             miniHeader("小号分身", "person.2.fill")
             Text("当前分身：\(local.data.activeClone ?? "主号")")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(MiniColors.text)
+                .foregroundStyle(miniColor(.text))
             miniAddRow(placeholder: "新分身名字…", text: $newClone, buttonTitle: "新建") { add() }
             ForEach(local.data.clones, id: \.self) { clone in
                 let active = local.data.activeClone == clone
@@ -1473,14 +1484,14 @@ private struct MiniPhoneClonesPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(clone)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(MiniColors.text)
+                            .foregroundStyle(miniColor(.text))
                         Text(active ? "正在使用这个分身" : "点右侧切换")
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                     }
                     Spacer(minLength: 0)
                     if active {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(MiniColors.primary)
+                            .foregroundStyle(miniColor(.primary))
                             .accessibilityHidden(true)
                     } else {
                         Button("切换") { local.data.activeClone = clone }
@@ -1488,7 +1499,7 @@ private struct MiniPhoneClonesPage: View {
                             .buttonStyle(.bordered)
                         Button { remove(clone) } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                                .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                                 .frame(width: 30, height: 34).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1496,10 +1507,10 @@ private struct MiniPhoneClonesPage: View {
                     }
                 }
                 .padding(12)
-                .amoreGlass(radius: 18, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                .amoreGlass(radius: 18, tint: miniColor(.primary), thin: true, shadowRadius: 3)
             }
             Text("分身只是小手机里的本地标识，不会切换或登录任何真实账号。")
-                .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
         }
         .phoneCard()
     }
@@ -1530,13 +1541,13 @@ private struct MiniPhonePlazaPage: View {
             miniHeader("人设广场", "person.3.fill")
             if libraryStore.library.personas.isEmpty {
                 Text("还没有人设。去人设页新建或从市场导入一个吧。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                 Button { onOpenPersona() } label: {
                     Text("去选人设")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(MiniColors.onPrimary)
+                        .foregroundStyle(miniColor(.onPrimary))
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(MiniColors.primary, in: Capsule(style: .continuous))
+                        .background(miniColor(.primary), in: Capsule(style: .continuous))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1547,18 +1558,18 @@ private struct MiniPhonePlazaPage: View {
                     HStack(spacing: 12) {
                         Text(String((persona.name.isEmpty ? "TA" : persona.name).prefix(1)))
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(MiniColors.onPrimary)
+                            .foregroundStyle(miniColor(.onPrimary))
                             .frame(width: 48, height: 48)
-                            .background(MiniColors.primary.opacity(0.88),
+                            .background(miniColor(.primary).opacity(0.88),
                                         in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(persona.name.isEmpty ? "未命名人设" : persona.name)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(MiniColors.text)
+                                .foregroundStyle(miniColor(.text))
                                 .lineLimit(1)
                             Text(persona.description.isEmpty ? "暂无简介" : persona.description)
                                 .font(.system(size: 13))
-                                .foregroundStyle(MiniColors.muted)
+                                .foregroundStyle(miniColor(.muted))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
@@ -1566,12 +1577,12 @@ private struct MiniPhonePlazaPage: View {
                         if selected {
                             Label("使用中", systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(MiniColors.primary)
+                                .foregroundStyle(miniColor(.primary))
                         }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .amoreGlass(radius: 18, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 18, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -1613,12 +1624,12 @@ private struct MiniPhonePomodoroPage: View {
                         Text("\(minutes) 分钟")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(totalSeconds == minutes * 60
-                                             ? MiniColors.onPrimary : MiniColors.text)
+                                             ? miniColor(.onPrimary) : miniColor(.text))
                             .frame(maxWidth: .infinity, minHeight: 38)
                             .background(totalSeconds == minutes * 60
-                                        ? MiniColors.primary.opacity(0.92) : Color.clear,
+                                        ? miniColor(.primary).opacity(0.92) : Color.clear,
                                         in: Capsule(style: .continuous))
-                            .amoreGlass(radius: 999, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                            .amoreGlass(radius: 999, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -1626,20 +1637,20 @@ private struct MiniPhonePomodoroPage: View {
             }
             ZStack {
                 Circle()
-                    .stroke(MiniColors.primary.opacity(0.18), lineWidth: 14)
+                    .stroke(miniColor(.primary).opacity(0.18), lineWidth: 14)
                 Circle()
                     .trim(from: 0, to: progress)
-                    .stroke(MiniColors.primary,
+                    .stroke(miniColor(.primary),
                             style: StrokeStyle(lineWidth: 14, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 4) {
                     Text(timeText)
                         .font(.system(size: 44, weight: .bold, design: .rounded))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .monospacedDigit()
                     Text(finished ? "时间到，休息一下" : running ? "专注中…" : "准备开始")
                         .font(.system(size: 13))
-                        .foregroundStyle(MiniColors.muted)
+                        .foregroundStyle(miniColor(.muted))
                 }
             }
             .frame(width: 220, height: 220)
@@ -1649,9 +1660,9 @@ private struct MiniPhonePomodoroPage: View {
                     Label(running ? "暂停" : remaining < totalSeconds && !finished ? "继续" : "开始",
                           systemImage: running ? "pause.fill" : "play.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(MiniColors.onPrimary)
+                        .foregroundStyle(miniColor(.onPrimary))
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(MiniColors.primary, in: Capsule(style: .continuous))
+                        .background(miniColor(.primary), in: Capsule(style: .continuous))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1719,7 +1730,7 @@ private struct MiniPhoneMemoryPage: View {
             miniAddRow(placeholder: "贴一张新便签…", text: $newNote, buttonTitle: "贴上") { add() }
             if local.data.memoryNotes.isEmpty {
                 Text("墙上还空着，把想记住的小事贴上来。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
                                 GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -1727,16 +1738,16 @@ private struct MiniPhoneMemoryPage: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(note.text)
                             .font(.system(size: 14))
-                            .foregroundStyle(MiniColors.text)
+                            .foregroundStyle(miniColor(.text))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         HStack {
                             Text(PhoneSpaceView.entryDateText(note.createdAt))
-                                .font(.system(size: 11)).foregroundStyle(MiniColors.muted)
+                                .font(.system(size: 11)).foregroundStyle(miniColor(.muted))
                             Spacer(minLength: 0)
                             Button { local.data.memoryNotes.removeAll { $0.id == note.id } } label: {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                                    .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                                     .frame(width: 28, height: 30).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1745,7 +1756,7 @@ private struct MiniPhoneMemoryPage: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .amoreGlass(radius: 16, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                 }
             }
         }
@@ -1772,36 +1783,36 @@ private struct MiniPhoneNutritionPage: View {
             miniHeader("营养小票", "receipt.fill")
             VStack(alignment: .leading, spacing: 4) {
                 Text("今日摄入")
-                    .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(local.todayKcal)")
                         .font(.system(size: 36, weight: .bold, design: .rounded))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .monospacedDigit()
                     Text("千卡")
-                        .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                 }
                 ProgressView(value: min(1, Double(local.todayKcal) / 2000))
-                    .tint(MiniColors.primary)
+                    .tint(miniColor(.primary))
                 Text("按每日 2000 千卡参考")
-                    .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
             }
             HStack(spacing: 8) {
                 TextField("吃了什么", text: $name)
-                    .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                    .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                     .padding(.horizontal, 12).frame(minHeight: 40)
-                    .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 12, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                 TextField("千卡", text: $kcalText)
                     .keyboardType(.numberPad)
-                    .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                    .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                     .padding(.horizontal, 12).frame(width: 84, height: 40)
-                    .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 12, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                 Button { add() } label: {
                     Text("记上")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(MiniColors.onPrimary)
+                        .foregroundStyle(miniColor(.onPrimary))
                         .padding(.horizontal, 14).frame(minHeight: 40)
-                        .background(MiniColors.primary, in: Capsule(style: .continuous))
+                        .background(miniColor(.primary), in: Capsule(style: .continuous))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1811,24 +1822,24 @@ private struct MiniPhoneNutritionPage: View {
             Divider()
             if local.data.nutrition.isEmpty {
                 Text("小票还空着，记下今天的第一餐。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(local.data.nutrition) { entry in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.name)
-                            .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                            .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                         Text(PhoneSpaceView.entryDateText(entry.createdAt))
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                     }
                     Spacer(minLength: 0)
                     Text("\(entry.kcal) 千卡")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .monospacedDigit()
                     Button { local.data.nutrition.removeAll { $0.id == entry.id } } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1890,21 +1901,21 @@ private struct MiniPhoneMusicPage: View {
                 HStack(spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(MiniColors.primary.opacity(0.85))
+                            .fill(miniColor(.primary).opacity(0.85))
                         Image(systemName: playing ? "waveform" : "music.note")
                             .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(MiniColors.onPrimary)
+                            .foregroundStyle(miniColor(.onPrimary))
                     }
                     .frame(width: 72, height: 72)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(current.title)
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(MiniColors.text)
+                            .foregroundStyle(miniColor(.text))
                             .lineLimit(1)
                         Text(current.artist)
-                            .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                         Text("\(timeText(elapsed)) / \(timeText(current.seconds))")
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                             .monospacedDigit()
                     }
                     Spacer(minLength: 0)
@@ -1912,7 +1923,7 @@ private struct MiniPhoneMusicPage: View {
                         Image(systemName: local.data.musicLikes.contains(current.title)
                               ? "heart.fill" : "heart")
                             .font(.system(size: 20))
-                            .foregroundStyle(MiniColors.primary)
+                            .foregroundStyle(miniColor(.primary))
                             .frame(width: 40, height: 40).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1920,19 +1931,19 @@ private struct MiniPhoneMusicPage: View {
                 }
                 ProgressView(value: current.seconds == 0 ? 0
                              : Double(elapsed) / Double(current.seconds))
-                    .tint(MiniColors.primary)
+                    .tint(miniColor(.primary))
                 HStack(spacing: 18) {
                     Spacer(minLength: 0)
                     Button { step(-1) } label: {
                         Image(systemName: "backward.fill")
-                            .font(.system(size: 22)).foregroundStyle(MiniColors.text)
+                            .font(.system(size: 22)).foregroundStyle(miniColor(.text))
                             .frame(width: 48, height: 48).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("上一首")
                     Button { playing.toggle() } label: {
                         Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 52)).foregroundStyle(MiniColors.primary)
+                            .font(.system(size: 52)).foregroundStyle(miniColor(.primary))
                             .frame(width: 60, height: 60).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1940,7 +1951,7 @@ private struct MiniPhoneMusicPage: View {
                     .accessibilityIdentifier("phone.music.toggle")
                     Button { step(1) } label: {
                         Image(systemName: "forward.fill")
-                            .font(.system(size: 22)).foregroundStyle(MiniColors.text)
+                            .font(.system(size: 22)).foregroundStyle(miniColor(.text))
                             .frame(width: 48, height: 48).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1955,25 +1966,25 @@ private struct MiniPhoneMusicPage: View {
                         Image(systemName: index == currentIndex && playing
                               ? "speaker.wave.2.fill" : "music.note")
                             .foregroundStyle(index == currentIndex
-                                             ? MiniColors.primary : MiniColors.muted)
+                                             ? miniColor(.primary) : miniColor(.muted))
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.title)
                                 .font(.system(size: 15,
                                               weight: index == currentIndex ? .semibold : .regular))
-                                .foregroundStyle(MiniColors.text)
+                                .foregroundStyle(miniColor(.text))
                             Text(song.artist)
-                                .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                                .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                         }
                         Spacer(minLength: 0)
                         if local.data.musicLikes.contains(song.title) {
                             Image(systemName: "heart.fill")
                                 .font(.system(size: 12))
-                                .foregroundStyle(MiniColors.primary)
+                                .foregroundStyle(miniColor(.primary))
                                 .accessibilityHidden(true)
                         }
                         Text(timeText(song.seconds))
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                             .monospacedDigit()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1982,7 +1993,7 @@ private struct MiniPhoneMusicPage: View {
                 .buttonStyle(.plain)
             }
             Text("本地演示播放器：进度与喜欢会保存，不播放真实音频。")
-                .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
         }
         .phoneCard()
         .onReceive(timer) { _ in tick() }
@@ -2201,13 +2212,13 @@ private struct MiniPhoneGenericPage: View {
             if let body = live.content.body, !body.isEmpty {
                 Text(body)
                     .font(.system(size: 15))
-                    .foregroundStyle(MiniColors.text)
+                    .foregroundStyle(miniColor(.text))
                     .fixedSize(horizontal: false, vertical: true)
             }
             miniAddRow(placeholder: "新增一条…", text: $newItem) { add() }
             if items.isEmpty {
                 Text("还没有内容，点上方「编辑内容」或「AI刷新生成」补上。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(items, id: \.self) { item in
                 HStack(spacing: 10) {
@@ -2216,19 +2227,19 @@ private struct MiniPhoneGenericPage: View {
                               ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 21))
                             .foregroundStyle(checked.contains(item)
-                                             ? MiniColors.primary : MiniColors.muted)
+                                             ? miniColor(.primary) : miniColor(.muted))
                             .frame(width: 32, height: 36).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(checked.contains(item) ? "标为未完成" : "标为完成")
                     Text(item)
                         .font(.system(size: 15))
-                        .foregroundStyle(checked.contains(item) ? MiniColors.muted : MiniColors.text)
+                        .foregroundStyle(checked.contains(item) ? miniColor(.muted) : miniColor(.text))
                         .strikethrough(checked.contains(item))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { remove(item) } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2274,17 +2285,17 @@ private struct MiniPhoneWeatherPage: View {
             HStack(alignment: .center, spacing: 16) {
                 Image(systemName: "cloud.sun.fill")
                     .font(.system(size: 54))
-                    .foregroundStyle(MiniColors.primary)
+                    .foregroundStyle(miniColor(.primary))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(temperature)°")
                         .font(.system(size: 52, weight: .semibold, design: .rounded))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .monospacedDigit()
                     Text(app.content.condition ?? "晴间多云")
-                        .font(.system(size: 16)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 16)).foregroundStyle(miniColor(.muted))
                     Text("最高 \(temperature + 3)° · 最低 \(temperature - 5)°")
-                        .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                 }
                 Spacer(minLength: 0)
             }
@@ -2304,16 +2315,16 @@ private struct MiniPhoneWeatherPage: View {
             ForEach(forecast, id: \.self) { row in
                 HStack(spacing: 10) {
                     Image(systemName: "cloud.sun")
-                        .foregroundStyle(MiniColors.primary)
+                        .foregroundStyle(miniColor(.primary))
                         .accessibilityHidden(true)
                     Text(row)
-                        .font(.system(size: 15)).foregroundStyle(MiniColors.text)
+                        .font(.system(size: 15)).foregroundStyle(miniColor(.text))
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 4)
             }
             Text("本地天气卡（AI 生成内容），不是实时气象数据。")
-                .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
         }
         .phoneCard()
     }
@@ -2336,21 +2347,21 @@ private struct MiniPhoneDatePage: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(PhoneSpaceView.dateText(.now))
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(MiniColors.text)
+                    .foregroundStyle(miniColor(.text))
                 if let dateText = live.content.dateText, !dateText.isEmpty {
                     Text(dateText)
-                        .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                 }
             }
             calendarGrid
             Divider()
             Text("日程")
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(MiniColors.text)
+                .foregroundStyle(miniColor(.text))
             miniAddRow(placeholder: "新增日程…", text: $newItem) { add() }
             if items.isEmpty {
                 Text("今天没有日程，享受空白的一天。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(items, id: \.self) { item in
                 HStack(spacing: 10) {
@@ -2362,20 +2373,20 @@ private struct MiniPhoneDatePage: View {
                               ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 21))
                             .foregroundStyle(checked.contains(item)
-                                             ? MiniColors.primary : MiniColors.muted)
+                                             ? miniColor(.primary) : miniColor(.muted))
                             .frame(width: 32, height: 36).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Text(item)
                         .font(.system(size: 15))
-                        .foregroundStyle(checked.contains(item) ? MiniColors.muted : MiniColors.text)
+                        .foregroundStyle(checked.contains(item) ? miniColor(.muted) : miniColor(.text))
                         .strikethrough(checked.contains(item))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         store.updateItems(live.id, items: items.filter { $0 != item })
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                             .frame(width: 30, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2400,7 +2411,7 @@ private struct MiniPhoneDatePage: View {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
                     Text(day)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MiniColors.muted)
+                        .foregroundStyle(miniColor(.muted))
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -2411,9 +2422,9 @@ private struct MiniPhoneDatePage: View {
                         Text("\(day)")
                             .font(.system(size: 14,
                                           weight: day == today ? .bold : .regular))
-                            .foregroundStyle(day == today ? MiniColors.onPrimary : MiniColors.text)
+                            .foregroundStyle(day == today ? miniColor(.onPrimary) : miniColor(.text))
                             .frame(width: 34, height: 34)
-                            .background(day == today ? MiniColors.primary : Color.clear,
+                            .background(day == today ? miniColor(.primary) : Color.clear,
                                         in: Circle())
                     } else {
                         Color.clear.frame(width: 34, height: 34)
@@ -2496,16 +2507,16 @@ private struct MiniPhoneWeChatPage: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("主人")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(MiniColors.text)
+                            .foregroundStyle(miniColor(.text))
                         Text("微信号：amore_\(personaName)")
-                            .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                         Text("当前人设：\(personaName) · 模型：\(controller.selectedModelName ?? "未配置")")
-                            .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                     }
                     Spacer(minLength: 0)
                 }
                 Text("这是小手机里的仿微信，消息只存在本机，回复由当前模型按当前人设生成。")
-                    .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
             }
             .padding(.bottom, 12)
         default:
@@ -2514,13 +2525,13 @@ private struct MiniPhoneWeChatPage: View {
                 TextField("搜索", text: $search)
                     .font(.system(size: 14))
                     .padding(.horizontal, 12).frame(minHeight: 36)
-                    .amoreGlass(radius: 10, tint: MiniColors.primary, thin: true, shadowRadius: 2)
+                    .amoreGlass(radius: 10, tint: miniColor(.primary), thin: true, shadowRadius: 2)
                 ForEach(filteredContacts, id: \.name) { contact in
                     contactRow(contact, showPreview: true)
                 }
                 if filteredContacts.isEmpty {
                     Text("没有找到这个联系人。")
-                        .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                 }
             }
             .padding(.bottom, 12)
@@ -2538,27 +2549,27 @@ private struct MiniPhoneWeChatPage: View {
             HStack(spacing: 12) {
                 Text(String(contact.name.prefix(1)))
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(MiniColors.onPrimary)
+                    .foregroundStyle(miniColor(.onPrimary))
                     .frame(width: 50, height: 50)
-                    .background(MiniColors.primary.opacity(0.88),
+                    .background(miniColor(.primary).opacity(0.88),
                                 in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(contact.name)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .lineLimit(1)
                     if showPreview {
                         Text(chatStore.lastPreview(appID: app.id, contact: contact.name,
                                                    fallback: contact.text))
                             .font(.system(size: 13))
-                            .foregroundStyle(MiniColors.muted)
+                            .foregroundStyle(miniColor(.muted))
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
                 if showPreview, let time = contact.time, !time.isEmpty {
                     Text(time)
-                        .font(.system(size: 12)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2574,38 +2585,38 @@ private struct MiniPhoneWeChatPage: View {
             miniHeader("发现 · 朋友圈", "camera.fill")
             if entries.isEmpty {
                 Text("\(personaName) 还没有发动态。开启人设自主模式后，TA 会自己写动态出现在这里。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(entries.prefix(10)) { entry in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text(String(personaName.prefix(1)))
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(MiniColors.onPrimary)
+                            .foregroundStyle(miniColor(.onPrimary))
                             .frame(width: 36, height: 36)
-                            .background(MiniColors.primary.opacity(0.88),
+                            .background(miniColor(.primary).opacity(0.88),
                                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(personaName)
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(MiniColors.text)
+                                .foregroundStyle(miniColor(.text))
                             Text(PhoneSpaceView.entryDateText(entry.createdAt))
-                                .font(.system(size: 11)).foregroundStyle(MiniColors.muted)
+                                .font(.system(size: 11)).foregroundStyle(miniColor(.muted))
                         }
                         Spacer(minLength: 0)
                         Text(entry.kindTitle)
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(MiniColors.onPrimary)
+                            .foregroundStyle(miniColor(.onPrimary))
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(MiniColors.primary, in: Capsule())
+                            .background(miniColor(.primary), in: Capsule())
                     }
                     Text(entry.title.isEmpty ? entry.body : "\(entry.title)\n\(entry.body)")
                         .font(.system(size: 14))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
-                .amoreGlass(radius: 16, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 3)
             }
         }
     }
@@ -2622,7 +2633,7 @@ private struct MiniPhoneWeChatPage: View {
                         Text(title)
                             .font(.system(size: 11, weight: .medium))
                     }
-                    .foregroundStyle(tab == index ? MiniColors.primary : MiniColors.muted)
+                    .foregroundStyle(tab == index ? miniColor(.primary) : miniColor(.muted))
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
                 }
@@ -2648,7 +2659,7 @@ private struct MiniPhoneWeChatPage: View {
                         Text("微信")
                             .font(.system(size: 15, weight: .medium))
                     }
-                    .foregroundStyle(MiniColors.primary)
+                    .foregroundStyle(miniColor(.primary))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2656,14 +2667,14 @@ private struct MiniPhoneWeChatPage: View {
                 Spacer(minLength: 0)
                 Text(contact.name)
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(MiniColors.text)
+                    .foregroundStyle(miniColor(.text))
                 Spacer(minLength: 0)
                 PixelCompanionFigure(height: 34)
             }
             Divider()
             if messages.isEmpty {
                 Text("还没有消息，发一句打招呼吧。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 18)
             }
@@ -2674,7 +2685,7 @@ private struct MiniPhoneWeChatPage: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("\(contact.name) 正在输入…")
-                        .font(.system(size: 13)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
                 }
             }
             if let errorText {
@@ -2697,18 +2708,18 @@ private struct MiniPhoneWeChatPage: View {
                 TextField("发消息…", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
                     .font(.system(size: 15))
-                    .foregroundStyle(MiniColors.text)
+                    .foregroundStyle(miniColor(.text))
                     .padding(.horizontal, 12)
                     .frame(minHeight: 42)
-                    .amoreGlass(radius: 21, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 21, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                     .accessibilityIdentifier("phone.wechat.input")
                 Button { send(contact) } label: {
                     Text("发送")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(MiniColors.onPrimary)
+                        .foregroundStyle(miniColor(.onPrimary))
                         .padding(.horizontal, 16)
                         .frame(minHeight: 42)
-                        .background(MiniColors.primary, in: Capsule(style: .continuous))
+                        .background(miniColor(.primary), in: Capsule(style: .continuous))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -2731,28 +2742,28 @@ private struct MiniPhoneWeChatPage: View {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(message.text)
                         .font(.system(size: 15))
-                        .foregroundStyle(MiniColors.onPrimary)
+                        .foregroundStyle(miniColor(.onPrimary))
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(MiniColors.primary.opacity(0.92),
+                        .background(miniColor(.primary).opacity(0.92),
                                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     Text(PhoneSpaceView.timeText(message.createdAt))
-                        .font(.system(size: 10)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 10)).foregroundStyle(miniColor(.muted))
                 }
             } else {
                 Text(String(contact.name.prefix(1)))
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(MiniColors.onPrimary)
+                    .foregroundStyle(miniColor(.onPrimary))
                     .frame(width: 36, height: 36)
-                    .background(MiniColors.primary.opacity(0.75),
+                    .background(miniColor(.primary).opacity(0.75),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(message.text)
                         .font(.system(size: 15))
-                        .foregroundStyle(MiniColors.text)
+                        .foregroundStyle(miniColor(.text))
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .amoreGlass(radius: 16, tint: MiniColors.primary, thin: true, shadowRadius: 2)
+                        .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 2)
                     Text(PhoneSpaceView.timeText(message.createdAt))
-                        .font(.system(size: 10)).foregroundStyle(MiniColors.muted)
+                        .font(.system(size: 10)).foregroundStyle(miniColor(.muted))
                 }
                 Spacer(minLength: 44)
             }
@@ -2854,7 +2865,7 @@ private struct MiniPhoneNotePage: View {
                     get: { noteStore.autoWriteEnabled(appID: app.id) },
                     set: { noteStore.setAutoWrite(appID: app.id, enabled: $0) }))
                 .font(.system(size: 14))
-                .foregroundStyle(MiniColors.text)
+                .foregroundStyle(miniColor(.text))
             if let errorText {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(errorText, systemImage: "exclamationmark.triangle.fill")
@@ -2871,7 +2882,7 @@ private struct MiniPhoneNotePage: View {
             }
             if entries.isEmpty {
                 Text("还没有笔记。点「新建」写自己的，或让\(personaName)写一篇。")
-                    .font(.system(size: 14)).foregroundStyle(MiniColors.muted)
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             ForEach(entries) { entry in
                 Button { editing = entry } label: {
@@ -2879,28 +2890,28 @@ private struct MiniPhoneNotePage: View {
                         HStack(spacing: 8) {
                             Text(entry.title.isEmpty ? "无标题" : entry.title)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(MiniColors.text)
+                                .foregroundStyle(miniColor(.text))
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             Text(entry.isAI ? "\(entry.author) · AI自写" : "我写的")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(MiniColors.onPrimary)
+                                .foregroundStyle(miniColor(.onPrimary))
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(MiniColors.primary.opacity(entry.isAI ? 0.95 : 0.55),
+                                .background(miniColor(.primary).opacity(entry.isAI ? 0.95 : 0.55),
                                             in: Capsule())
                         }
                         Text(entry.body)
                             .font(.system(size: 14))
-                            .foregroundStyle(MiniColors.muted)
+                            .foregroundStyle(miniColor(.muted))
                             .lineLimit(4)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(PhoneSpaceView.entryDateText(entry.updatedAt))
-                            .font(.system(size: 11)).foregroundStyle(MiniColors.muted)
+                            .font(.system(size: 11)).foregroundStyle(miniColor(.muted))
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .amoreGlass(radius: 18, tint: MiniColors.primary, thin: true, shadowRadius: 3)
+                    .amoreGlass(radius: 18, tint: miniColor(.primary), thin: true, shadowRadius: 3)
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(.plain)
