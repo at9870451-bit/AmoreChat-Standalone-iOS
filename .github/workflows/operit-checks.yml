@@ -1,0 +1,90 @@
+name: iOS thinking, composer and theme coverage
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: JSON test-suite array
+        required: true
+        default: '["core","theme-basic-background","theme-chat","theme-input-interface","theme-utility"]'
+        type: string
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        suite: ${{ fromJSON(inputs.suites) }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode and generate project
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer || true
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Boot available iPhone simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$DEVICE" -b
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+      - name: Test real native views and theme controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          U=AmoreChatStandaloneUITests/ThemeCenterCoverageUITests
+          case "$SUITE" in
+            core) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/OperitThemeUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests) ;;
+            header-drawer-input) ARGS=(-only-testing:AmoreChatStandaloneUITests/DrawerBackgroundUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
+            header-glass) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/HeaderChromeUITests -only-testing:AmoreChatStandaloneUITests/DrawerBackgroundUITests -only-testing:AmoreChatStandaloneUITests/SidebarInteractionUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
+            drawer-background-pixels) ARGS=(-only-testing:AmoreChatStandaloneUITests/DrawerBackgroundUITests) ;;
+            drawer-background) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/DrawerBackgroundUITests -only-testing:AmoreChatStandaloneUITests/SidebarInteractionUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
+            drawer-ui) ARGS=(-only-testing:AmoreChatStandaloneTests/ThinkingModelSwitchTests -only-testing:AmoreChatStandaloneTests/SidebarDragStateTests -only-testing:AmoreChatStandaloneUITests/SidebarInteractionUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
+            model-drawer) ARGS=(-only-testing:AmoreChatStandaloneTests -only-testing:AmoreChatStandaloneUITests/SidebarInteractionUITests -only-testing:AmoreChatStandaloneUITests/ConversationUITests -only-testing:AmoreChatStandaloneUITests/MessageAvatarUITests -only-testing:AmoreChatStandaloneUITests/InteractionUITests/testKeyboardAndRepeatedDrawerCyclesKeepDraftAndRemainResponsive) ;;
+            theme-basic-background) ARGS=(-only-testing:$U/testBasicModesColorsAndAllGlobalFontChoices -only-testing:$U/testImageBackgroundSavedResourceRecropBlurOpacityAndRemove -only-testing:$U/testVideoFixtureTypeMuteLoopOpacityOwnedResourceAndRemove) ;;
+            theme-chat) ARGS=(-only-testing:$U/testChatDisplayFlagsReallyHideAndRestoreReasoningBody -only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape -only-testing:$U/testDraftCancelDiscardSaveContinueResetTargetsAndFixtureAvatarCrop) ;;
+            theme-input-interface) ARGS=(-only-testing:$U/testEveryInputLayoutFloatingTransparencyAndExclusiveGlass -only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
+            theme-color-focus) ARGS=(-only-testing:AmoreChatStandaloneTests/ColorFieldFocusTests) ;;
+            theme-fix-bubbles) ARGS=(-only-testing:$U/testBothBubbleSourcesGlassModesAllNineSliceSlidersFontsAndAvatarShape) ;;
+            theme-fix-interface) ARGS=(-only-testing:$U/testInterfaceStatusToolbarHeaderDrawerEverySwitchChoiceAndColor) ;;
+            theme-utility|theme-fix-utilities|theme-fix-colors|theme-fix-photo)
+              python3 -c 'import struct,zlib,os; w=h=96; chunk=lambda k,d:struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d)&0xffffffff); raw=b"".join(b"\x00"+bytes([40,130,220,255])*w for y in range(h)); open(os.environ["RUNNER_TEMP"]+"/theme-synthetic.png","wb").write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">2I5B",w,h,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))'
+              xcrun simctl addmedia "$SIMULATOR_ID" "$RUNNER_TEMP/theme-synthetic.png"
+              export TEST_RUNNER_THEME_UTILITY_SYNTHETIC_PHOTO=1
+              if [ "$SUITE" = theme-fix-colors ]; then
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testPrimaryInvalidShortHEXNativeSlidersAndRecentColors)
+              elif [ "$SUITE" = theme-fix-photo ]; then
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testSyntheticPhotoImportThroughNativePickerCropAndSave)
+              elif [ "$SUITE" = theme-fix-utilities ]; then
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testPrimaryInvalidShortHEXNativeSlidersAndRecentColors -only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests/testSyntheticPhotoImportThroughNativePickerCropAndSave)
+              else
+                ARGS=(-only-testing:AmoreChatStandaloneUITests/ThemeUtilityCoverageUITests -only-testing:AmoreChatStandaloneTests/ThemeVideoPlaybackTests)
+              fi ;;
+            *) echo 'Unknown suite'; exit 2 ;;
+          esac
+          xcodebuild -project AmoreChatStandalone.xcodeproj -scheme AmoreChatStandalone -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/OperitChecks" CODE_SIGNING_ALLOWED=NO "${ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/OperitChecks.xcresult" test 2>&1 | tee operit-checks.log
+      - name: Export results and actual screenshots
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/OperitChecks.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/OperitChecks.xcresult" --format json > operit-checks-summary.json || true
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/OperitChecks.xcresult" --format json > operit-checks-tests.json || true
+            mkdir -p operit-checks-attachments
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/OperitChecks.xcresult" --output-path operit-checks-attachments || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-theme-checks-${{ matrix.suite }}
+          path: |
+            operit-checks.log
+            operit-checks-summary.json
+            operit-checks-tests.json
+            operit-checks-attachments/
+          retention-days: 14

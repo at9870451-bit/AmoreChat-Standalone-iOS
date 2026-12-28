@@ -89,7 +89,8 @@ struct OpenAICompatibleBackend: ChatBackend {
                     do {
                         defer { bodyFile?.remove() }
                         try await Self.receive(request: outbound, session: transport,
-                                               acceptsSkillReceipts: acceptsSkillReceipts, continuation: continuation)
+                                               acceptsSkillReceipts: acceptsSkillReceipts,
+                                               requiresStop: options.summaryInstruction != nil, continuation: continuation)
                     }
                     continuation.finish()
                 } catch {
@@ -150,7 +151,18 @@ struct OpenAICompatibleBackend: ChatBackend {
     private func outgoingMessages(_ messages: [ChatMessage], options: ChatOptions) throws -> [ZIPWireBody.Message] {
         var encoded = try requestMessages(messages)
         guard !encoded.isEmpty else { throw AdapterError.emptyConversation }
-        encoded.insert(.init("system", BuiltInPersona.instruction), at: 0)
+        // 人设引擎开启：每轮只带最近 12 条历史，关键旧事靠关键记忆条补，
+        // 省 token 快响应；摘要/结构化请求不截断。关闭引擎恢复全历史。
+        if PersonaEngine.isEnabled, options.summaryInstruction == nil,
+           options.systemInstructionOverride == nil,
+           encoded.count > PersonaEngine.recentHistoryLimit {
+            encoded = Array(encoded.suffix(PersonaEngine.recentHistoryLimit))
+        }
+        let mentionsMiniApp = messages.last(where: { $0.role == .user })?
+            .content.contains("小手机") ?? false
+        encoded.insert(.init("system", options.systemInstructionOverride
+                             ?? options.summaryInstruction
+                             ?? BuiltInPersona.instruction(mentionsMiniApp: mentionsMiniApp)), at: 0)
         if let library = options.contextPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !library.isEmpty {
             encoded.insert(.init("system", "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n" + library), at: 1)
         }
@@ -163,6 +175,9 @@ struct OpenAICompatibleBackend: ChatBackend {
 
     private func fields(_ options: ChatOptions) -> [String: Any] {
         var payload: [String: Any] = ["model": profile.modelID, "stream": true]
+        if let maxTokens = options.maxTokens, maxTokens > 0 {
+            payload["max_tokens"] = maxTokens
+        }
         if profile.provider == .amoreServer {
             payload["amore_thinking"] = options.deepThinking
             payload["amore_web_search"] = options.webSearch
@@ -192,6 +207,8 @@ struct OpenAICompatibleBackend: ChatBackend {
     private func requestMessages(_ messages: [ChatMessage]) throws -> [ZIPWireBody.Message] {
         var result = [ZIPWireBody.Message]()
         for message in messages {
+            // 本地系统小条只展示，不进模型历史，避免每轮重复注入互动提示。
+            guard message.role != .system else { continue }
             try Task.checkCancellation()
             let hasText = !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard hasText || message.attachments.contains(where: { $0.localOnly != true }) else { continue }
@@ -315,7 +332,7 @@ struct OpenAICompatibleBackend: ChatBackend {
     }
 
     private static func receive(request: URLRequest, session: URLSession, acceptsSkillReceipts: Bool,
-                                continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) async throws {
+                                requiresStop: Bool, continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) async throws {
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
         // stop/[DONE] may precede a connection that the service keeps open.
@@ -377,6 +394,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                 try consume(data: data, status: http.statusCode, acceptsSkillReceipts: acceptsSkillReceipts,
                             state: &state, to: continuation)
                 if state.didStop || state.didReceiveDone {
+                    guard !requiresStop || state.didStop else { throw AdapterError.interrupted }
                     guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
                     return
                 }
@@ -391,6 +409,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                         state: &state, to: continuation)
         }
         guard state.didStop || state.didReceiveDone else { throw AdapterError.interrupted }
+        guard !requiresStop || state.didStop else { throw AdapterError.interrupted }
         guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
     }
 

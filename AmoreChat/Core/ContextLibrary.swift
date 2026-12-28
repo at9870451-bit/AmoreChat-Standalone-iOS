@@ -17,12 +17,34 @@ enum GlobalInjectionType: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 世界书条目：constant 常驻每轮必注入；否则 keywords 任一命中当前上下文才注入。
+struct WorldBookEntry: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var title = ""
+    var keywords: [String] = []
+    var content = ""
+    var enabled = true
+    var constant = false
+
+    func isTriggered(by context: String) -> Bool {
+        guard enabled, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if constant { return true }
+        let haystack = context.lowercased()
+        return keywords.contains {
+            let key = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !key.isEmpty && haystack.contains(key)
+        }
+    }
+}
+
 struct WorldBook: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var name = ""
     var description = ""
     var content = ""
     var enabled = true
+    /// 可选以兼容旧存档；有条目时按条目注入（常驻+关键词），无条目时全文常驻。
+    var entries: [WorldBookEntry]? = nil
 }
 
 struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
@@ -39,8 +61,58 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     var memoryEnabled = false
     var recallPast = false
     var memoryCount = 8
+    /// 旧字段保留兼容存档；注入不再按条数截断世界书（见 injectionText）。
     var worldBookCount = 8
     var globalInjectionType: GlobalInjectionType = .identity
+    // 以下均为可选字段，旧存档缺键时按 nil 解码，不丢整库。
+    var voiceId: String? = nil
+    var voiceName: String? = nil
+    var proactiveVoice: Bool? = nil
+    var proactiveImage: Bool? = nil
+    var proactiveVoiceFrequency: ProactiveFrequency? = nil
+    var proactiveImageFrequency: ProactiveFrequency? = nil
+    /// 「TA的小手机」日记/动态（本地生成，只存本机人设配置，不注入聊天上下文）。
+    /// 可选字段，旧存档缺键按 nil 解码。
+    var phoneEntries: [PhoneDiaryEntry]? = nil
+    /// 自主模式：主人离线没对话时人设也能自己写笔记/日记/假微信消息。
+    /// 可选字段，旧存档缺键按 nil 解码（默认关）。
+    var autonomousMode: Bool? = nil
+    /// 自主生成间隔（小时），可选 1/3/6/12/24，默认 6。
+    var autonomousIntervalHours: Double? = nil
+
+    var autonomousEnabled: Bool {
+        get { autonomousMode ?? false }
+        set { autonomousMode = newValue }
+    }
+    var autonomousInterval: Double {
+        get {
+            let value = autonomousIntervalHours ?? 6
+            return [1, 3, 6, 12, 24].contains(value) ? value : 6
+        }
+        set { autonomousIntervalHours = newValue }
+    }
+
+    var proactiveVoiceEnabled: Bool {
+        get { proactiveVoice ?? false }
+        set { proactiveVoice = newValue }
+    }
+    var proactiveImageEnabled: Bool {
+        get { proactiveImage ?? false }
+        set { proactiveImage = newValue }
+    }
+    var voiceFrequency: ProactiveFrequency {
+        get { proactiveVoiceFrequency ?? .occasional }
+        set { proactiveVoiceFrequency = newValue }
+    }
+    var imageFrequency: ProactiveFrequency {
+        get { proactiveImageFrequency ?? .occasional }
+        set { proactiveImageFrequency = newValue }
+    }
+    var selectedVoice: VoiceOption? {
+        guard let voiceId, !voiceId.isEmpty else { return nil }
+        return VoiceOption(id: voiceId, name: voiceName ?? voiceId, provider: nil,
+                           previewUrl: nil, gender: nil, language: nil, model: nil)
+    }
 }
 
 struct ContextLibrary: Codable, Equatable, Sendable {
@@ -86,14 +158,52 @@ struct ContextLibrary: Codable, Equatable, Sendable {
                 }
             }
         }
-        let limit = min(max(selectedPersona?.worldBookCount ?? 50, 0), 50)
-        for book in worldBooks.filter({ $0.enabled && !$0.content.trimmed.isEmpty }).prefix(limit) {
+        // 主动图片走提示词注入：让支持图片的模型按频率在回复里附图；
+        // 不支持时客户端回复后另行请求图片接口（见 App 主动输出处理）。
+        if let p = selectedPersona, p.proactiveImageEnabled, p.imageFrequency != .never {
+            let cadence: String
+            switch p.imageFrequency {
+            case .never: cadence = ""
+            case .occasional: cadence = "偶尔（大约每四条回复一次）"
+            case .often: cadence = "经常（大约每两条回复一次）"
+            case .always: cadence = "每条回复都"
+            }
+            parts.append("【主动图片】\n\(cadence)在回复中附带一张与当前场景相关的图片"
+                + "（用 Markdown 图片语法 ![描述](图片URL) 给出真实可访问的图片 URL）；"
+                + "无法生成图片时不要编造 URL，正常文字回复即可。")
+        }
+        // 人设引擎关键记忆条（上限 20，本地规则提取维护）；核心短版已在
+        // 内置系统提示词里，这里只带关键条不重复。
+        if let ledger = PersonaEngine.injection(sessions: sessions, includeCore: false) {
+            parts.append(ledger)
+        }
+        // 世界书百分百注入：启用的书全部进入，不按本数/条数截断、不丢启用条目；
+        // 有条目的书注入全部常驻条目 + 关键词命中条目（常驻在前、命中数多在前
+        // 做相关性排序），无条目的书全文常驻。
+        for book in worldBooks where book.enabled {
             let name = book.name.trimmed.isEmpty ? "世界书" : "世界书：\(book.name.trimmed)"
             let desc = book.description.trimmed.isEmpty ? "" : "简介：\(book.description.trimmed)\n"
-            parts.append("【\(name)】\n\(desc)\(book.content.trimmed)")
+            if let entries = book.entries, !entries.isEmpty {
+                let hit = entries.filter { $0.isTriggered(by: query) }
+                    .sorted { a, b in
+                        if a.constant != b.constant { return a.constant }
+                        let hitsA = a.keywords.filter { query.contains($0) }.count
+                        let hitsB = b.keywords.filter { query.contains($0) }.count
+                        return hitsA > hitsB
+                    }
+                guard !hit.isEmpty else { continue }
+                let body = hit.map { entry -> String in
+                    entry.title.trimmed.isEmpty ? entry.content.trimmed
+                        : "【条目：\(entry.title.trimmed)】\n\(entry.content.trimmed)"
+                }.joined(separator: "\n\n")
+                parts.append("【\(name)】\n\(desc)\(body)")
+            } else if !book.content.trimmed.isEmpty {
+                parts.append("【\(name)】\n\(desc)\(book.content.trimmed)")
+            }
         }
+        // 不截断：人设全文 + 世界书全文每轮完整进入 system 上下文。
         let joined = parts.joined(separator: "\n\n").trimmed
-        return joined.isEmpty ? nil : String(joined.prefix(2_000_000))
+        return joined.isEmpty ? nil : joined
     }
 
     private func recall(query: String, sessions: [ChatSession], current: UUID?, count: Int) -> [String] {
@@ -149,8 +259,12 @@ final class ContextLibraryStore {
     }
 
     func replace(_ value: ContextLibrary) {
+        // 无变化不赋值/不写盘：避免整库观察者（主题 config 等）无谓失效。
+        guard value != library else { return }
+        let personaChanged = value.selectedPersonaID != library.selectedPersonaID
         library = value
         if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if personaChanged { ThemeManager.shared.refreshActiveCategory() }
     }
 
     func save() { replace(library) }

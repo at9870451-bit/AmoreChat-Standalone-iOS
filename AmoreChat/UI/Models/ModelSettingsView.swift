@@ -25,6 +25,7 @@ struct ModelSettingsView: View {
                     Label("尚未配置模型", systemImage: "cpu")
                 } description: {
                     Text("添加自己的服务商、HTTPS 地址和 API 密钥后，即可使用兼容 Chat Completions 的模型。")
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 } actions: {
                     Button {
                         editor = EditorRequest(profile: nil)
@@ -41,12 +42,12 @@ struct ModelSettingsView: View {
                         Section {
                             if backend.isTestMode {
                                 Text("界面测试模式不连接真实服务器模型。")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                             } else if let message = backend.serverModelsError {
                                 Text(message).font(.footnote).foregroundStyle(.red)
                             } else if backend.serverModels.isEmpty {
                                 Text("管理员尚未在服务器添加可用模型。你也可以继续使用下方自己的 API。")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                             } else {
                                 ForEach(backend.serverModels) { model in
                                     serverRow(model)
@@ -56,15 +57,23 @@ struct ModelSettingsView: View {
                             Text("服务器 API")
                         } footer: {
                             Text("使用账户 token 额度，无需填写 API Key。聊天记录仍保存在本机。")
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         }
+                        .amorePinkSecondaryRow()
                     }
                     Section("当前使用") {
                         if let current = catalog.active {
                             Label {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(current.label).font(.body.weight(.semibold))
+                                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                                     Text(current.provider == .amoreServer ? "AmoreChat 模型" : current.modelID)
-                                        .font(.subheadline).foregroundStyle(.secondary)
+                                        .font(.subheadline).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                                    ModelCapabilityTags(tags: ModelCapabilities.tags(
+                                        modelName: current.serverModelName ?? current.modelID,
+                                        label: current.label,
+                                        supportsSearch: current.allowsWebSearch ? true : nil,
+                                        supportsThinking: current.allowsThinking))
                                 }
                             } icon: {
                                 Image(systemName: "checkmark.circle.fill")
@@ -74,14 +83,15 @@ struct ModelSettingsView: View {
                             .accessibilityLabel("当前模型：\(current.label)，\(current.modelID)")
                         } else {
                             Text("尚未选择模型，请在下方选择一个已保存的配置。")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         }
                     }
+                    .amorePinkSecondaryRow()
 
                     Section {
                         if catalog.profiles.isEmpty {
                             Text("尚未添加自己的模型配置。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         } else {
                             ForEach(catalog.profiles.filter { $0.provider != .amoreServer }) { profile in
                                 profileRow(profile)
@@ -91,20 +101,28 @@ struct ModelSettingsView: View {
                         Text("以自己的 API 连接")
                     } footer: {
                         Text("自己的 API 密钥由本机 Keychain 保存，请求直接发送到所填的 HTTPS 地址，不经过 AmoreChat 服务器；这类请求不扣服务器 token。")
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     }
+                    .amorePinkSecondaryRow()
 
                     if controller.isGenerating {
                         Section {
                             Text("回复生成期间不可切换或删除模型。")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         }
+                        .amorePinkSecondaryRow()
                     }
                 }
                 .listStyle(.insetGrouped)
+                .amorePinkSecondaryList()
             }
         }
-        .background(ChatTheme.canvas.ignoresSafeArea())
+        .background {
+            if AmoreThemed.isActive { AmoreThemedBackground() }
+            else { ChatTheme.canvas.ignoresSafeArea() }
+        }
+        .amorePinkSecondaryPage()
         .navigationTitle("模型与服务商")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -136,7 +154,7 @@ struct ModelSettingsView: View {
         .sheet(item: $editor) { request in
             NavigationStack {
                 ModelEditorView(controller: controller, catalog: catalog, existing: request.profile)
-            }
+            }.amoreThemedSheet()
         }
         .confirmationDialog("删除模型配置？", isPresented: $showsRemovalConfirmation,
                             titleVisibility: .visible) {
@@ -164,7 +182,16 @@ struct ModelSettingsView: View {
                 BackendAdBanner(config: ad)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial)
+                    .background {
+                        if AmoreThemed.isActive { AmoreThemed.card.opacity(0.96) }
+                        else { Rectangle().fill(.ultraThinMaterial) }
+                    }
+                    .overlay {
+                        if AmoreThemed.isActive {
+                            Rectangle().strokeBorder(AmoreThemed.dash,
+                                style: AmoreThemed.strokeStyle(lineWidth: 1.2))
+                        }
+                    }
             }
         }
     }
@@ -177,19 +204,18 @@ struct ModelSettingsView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "server.rack")
-                    .foregroundStyle(ChatTheme.accent)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.label).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(model.label).font(.body.weight(.medium)).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     Text(model.model).font(.subheadline)
-                        .foregroundStyle(.secondary).lineLimit(2)
-                    Text(capabilityLine(model))
-                        .font(.caption2).foregroundStyle(ChatTheme.muted)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted).lineLimit(2)
+                    ModelCapabilityTags(tags: ["服务器额度"] + model.capabilityTags)
                 }
                 Spacer(minLength: 0)
                 if active {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(ChatTheme.accent)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent)
                         .accessibilityHidden(true)
                 }
             }
@@ -201,13 +227,6 @@ struct ModelSettingsView: View {
         .accessibilityLabel("选择服务器模型 \(model.label)，使用服务器 token 额度")
         .accessibilityValue(active ? "当前使用" : "未选择")
         .accessibilityIdentifier("model.server.\(model.id)")
-    }
-
-    private func capabilityLine(_ model: BackendServerModel) -> String {
-        var parts = ["服务器额度"]
-        if model.supportsThinking { parts.append("思考") }
-        if model.webSearchEnabled { parts.append("智能搜索") }
-        return parts.joined(separator: " · ")
     }
 
     private func profileRow(_ profile: ModelProfile) -> some View {
@@ -222,11 +241,15 @@ struct ModelSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(profile.label)
                             .font(.body.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                         Text("\(profile.provider.displayName) · \(profile.modelID)")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                             .lineLimit(2)
+                        ModelCapabilityTags(tags: ModelCapabilities.tags(
+                            modelName: profile.modelID, label: profile.label,
+                            supportsSearch: profile.allowsWebSearch ? true : nil,
+                            supportsThinking: profile.allowsThinking))
                     }
                     Spacer(minLength: 0)
                     if catalog.activeID == profile.id {
@@ -261,13 +284,34 @@ struct ModelSettingsView: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3)
-                    .foregroundStyle(ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .disabled(controller.isGenerating)
             .accessibilityLabel("管理\(profile.label)")
             .accessibilityIdentifier("model.manage.\(profile.id.uuidString)")
+        }
+    }
+}
+
+/// 模型能力标签行：支持图片 / 支持音色 / 支持搜索 / 支持推理等。
+struct ModelCapabilityTags: View {
+    let tags: [String]
+    var body: some View {
+        if !tags.isEmpty {
+            HStack(spacing: 5) {
+                ForEach(tags, id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption2)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule(style: .continuous)
+                            .fill((AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent).opacity(0.12)))
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(tags.joined(separator: "、"))
         }
     }
 }

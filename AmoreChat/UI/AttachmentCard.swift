@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import ImageIO
 
 /// Displays only files already copied into the chat archive, never a photo-library scan.
@@ -76,15 +77,33 @@ struct AttachmentCard: View {
     }
 }
 
+/// 缩略图缓存：行回收/重现时不再重复后台解码同一附件。
+private enum AttachmentThumbnailCache {
+    static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+    static func key(_ url: URL) -> NSString { url.path as NSString }
+}
+
 private struct AttachmentThumbnail: View {
     let url: URL
     let compact: Bool
-    @State private var image: CGImage?
+    @State private var image: UIImage?
+
+    init(url: URL, compact: Bool) {
+        self.url = url
+        self.compact = compact
+        _image = State(initialValue: AttachmentThumbnailCache.cache.object(
+            forKey: AttachmentThumbnailCache.key(url)))
+    }
 
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1, orientation: .up)
+                Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: compact ? .fill : .fit)
             } else {
@@ -97,6 +116,7 @@ private struct AttachmentThumbnail: View {
         .frame(maxWidth: compact ? 80 : 220, maxHeight: compact ? 80 : 238)
         .clipped()
         .task(id: url) {
+            if image != nil { return }
             let copy = await Task.detached(priority: .utility) {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return Optional<CGImage>.none }
                 let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -104,7 +124,13 @@ private struct AttachmentThumbnail: View {
                                                 kCGImageSourceThumbnailMaxPixelSize: 720]
                 return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             }.value
-            if !Task.isCancelled { image = copy }
+            if !Task.isCancelled, let copy {
+                let uiImage = UIImage(cgImage: copy)
+                AttachmentThumbnailCache.cache.setObject(
+                    uiImage, forKey: AttachmentThumbnailCache.key(url),
+                    cost: copy.width * copy.height * 4)
+                image = uiImage
+            }
         }
     }
 }

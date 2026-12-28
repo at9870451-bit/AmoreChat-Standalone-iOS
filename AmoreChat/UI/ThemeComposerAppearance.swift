@@ -46,7 +46,7 @@ struct ThemeComposerAppearance {
     }
 
     var radius: CGFloat { number(original?.radius ?? navigation?.radius, \.radius, 0...64, 29) }
-    var textHeight: CGFloat { number(original?.height, \.height, 32...220, 44) }
+    var textHeight: CGFloat { number(original?.height, \.height, 32...220, 40) }
     func widget(side: String) -> some View {
         let decoration = original?.decoration ?? ""
         return Group {
@@ -82,8 +82,10 @@ struct ThemeComposerAppearance {
         let glass = number(original?.glassAlpha, \.glassAlpha, 0...1, 1)
         let blur = number(original?.blur ?? navigation?.blur, \.blur, 0...64, 0)
         let stroke = number(original?.borderWidth, \.borderWidth, 0...8, 0.7)
-        let depth = number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0)
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // 阴影半径封顶 6：大模糊在输入/滚动时逐帧离屏合成，降级后视觉差很小。
+        let depth = min(6, number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0))
+        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
+        let shape = Capsule(style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
                 ZStack {
                     if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
@@ -94,15 +96,41 @@ struct ThemeComposerAppearance {
                 }.clipShape(shape)
                 if let widget = original?.decoration, ["christmas","spring"].contains(widget) {
                     Text(widget == "christmas" ? "🎄" : "🧧")
-                        .font(.system(size: 14)).padding(.trailing, 4).padding(.bottom, 2)
+                        .font(.system(size: 14)).padding(.trailing, 16).padding(.bottom, 4)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.clipShape(shape)
         .overlay { shape.strokeBorder(border, lineWidth: CGFloat(stroke)) }
-        .shadow(color: shadow, radius: CGFloat(depth))
+        .shadow(color: shadow, radius: CGFloat(depth), y: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
+
+/// Only explicit Operit input choices may change native geometry or control order.
+struct ThemeComposerPresentation {
+    var values: OperitThemeValues?
+    enum Layout: Equatable { case original, classic, agent }
+    var layout: Layout {
+        switch values?.explicitInputStyle {
+        case "agent": .agent
+        case "classic": .classic
+        default: .original
+        }
+    }
+    // Retained for compatibility with existing presentation tests. Layout is now
+    // selected as a whole, rather than by exchanging two toolbar controls.
+    var attachmentFirst: Bool { layout == .agent }
+    var horizontalInset: CGFloat {
+        guard let floating = values?.explicitInputFloating else { return 20 }
+        return floating ? 20 : 0
+    }
+    func bottomInset(appearance: ThemeComposerAppearance, safeArea: CGFloat) -> CGFloat {
+        max(appearance.bottom, safeArea) + (values?.explicitInputFloating == true ? 8 : 0)
+    }
+    var transparent: Bool { values?.explicitInputTransparent == true }
+    var waterGlass: Bool { transparent && values?.booleans["chat_input_water_glass"] == true }
+    var liquidGlass: Bool { transparent && values?.booleans["chat_input_liquid_glass"] == true }
 }
 
 /// ButtonStyle keeps the very same native Button/PhotosPicker action and hit target.
@@ -122,7 +150,7 @@ struct ThemeComposerButtonStyle: ButtonStyle {
         let variant = !enabled ? token?.disabled : (configuration.isPressed ? token?.pressed : nil)
         let tint = ThemeComposerAppearance.color(variant?.icon ?? token?.icon, baseTint)
         let fill = ThemeComposerAppearance.color(variant?.bg ?? token?.bg, baseBackground)
-        let hit = max(44, ThemeProtocol.clamped(token?.minSize, 36...64, fallback: 44))
+        let hit = max(40, ThemeProtocol.clamped(token?.minSize, 36...64, fallback: 40))
         let size = ThemeProtocol.clamped(token?.iconSize ?? token?.size, 10...32, fallback: baseIconSize)
         let visual = max(30, hit - 14, size + 8)
         let radius = ThemeProtocol.clamped(token?.radius, 0...64, fallback: surfaceSized ? 19 : visual / 2)
@@ -132,7 +160,8 @@ struct ThemeComposerButtonStyle: ButtonStyle {
         let pressedAlpha = ThemeProtocol.clamped(token?.pressedAlpha, 0...1, fallback: scaleOnPress ? 0.70 : 0.85)
         let opacity = ThemeProtocol.clamped(variant?.alpha, 0...1,
             fallback: alpha * (!enabled ? fallbackOpacity : (configuration.isPressed ? pressedAlpha : 1)))
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
+        let shape = Capsule(style: .continuous)
         configuration.label
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(tint)

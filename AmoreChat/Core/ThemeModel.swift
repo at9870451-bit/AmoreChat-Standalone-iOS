@@ -23,6 +23,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
     var glassEffect: GlassEffect? = nil
     var animations: Animations? = nil
     var assets: Assets? = nil
+    var operit: OperitThemeValues? = nil
 
     struct Background: Codable, Sendable, Equatable {
         var type: String?          // color | gradient | image
@@ -236,13 +237,14 @@ struct ThemeConfig: Codable, Sendable, Equatable {
         glassEffect = try? c.decode(GlassEffect.self, forKey: .glassEffect)
         animations = try? c.decode(Animations.self, forKey: .animations)
         assets = try? c.decode(Assets.self, forKey: .assets)
+        operit = try? c.decode(OperitThemeValues.self, forKey: .operit)
     }
 
     /// Snake-case aliases are normalized by ThemeProtocol; canonical editor keys stay camelCase.
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, themeId, themeName, themeVersion, themeCategory, themeStartTime, themeEndTime
         case background, userBubble, assistantBubble, inputBar, buttons, icons, navigation, cards, typography
-        case glassEffect, animations, assets
+        case glassEffect, animations, assets, operit
     }
 }
 
@@ -250,7 +252,7 @@ struct ThemeConfig: Codable, Sendable, Equatable {
 struct ThemeSummary: Codable, Identifiable, Sendable, Equatable {
     let id: Int64
     let code: String
-    let name: String
+    var name: String
     let category: String
     let status: String
     let version: Int
@@ -294,8 +296,15 @@ struct ThemeSummary: Codable, Identifiable, Sendable, Equatable {
 
 /// #RRGGBB / #RRGGBBAA parsing with a safe fallback.
 enum ThemeColor {
+    /// hex 解析在每行/每控件 body 里被反复调用（trim+扫描）；合法 hex 缓存解析结果。
+    private final class Box { let color: Color; init(_ color: Color) { self.color = color } }
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>(); cache.countLimit = 256; return cache
+    }()
+
     static func parse(_ hex: String?, fallback: Color) -> Color {
         guard let hex else { return fallback }
+        if let cached = cache.object(forKey: hex as NSString) { return cached.color }
         var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("#") { s.removeFirst() }
         guard (s.count == 6 || s.count == 8), let value = UInt64(s, radix: 16) else { return fallback }
@@ -311,6 +320,8 @@ enum ThemeColor {
             b = Double(value & 0xFF) / 255
             a = 1
         }
-        return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        let color = Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        cache.setObject(Box(color), forKey: hex as NSString)
+        return color
     }
 }

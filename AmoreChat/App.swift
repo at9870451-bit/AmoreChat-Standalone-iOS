@@ -16,10 +16,41 @@ struct AmoreChatStandaloneApp: App {
                 .environment(controller)
                 .environment(localProfile)
                 .environment(theme)
+                .overlay {
+                    #if DEBUG
+                    if ThemeCoverageUITestFixture.enabled { ThemeCoverageUITestControls() }
+                    if DrawerBackgroundUITestFixture.enabled {
+                        DrawerBackgroundWindowProbe()
+                            .frame(width: 2, height: 2)
+                            .allowsHitTesting(false)
+                    }
+                    #endif
+                }
                 .task {
                     // Theme tokens are cached locally and applied before any network
                     // call, so the first frame already matches the user's theme.
                     theme.bind(token: { [auth] in auth.currentAccessToken }, account: { [auth] in auth.user?.id })
+                    #if DEBUG
+                    if HeaderChromeUITestFixture.enabled {
+                        do { try await HeaderChromeUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated header fixture: \(error)") }
+                        return
+                    }
+                    if DrawerBackgroundUITestFixture.enabled {
+                        do { try await DrawerBackgroundUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated drawer wallpaper fixture: \(error)") }
+                        return
+                    }
+                    if ThemeCoverageUITestFixture.enabled {
+                        do { try await ThemeCoverageUITestFixture.applyTheme() }
+                        catch { fatalError("Unable to apply isolated theme coverage fixture: \(error)") }
+                        return
+                    }
+                    if ProcessInfo.processInfo.arguments.contains("--isolated-ui-test") && ProcessInfo.processInfo.arguments.contains("--message-layout-ui-test") {
+                        await MessageLayoutUITestFixture.applyTheme()
+                        return
+                    }
+                    #endif
                     await theme.start()
                 }
         }
@@ -65,7 +96,7 @@ struct BackendGateView: View {
             guard scenePhase == .active, !auth.isTestMode else { return }
             while !Task.isCancelled {
                 await ThemeManager.shared.start()
-                try? await Task.sleep(for: .seconds(90))
+                try? await Task.sleep(for: .seconds(300))
             }
         }
         .fullScreenCover(isPresented: avatarSetupPresented) {
@@ -75,21 +106,116 @@ struct BackendGateView: View {
     }
 }
 
+/// 底部 4 tab：会话 / 市场 / 小手机 / 设置。
+private enum RootTab: String, CaseIterable {
+    case chat, market, phone, settings
+    var title: String {
+        switch self {
+        case .chat: return "会话"
+        case .market: return "市场"
+        case .phone: return "小手机"
+        case .settings: return "设置"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .market: return "books.vertical.fill"
+        case .phone: return "iphone"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
+/// 按 key 冻结子树：父视图（RootView）因键盘/tab/抽屉开关等重算 body 时，
+/// key 不变的重子树（消息列表/输入栏/抽屉/市场/设置/背景）不重算 body；
+/// 子树内部 @Observable/@State 变化仍能自行刷新，key 变化时才重建输入。
+/// 注意 content 闭包捕获的值须纳入 key，否则会用到旧捕获值。
+private struct Frozen<Content: View>: View, Equatable {
+    let key: String
+    let content: Content
+    init(key: String, @ViewBuilder content: () -> Content) {
+        self.key = key
+        self.content = content()
+    }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+    var body: some View { content }
+}
+
+/// 输入栏高度只供抽屉手势区域计算，存普通盒子：高度变化不失效 RootView。
+@MainActor private final class ComposerHeightBox { var height: CGFloat = 144 }
+
+/// 抽屉在下（fix1 原抽屉，ThemeCanvas 背景铺满整屏），聊天页整卡右移 + 微缩放 + 圆角，
+/// 右侧露出约 18% 聊天卡。唯一读 progress 的叶子，拖动每帧只动
+/// offset/scale/clip（合成层），聊天内容本身被 Frozen 冻结不重算。
+private struct ChatCardChrome<Content: View>: View {
+    let drawer: DrawerModel
+    let drawerWidth: CGFloat
+    let size: CGSize
+    let content: Content
+    init(drawer: DrawerModel, drawerWidth: CGFloat, size: CGSize,
+         @ViewBuilder content: () -> Content) {
+        self.drawer = drawer
+        self.drawerWidth = drawerWidth
+        self.size = size
+        self.content = content()
+    }
+    var body: some View {
+        let progress = drawer.progress(width: drawerWidth)
+        let scale = 1 - 0.035 * progress
+        // 左缘落在 drawerWidth（约 82% 屏宽）：offset 补偿缩放的居中内缩。
+        let offset = progress * (drawerWidth - size.width * 0.0175)
+        content
+            .clipShape(RoundedRectangle(cornerRadius: 30 * progress, style: .continuous))
+            .shadow(color: .black.opacity(0.28 * progress), radius: 24, x: -8, y: 0)
+            .scaleEffect(scale)
+            .offset(x: offset)
+    }
+}
+
+/// tab 栏抽屉叶子：抽屉打开/拖动时整栏淡出，不再用 mask 把胶囊切成半截
+/// （右侧露出切边即源于此）；内容本身被 Frozen 冻结，只动 opacity。
+private struct TabBarDrawerChrome<Content: View>: View {
+    let drawer: DrawerModel
+    let drawerWidth: CGFloat
+    let content: Content
+    init(drawer: DrawerModel, drawerWidth: CGFloat,
+         @ViewBuilder content: () -> Content) {
+        self.drawer = drawer
+        self.drawerWidth = drawerWidth
+        self.content = content()
+    }
+    var body: some View {
+        let progress = drawer.progress(width: drawerWidth)
+        content
+            .opacity(1 - progress)
+            .allowsHitTesting(progress < 0.001)
+            .accessibilityHidden(progress > 0.001)
+    }
+}
+
 struct RootView: View {
     @Bindable var controller: ChatController
     @Bindable var speech: SpeechInput
     @Bindable var reader: SpeechReader
-    @State private var sidebarOpen = false
+    @State private var selectedTab: RootTab = .chat
+    @State private var visitedMarket = false
+    @State private var visitedPhone = false
+    @State private var visitedSettings = false
+    @State private var keyboardVisible = false
+    @State private var drawer = DrawerModel()
+    @State private var composerHeightBox = ComposerHeightBox()
     @State private var settingsOpen = false
     @State private var modelSettingsOpen = false
     @State private var historySearchOpen = false
-    @State private var marketOpen = false
     @State private var personaOpen = false
     @State private var worldBookOpen = false
     @State private var historyJump: HistoryJump?
     @State private var keyboardDismissSignal = 0
     @State private var forceBottomSignal = 0
     @State private var preparedForeground = false
+    @State private var announcements: [RemoteAnnouncement] = []
+    @State private var extrasNotice: String?
     @State private var speechStartTask: Task<Void, Never>?
     @State private var speechPermissionTask: Task<Void, Never>?
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
@@ -101,8 +227,13 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BackendAuthStore.self) private var backend
+    @State private var autonomy = PersonaAutonomyEngine.shared
 
-    private var appearanceMode: AppearanceMode { AppearanceMode(storedValue: appearance) }
+    private var appearanceMode: AppearanceMode {
+        // 贴纸主题按自身明暗强制浅/深色，避免二级页/sheet 被系统外观污染。
+        if let palette = AmoreThemed.palette { return palette.isDark ? .dark : .light }
+        return ThemeManager.shared.operitAppearance ?? AppearanceMode(storedValue: appearance)
+    }
     private var displayTextSize: DynamicTypeSize {
         if fontScale < 0.95 { return .small }
         if fontScale > 1.35 { return .xxxLarge }
@@ -111,25 +242,174 @@ struct RootView: View {
         return systemTextSize
     }
 
-    var body: some View {
+    private var canvas: some View {
         GeometryReader { safeGeometry in
             GeometryReader { canvasGeometry in
-                drawerCanvas(size: canvasGeometry.size,
-                             topInset: safeGeometry.safeAreaInsets.top,
-                             bottomInset: max(0, canvasGeometry.size.height - safeGeometry.size.height))
+                let topInset = max(0, safeGeometry.safeAreaInsets.top)
+                let rawBottomInset = max(0, canvasGeometry.size.height - safeGeometry.size.height - topInset)
+                // 四页同处一个 ZStack 保活：会话页永不重建（草稿/滚动/流式状态不丢），
+                // 市场/小手机/设置首次进入后常驻，切 tab 只改 opacity 与命中。
+                ZStack {
+                    drawerCanvas(size: canvasGeometry.size,
+                                 topInset: topInset,
+                                 bottomInset: rawBottomInset + tabBarReserve,
+                                 rawBottomInset: rawBottomInset)
+                        .opacity(selectedTab == .chat ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .chat)
+                        .accessibilityHidden(selectedTab != .chat)
+                    if visitedMarket {
+                        // 隐藏时冻结：流式/输入/抽屉引起的 Root 重算不连带市场页 body；
+                        // 切回时 key 变化刷新一次，内部观察仍可自行更新。
+                        Frozen(key: "market|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .market)|\(selectedTab == .market ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                            MarketView(controller: controller, embedded: true,
+                                       onOpenChat: { selectTab(.chat) })
+                                .amoreThemedSheet()
+                                .padding(.top, topInset)
+                                .background { statusStripFill }
+                                .safeAreaInset(edge: .bottom) {
+                                    Color.clear.frame(height: tabBarReserve + rawBottomInset)
+                                }
+                        }
+                        .equatable()
+                            .opacity(selectedTab == .market ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .market)
+                            .accessibilityHidden(selectedTab != .market)
+                    }
+                    if visitedPhone {
+                        // 小手机页同市场/设置：隐藏时冻结，锁屏时钟靠 TimelineView 自行走字，
+                        // 人设/本地数据变化靠 @Observable 自行刷新。
+                        Frozen(key: "phone|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .phone)|\(selectedTab == .phone ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                            PhoneSpaceView(onOpenPersona: { personaOpen = true })
+                                .amoreThemedSheet()
+                                .padding(.top, topInset)
+                                .background { statusStripFill }
+                                .safeAreaInset(edge: .bottom) {
+                                    Color.clear.frame(height: tabBarReserve + rawBottomInset)
+                                }
+                        }
+                        .equatable()
+                            .opacity(selectedTab == .phone ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .phone)
+                            .accessibilityHidden(selectedTab != .phone)
+                    }
+                    if visitedSettings {
+                        Frozen(key: "settings|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .settings)|\(selectedTab == .settings ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                            NavigationStack {
+                                SettingsView(controller: controller, embedded: true)
+                            }
+                            .amoreThemedSheet()
+                            .padding(.top, topInset)
+                            .background { statusStripFill }
+                            .safeAreaInset(edge: .bottom) {
+                                Color.clear.frame(height: tabBarReserve + rawBottomInset)
+                            }
+                        }
+                        .equatable()
+                            .opacity(selectedTab == .settings ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .settings)
+                        .accessibilityHidden(selectedTab != .settings)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if !keyboardVisible {
+                        // 抽屉打开时 tab 栏整栏淡出（见 TabBarDrawerChrome），不切边。
+                        // 窄胶囊居中：4 tab 宽约 72% 屏宽并封顶 360，横屏不拉成长条。
+                        let tabWidth = min(360, max(264, canvasGeometry.size.width * 0.72))
+                        TabBarDrawerChrome(drawer: drawer,
+                                           drawerWidth: drawerWidth(for: canvasGeometry.size.width)) {
+                            Frozen(key: "tabbar|\(selectedTab)|\(ThemeManager.shared.activeCategory ?? "-")") { tabBar }
+                                .equatable()
+                        }
+                            .frame(width: tabWidth)
+                            .padding(.bottom, rawBottomInset + 8)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
             }
-            // Measure the actual container through its bottom edge. The keyboard still
-            // participates in layout; only the home-indicator container inset is ignored.
-            .ignoresSafeArea(.container, edges: .bottom)
+            // Both canvases start at the physical screen top. Only their content
+            // consumes the status-bar inset; the keyboard still constrains the bottom.
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
+        }
+    }
+
+    /// 市场/设置页整体下移了状态栏高度，这里补上那条没有背景的区域。
+    private var statusStripFill: some View {
+        (AmoreThemed.palette?.gradient.first ?? ChatTheme.canvas).ignoresSafeArea()
+    }
+
+    private var styledCanvas: some View {
+        canvas
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            withAnimation(keyboardAnimation(note)) { keyboardVisible = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+            withAnimation(keyboardAnimation(note)) { keyboardVisible = false }
         }
         .background { WindowAppearance(mode: appearanceMode).frame(width: 0, height: 0) }
         .environment(\.locale, language == "system" ? .current : Locale(identifier: language))
         .dynamicTypeSize(displayTextSize)
+        .preferredColorScheme(appearanceMode.colorScheme)
+        .amoreThemedTint()
+        .statusBarHidden(ThemeManager.shared.statusBarHidden)
+    }
+
+    var body: some View {
+        styledCanvas
+        .overlay(alignment: .top) {
+            Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)") {
+                OperitSystemBar(values: ThemeManager.shared.config.operit)
+            }
+            .equatable()
+        }
+        .overlay(alignment: .top) {
+            // 自主模式本地通知式小条：生成完成/失败提示，点按重试或关闭。
+            if let notice = autonomy.notice {
+                Button {
+                    if autonomy.noticeIsError {
+                        autonomy.retryNow(controller: controller)
+                    } else {
+                        autonomy.dismissNotice()
+                        selectTab(.phone)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: autonomy.noticeIsError
+                              ? "exclamationmark.triangle.fill" : "sparkles")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(autonomy.noticeIsError ? ChatTheme.danger
+                                             : (AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent))
+                            .accessibilityHidden(true)
+                        Text(notice)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .amoreGlass(radius: 18, thin: true)
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 54)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier("autonomy.notice")
+            }
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             // A locked background cold launch may have been unable to read BYOK
             // Keychain items; retry setup when the device/app becomes active.
             controller.refreshBackend()
+            // 自主模式前台循环：打开 App 立即检查并补跑错过轮次（最多 3 轮）。
+            if !backend.isTestMode {
+                autonomy.startForegroundLoop(controller: controller)
+            }
             await backend.adoptBackgroundPublicConfig()
             guard !preparedForeground, !Task.isCancelled else { return }
             preparedForeground = true
@@ -156,6 +436,12 @@ struct RootView: View {
                 Task { await backend.refreshUser() }
             }
         }
+        .task(id: ThemeManager.shared.activeCategory) { AmoreSticker.prewarm() }
+        .task {
+            let fetched = await BackendExtrasClient.fetchAnnouncements()
+            let read = AnnouncementReadStore.readIDs
+            announcements = fetched.filter { !read.contains($0.id) }
+        }
         .onAppear {
             speech.onCompletion = { [weak controller, weak speech] text in
                 guard let controller, !text.isEmpty else { return }
@@ -175,6 +461,7 @@ struct RootView: View {
             } else if phase == .background {
                 controller.prepareForBackground()
                 cancelSpeech(); reader.stop()
+                autonomy.stopForegroundLoop()
                 BackgroundRefreshCoordinator.shared.schedule()
                 Task { await controller.flushLocalState() }
             } else if phase == .active && !controller.isGenerating && !backend.isTestMode {
@@ -183,15 +470,9 @@ struct RootView: View {
         }
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
-            if let reply, scenePhase == .active, !readerMuted, !settingsOpen, !modelSettingsOpen,
-               !speech.isStarting, !speech.isRecording, !speech.isFinishing {
-                reader.read(reply, voiceID: readerVoiceID)
-            }
+            if let reply { handleCompletedReply(reply) }
         }
         .onChange(of: settingsOpen) { _, open in
-            if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
-        }
-        .onChange(of: marketOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
         }
         .onChange(of: modelSettingsOpen) { _, open in
@@ -201,23 +482,21 @@ struct RootView: View {
             if historyJump?.sessionID != id { historyJump = nil }
             cancelSpeech()
             reader.stop()
+            VoicePlayer.shared.stop()
         }
-        .sheet(isPresented: $personaOpen) { PersonaView() }
-        .sheet(isPresented: $worldBookOpen) { WorldBookView() }
-        .sheet(isPresented: $marketOpen) {
-            MarketView(controller: controller)
-        }
+        .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
+        .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
         .sheet(isPresented: $settingsOpen) {
-            NavigationStack { SettingsView(controller: controller) }
+            NavigationStack { SettingsView(controller: controller) }.amoreThemedSheet()
         }
         .sheet(isPresented: $modelSettingsOpen) {
-            NavigationStack { ModelSettingsView(controller: controller) }
+            NavigationStack { ModelSettingsView(controller: controller) }.amoreThemedSheet()
         }
         .fullScreenCover(isPresented: $historySearchOpen) {
             HistorySearchView(sessions: controller.sessions, onClose: { historySearchOpen = false }) { sessionID, messageID in
                 guard !controller.isGenerating && !controller.isImporting else { return }
                 controller.open(sessionID)
-                sidebarOpen = false
+                setSidebar(false)
                 historySearchOpen = false
                 if let messageID { historyJump = HistoryJump(sessionID: sessionID, messageID: messageID) }
                 else { historyJump = nil }
@@ -231,25 +510,117 @@ struct RootView: View {
         } message: {
             Text(speech.errorText ?? "")
         }
+        .alert(announcements.first?.title.isEmpty == false ? announcements.first!.title : "公告",
+               isPresented: Binding(get: { !announcements.isEmpty }, set: { _ in })) {
+            if let raw = announcements.first?.url, let url = URL(string: raw),
+               url.scheme == "https" {
+                Link("查看详情", destination: url)
+            }
+            Button("知道了") { dismissAnnouncement() }
+        } message: {
+            Text(announcements.first?.body ?? "")
+        }
+        .alert("提示", isPresented: Binding(
+            get: { extrasNotice != nil },
+            set: { if !$0 { extrasNotice = nil } }
+        )) {
+            Button("好") { extrasNotice = nil }
+        } message: {
+            Text(extrasNotice ?? "")
+        }
     }
 
-    /// Both panels and the final corner clip use this one measured canvas.
-    /// Its bottom is the physical screen bottom (or keyboard top), never a guessed offset.
-    private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
-        let sidebarWidth = min(340, size.width * 0.783)
+    private func dismissAnnouncement() {
+        guard let first = announcements.first else { return }
+        AnnouncementReadStore.markRead(first.id)
+        announcements.removeFirst()
+    }
+
+    /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
+    private func handleCompletedReply(_ reply: String) {
+        guard scenePhase == .active, !settingsOpen, !modelSettingsOpen,
+              !speech.isStarting, !speech.isRecording, !speech.isFinishing else { return }
+        let persona = ContextLibraryStore.shared.library.selectedPersona
+        var spokeProactively = false
+        if let persona {
+            let voiceCount = nextProactiveCount(personaID: persona.id, kind: "voice")
+            let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
+            if persona.proactiveVoiceEnabled,
+               persona.voiceFrequency.shouldTrigger(replyCount: voiceCount) {
+                spokeProactively = true
+                speakWithPersonaVoice(reply, persona: persona, fallbackToLocal: !readerMuted)
+            }
+            if persona.proactiveImageEnabled,
+               persona.imageFrequency.shouldTrigger(replyCount: imageCount),
+               !reply.contains("![") {
+                let token = backend.currentAccessToken
+                Task { @MainActor in
+                    do {
+                        let url = try await BackendExtrasClient.generateImage(
+                            prompt: String(reply.prefix(500)), token: token)
+                        controller.appendProactiveImage(url: url)
+                    } catch {
+                        extrasNotice = error.localizedDescription
+                    }
+                }
+            }
+        }
+        if !spokeProactively, !readerMuted {
+            reader.read(reply, voiceID: readerVoiceID)
+        }
+    }
+
+    private func nextProactiveCount(personaID: UUID, kind: String) -> Int {
+        let key = "amore.proactive.count.\(personaID.uuidString).\(kind)"
+        let next = UserDefaults.standard.integer(forKey: key) + 1
+        UserDefaults.standard.set(next, forKey: key)
+        return next
+    }
+
+    /// 按人设音色 TTS 播放；失败中文提示并可降级本地朗读，不崩溃。
+    private func speakWithPersonaVoice(_ text: String, persona: PersonaProfile,
+                                       fallbackToLocal: Bool) {
+        let token = backend.currentAccessToken
+        Task { @MainActor in
+            do {
+                try await VoicePlayer.shared.speak(text: text, voice: persona.selectedVoice,
+                                                   token: token)
+            } catch {
+                extrasNotice = error.localizedDescription
+                if fallbackToLocal { reader.read(text, voiceID: readerVoiceID) }
+            }
+        }
+    }
+
+    private func drawerWidth(for width: CGFloat) -> CGFloat { min(420, width * 0.82) }
+
+    /// 用系统键盘动画时长/曲线过渡 tab 占位与输入栏位置，背景不跳。
+    private func keyboardAnimation(_ note: Notification) -> Animation? {
+        guard !reduceMotion,
+              let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
+              duration > 0 else { return nil }
+        return .easeOut(duration: duration)
+    }
+
+    /// fix1 原抽屉在下（内容宽约 82% 屏宽，ThemeCanvas 背景铺满整屏），聊天页整卡
+    /// 右移 + 微缩放 + 圆角，右侧露出约 18% 聊天卡，点露出段关闭。
+    /// 动画只动聊天卡 offset/scale/clip（合成层），不改聊天页内部布局。
+    private func drawerCanvas(size: CGSize, topInset: CGFloat, bottomInset: CGFloat,
+                              rawBottomInset: CGFloat) -> some View {
+        let sidebarWidth = drawerWidth(for: size.width)
         let fullHeight = size.height
-        let previewTop = sidebarOpen ? min(36, topInset * 0.60) : 0
-        let previewBottomGap = sidebarOpen ? max(20, bottomInset * 0.68) : 0
-        let previewContentInset: CGFloat = sidebarOpen ? previewTop + 18 : 0
-        let previewWidth = sidebarOpen ? size.width - sidebarWidth : size.width
-        let panelHeight = fullHeight - previewBottomGap + previewTop
-        let panelShape = RoundedRectangle(cornerRadius: sidebarOpen ? 38 : 0, style: .continuous)
+        // 只读布尔：拖动 translation 在 DrawerModel 内，Root 不随每帧重算。
+        let exposed = drawer.isOpen || drawer.isDragging
+        let panEnabled = selectedTab == .chat && !settingsOpen && !modelSettingsOpen && !historySearchOpen
+            && !personaOpen && !worldBookOpen && scenePhase == .active
         return ZStack(alignment: .topLeading) {
-            ThemeCanvas(page: "chat", preview: ThemeManager.shared.config)
-                .ignoresSafeArea().frame(width: size.width, height: fullHeight)
-            if sidebarOpen {
+            // 抽屉常驻聊天卡下方（关时被整卡盖住），首次打开不重建列表。
+            // 底 inset 只留 home indicator：tab 栏随聊天卡移走/淡出。
+            Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
                 SidebarView(controller: controller,
-                            bottomSafeAreaInset: bottomInset,
+                            topSafeAreaInset: topInset,
+                            bottomSafeAreaInset: rawBottomInset,
+                            contentWidth: sidebarWidth,
                             onClose: { setSidebar(false) },
                             onSettings: { setSidebar(false); settingsOpen = true },
                             onSearch: {
@@ -258,12 +629,15 @@ struct RootView: View {
                                 reader.stop()
                                 historySearchOpen = true
                             })
-                    .frame(width: sidebarWidth, height: fullHeight, alignment: .topLeading)
-                    .transition(.move(edge: .leading))
-                    .zIndex(0)
+                    .frame(width: size.width, height: fullHeight, alignment: .topLeading)
             }
+            .equatable()
+            .allowsHitTesting(exposed && !drawer.isDragging)
+            .accessibilityHidden(!exposed)
+            .zIndex(0)
+            ChatCardChrome(drawer: drawer, drawerWidth: sidebarWidth, size: size) {
             VStack(spacing: 0) {
-                header
+                if !ThemeManager.shared.chatHeaderOverlayMode { header }
                 if let title = controller.currentMarketTitle {
                     HStack(spacing: 7) {
                         Image(systemName: "books.vertical.fill").font(.system(size: 13))
@@ -284,69 +658,168 @@ struct RootView: View {
                     ProgressView("正在读取会话…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    TranscriptView(controller: controller,
-                                   onReadAloud: { text in
-                        guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
-                        if reader.isSpeaking { reader.stop() }
-                        else { reader.read(text, voiceID: readerVoiceID) }
-                    }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
-                                   forceBottomSignal: forceBottomSignal, jump: historyJump,
-                                   isInteractionSuspended: sidebarOpen || settingsOpen || modelSettingsOpen || historySearchOpen)
+                    Frozen(key: "transcript|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
+                        TranscriptView(controller: controller,
+                                       onReadAloud: { text in
+                            guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
+                            if VoicePlayer.shared.isPlaying { VoicePlayer.shared.stop() }
+                            else if reader.isSpeaking { reader.stop() }
+                            else if let persona = ContextLibraryStore.shared.library.selectedPersona,
+                                    persona.voiceId?.isEmpty == false {
+                                speakWithPersonaVoice(text, persona: persona, fallbackToLocal: true)
+                            } else { reader.read(text, voiceID: readerVoiceID) }
+                        }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
+                                       forceBottomSignal: forceBottomSignal, jump: historyJump,
+                                       isInteractionSuspended: exposed || settingsOpen || modelSettingsOpen || historySearchOpen)
+                    }
+                    .equatable()
                 }
-                ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
-                             onInputFocus: { forceBottomSignal &+= 1 },
-                             onSpeechStart: beginSpeech, onSpeechStop: finishSpeech,
-                             speechInputActive: speech.isStarting || speech.isRecording || speech.isFinishing,
-                             speechPartial: speech.transcript, speechFinishing: speech.isFinishing,
-                             speechPermissionPending: speech.requestingPermission,
-                             dismissKeyboardSignal: keyboardDismissSignal,
-                             bottomSafeAreaInset: sidebarOpen ? 32 : bottomInset)
+                Frozen(key: "composer|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
+                    ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
+                                 onInputFocus: { forceBottomSignal &+= 1 },
+                                 onSpeechStart: beginSpeech, onSpeechStop: finishSpeech,
+                                 speechInputActive: speech.isStarting || speech.isRecording || speech.isFinishing,
+                                 speechPartial: speech.transcript, speechFinishing: speech.isFinishing,
+                                 speechPermissionPending: speech.requestingPermission,
+                                 dismissKeyboardSignal: keyboardDismissSignal,
+                                 bottomSafeAreaInset: bottomInset)
+                }
+                .equatable()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeightBox.height = $0 }
             }
-            // The conversation keeps its screen-wide layout; only its leading slice is
-            // visible after translation, matching the reference rather than reflowing text.
-            .frame(width: size.width, height: panelHeight - previewContentInset, alignment: .top)
-            .padding(.top, previewContentInset)
+            // 内容避开状态栏，壁纸仍铺满整屏（聊天页不移动，见下）。
+            .padding(.top, topInset)
+            .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
-                ZStack {
-                    if sidebarOpen { ChatTheme.drawerPreview }
-                    else { ThemeCanvas() }
-                    ThemeAmbientOverlay()
+                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)") {
+                    ZStack {
+                        ThemeCanvas()
+                        ThemeAmbientOverlay()
+                    }
+                }
+                .equatable()
+            }
+            .overlay(alignment: .top) {
+                if ThemeManager.shared.chatHeaderOverlayMode {
+                    header.padding(.top, topInset)
                 }
             }
             .overlay { ThemeFestivalSplash() }
-            .clipShape(panelShape)
+            .accessibilityHidden(exposed)
             .overlay {
-                panelShape
-                    .strokeBorder(ChatTheme.line.opacity(sidebarOpen ? 0.42 : 0), lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
-            .allowsHitTesting(!sidebarOpen)
-            .accessibilityHidden(sidebarOpen)
-            .offset(x: sidebarOpen ? sidebarWidth : 0, y: -previewTop)
-            .zIndex(1)
-            if sidebarOpen {
-                Button { setSidebar(false) } label: {
-                    Color.clear
-                        .frame(width: previewWidth, height: fullHeight)
-                        .contentShape(Rectangle())
+                // 点露出的聊天卡关闭：按钮随卡一起移位，只在打开且未拖动时命中。
+                if exposed {
+                    Button { setSidebar(false) } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .allowsHitTesting(drawer.isOpen && !drawer.isDragging)
+                    .accessibilityLabel("关闭侧边栏")
+                    .accessibilityIdentifier("root.sidebar.close")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭侧边栏")
-                .accessibilityIdentifier("root.sidebar.close")
-                .offset(x: sidebarWidth)
-                .zIndex(2)
             }
+            .allowsHitTesting(!exposed || drawer.isOpen)
+            }
+            .zIndex(1)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .simultaneousGesture(DragGesture(minimumDistance: 28)
-            .onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                if value.translation.width > 80 && value.startLocation.x < 32 {
-                    setSidebar(true)
-                } else if value.translation.width < -72 && sidebarOpen {
-                    setSidebar(false)
+        .clipped()
+        .background {
+            SidebarPanGesture(isOpen: drawer.isOpen, enabled: panEnabled,
+                              openingRegionHeight: max(0, fullHeight - composerHeightBox.height),
+                onChange: { start, translation in
+                    let began = drawer.update(start: start, translation: translation,
+                        enabled: panEnabled,
+                        openingRegionHeight: max(0, fullHeight - composerHeightBox.height))
+                    if began && !drawer.isOpen {
+                        keyboardDismissSignal &+= 1
+                        cancelSpeech()
+                    }
+                }, onEnd: { _, projected, cancelled in
+                    let destination = cancelled ? drawer.isOpen : drawer.destination(
+                        width: sidebarWidth, predictedTranslation: projected.width)
+                    setSidebar(destination)
+                })
+        }
+        .onChange(of: size.width) { _, _ in setSidebar(drawer.isOpen) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { setSidebar(drawer.isOpen) }
+        }
+    }
+
+    /// 底栏占位高度：键盘弹起时底栏隐藏、占位归零，输入栏贴键盘。
+    /// tab 栏高 52（图标+小字） + 底边距 8 + 与输入栏间距 8。
+    private var tabBarReserve: CGFloat { keyboardVisible ? 0 : 68 }
+
+    private func selectTab(_ tab: RootTab) {
+        if tab == .market { visitedMarket = true }
+        if tab == .phone { visitedPhone = true }
+        if tab == .settings { visitedSettings = true }
+        if tab != .chat {
+            keyboardDismissSignal &+= 1
+            cancelSpeech()
+            reader.stop()
+            setSidebar(false)
+        }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            selectedTab = tab
+        }
+        // 切到聊天/小手机时立即检查自主模式是否到期。
+        if tab == .chat || tab == .phone {
+            Task { await autonomy.checkAndGenerate(controller: controller) }
+        }
+    }
+
+    /// 底栏形状与主题解耦：任何主题都是完整胶囊不溢出，主题只决定颜色/虚线/发光。
+    private var tabBar: some View {
+        // 4 tab 图标（19pt）+ 小字（10pt）；选中胶囊高 46，整栏高 52，窄胶囊适配。
+        HStack(spacing: 2) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                let selected = selectedTab == tab
+                Button { selectTab(tab) } label: {
+                    VStack(spacing: 1) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 19, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text(tab.title)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(tabForeground(selected: selected))
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(tabSelectionBackground(selected: selected),
+                                in: Capsule(style: .continuous))
+                    .overlay {
+                        if selected {
+                            Capsule(style: .continuous)
+                                .strokeBorder(.white.opacity(0.55), lineWidth: 0.8)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
-            })
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityIdentifier("tab.\(tab.rawValue)")
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        // 玻璃底栏：毛玻璃半透明 + 主题 tint + 高光描边，壁纸透出。
+        .amoreGlass(radius: 999,
+                    tint: AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent,
+                    shadowRadius: AmoreThemed.style?.glow == true ? 10 : 8)
+    }
+    private func tabForeground(selected: Bool) -> Color {
+        if selected { return AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
+        if AmoreThemed.isActive { return AmoreThemed.accentText }
+        return ChatTheme.muted
+    }
+    private func tabSelectionBackground(selected: Bool) -> Color {
+        guard selected else { return .clear }
+        // 选中胶囊半透明，玻璃感不丢、字仍清楚。
+        if AmoreThemed.isActive { return AmoreThemed.primary.opacity(0.88) }
+        return ChatTheme.accent.opacity(0.88)
     }
 
     private func prepareSpeech() {
@@ -386,20 +859,25 @@ struct RootView: View {
     }
 
     private func setSidebar(_ open: Bool) {
-        guard open != sidebarOpen else { return }
-        if open {
+        guard open != drawer.isOpen || drawer.isDragging else { drawer.resetDrag(); return }
+        if open && !drawer.isOpen && !drawer.isDragging {
             keyboardDismissSignal &+= 1
             cancelSpeech()
         }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.27)) { sidebarOpen = open }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+            drawer.isOpen = open
+            drawer.resetDrag()
+        }
     }
 
     private var header: some View {
+        Frozen(key: "header|\(ThemeManager.shared.activeCategory ?? "-")|\(readerMuted)|\(ThemeManager.shared.configVersion)") {
         ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
-                       onSidebar: { setSidebar(!sidebarOpen) },
+                       onSidebar: { setSidebar(!drawer.isOpen) },
                        onModels: { modelSettingsOpen = true },
                        onPersona: { personaOpen = true },
-                       onWorldBook: { worldBookOpen = true },
-                       onMarket: { marketOpen = true })
+                       onWorldBook: { worldBookOpen = true })
+        }
+        .equatable()
     }
 }

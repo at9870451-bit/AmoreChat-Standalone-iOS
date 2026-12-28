@@ -26,8 +26,8 @@ enum ContextJSON {
         if !first.isEmpty { basic += "开场白：\(first)\n" }
         if !example.isEmpty { basic += "对话示例：\n\(example)" }
         var p = PersonaProfile()
-        p.name = String(name.prefix(120))
-        p.description = String(description.prefix(1000))
+        p.name = name
+        p.description = description
         p.basic = basic.trimmingCharacters(in: .whitespacesAndNewlines)
         p.systemPrompt = system
         p.instruction = instruction
@@ -54,9 +54,9 @@ enum ContextJSON {
         }
         let title = string(o, "name", "world_name")
         if !lines.isEmpty {
-            return (String((title.isEmpty ? name : title).prefix(120)), lines.joined(separator: "\n\n"))
+            return (title.isEmpty ? name : title, lines.joined(separator: "\n\n"))
         }
-        return (String((title.isEmpty ? name : title).prefix(120)), readable(o))
+        return (title.isEmpty ? name : title, readable(o))
     }
 
     static func readable(_ raw: String) -> String {
@@ -72,6 +72,41 @@ enum ContextJSON {
         }
         if o["entries"] != nil { return world(raw, fallback: "").1 }
         return readable(o)
+    }
+
+    /// 解析为带条目的世界书：保留关键词 / 常驻 / 启用状态，注入时按条目生效，
+    /// 不再把条目拍平成一整段（旧行为会丢触发词、且禁用条目也被注入）。
+    static func worldBook(_ raw: String, fallback name: String) -> WorldBook {
+        let (title, flat) = world(raw, fallback: name)
+        var book = WorldBook(name: title, description: "", content: flat, enabled: true)
+        guard let o = object(raw) else { return book }
+        var rawEntries: [[String: Any]] = []
+        if let entries = o["entries"] as? [String: Any] {
+            for key in entries.keys.sorted() {
+                if let entry = entries[key] as? [String: Any] { rawEntries.append(entry) }
+            }
+        } else if let entries = o["entries"] as? [Any] {
+            rawEntries = entries.compactMap { $0 as? [String: Any] }
+        }
+        let parsed: [WorldBookEntry] = rawEntries.compactMap { entry in
+            let content = string(entry, "content", "text")
+            guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            var keywords: [String] = []
+            for key in ["key", "keys", "keywords", "keysecondary"] {
+                if let values = entry[key] as? [String] { keywords += values }
+                else if let value = entry[key] as? String, !value.isEmpty { keywords.append(value) }
+            }
+            let disabled = (entry["disable"] as? Bool) ?? (entry["disabled"] as? Bool) ?? false
+            let enabledFlag = (entry["enabled"] as? Bool) ?? !disabled
+            return WorldBookEntry(
+                title: string(entry, "comment", "name", "title"),
+                keywords: keywords,
+                content: content,
+                enabled: enabledFlag,
+                constant: (entry["constant"] as? Bool) ?? keywords.isEmpty)
+        }
+        if !parsed.isEmpty { book.entries = parsed }
+        return book
     }
 
     private static func formatEntry(fallback: String, entry: [String: Any]) -> String {

@@ -15,7 +15,7 @@ struct LocalAvatarView: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(ChatTheme.raised)
+            Circle().fill(AmoreThemed.isActive ? AmoreThemed.iconCycle[0] : ChatTheme.raised)
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -25,11 +25,15 @@ struct LocalAvatarView: View {
             } else {
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.45))
-                    .foregroundStyle(ChatTheme.muted)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.muted)
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .overlay {
+            Circle().strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
+                                  style: AmoreThemed.strokeStyle(lineWidth: 1.5))
+        }
         .accessibilityLabel(image == nil ? "默认头像" : "本机头像")
     }
 }

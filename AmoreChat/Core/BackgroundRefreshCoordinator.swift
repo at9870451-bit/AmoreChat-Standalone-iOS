@@ -13,8 +13,11 @@ final class BackgroundRefreshAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Background tasks refresh anonymous public configuration only. They do not
-/// restore an account, rotate JWTs, read conversations, or invoke a paid model.
+/// Background tasks refresh anonymous public configuration, and — only when the
+/// user enabled persona autonomous mode — best-effort run one autonomous round
+/// with the user's own BYOK model (see PersonaAutonomyEngine.backgroundRunOnce).
+/// They do not restore an account, rotate JWTs, or read conversations; server
+/// models are never invoked in background (foreground catch-up covers them).
 @MainActor
 final class BackgroundRefreshCoordinator {
     static let shared = BackgroundRefreshCoordinator()
@@ -101,12 +104,18 @@ final class BackgroundRefreshCoordinator {
             }
         }
         run.deadline = Task { [weak self, weak run] in
-            do { try await Task.sleep(for: .seconds(BackgroundRefreshPolicy.refreshTimeout)) }
+            // 自主模式开启时给模型一轮多留几秒（系统仍可能提前过期，属尽力而为）。
+            let limit = PersonaAutonomyEngine.shared.isEnabled
+                ? max(BackgroundRefreshPolicy.refreshTimeout, 28)
+                : BackgroundRefreshPolicy.refreshTimeout
+            do { try await Task.sleep(for: .seconds(limit)) }
             catch { return }
             guard let self, let run else { return }
             self.complete(run, success: false)
         }
         run.worker = Task { [weak self, weak run] in
+            // 自主模式后台尽力一轮（真调自有 API 模型；未开启/未到期直接跳过）。
+            await PersonaAutonomyEngine.shared.backgroundRunOnce()
             do {
                 let snapshot = try await BackgroundPublicConfigFetcher.fetch()
                 try Task.checkCancellation()

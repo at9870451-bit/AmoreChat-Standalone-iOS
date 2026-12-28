@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "doctor_man.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

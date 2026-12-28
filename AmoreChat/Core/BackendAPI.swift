@@ -329,8 +329,21 @@ struct BackendServerModel: Codable, Identifiable, Sendable, Equatable {
     let supportsWebSearch: Bool?
     let maxOutputTokens: Int
     let routeCount: Int?
+    // 能力标注字段（可选，旧后端不下发时按模型名本地兜底识别）。
+    var capabilities: [String]? = nil
+    var supportsImage: Bool? = nil
+    var supportsVoice: Bool? = nil
+    var supportsSearch: Bool? = nil
+    var supportsReasoning: Bool? = nil
 
     var webSearchEnabled: Bool { supportsWebSearch == true }
+    var capabilityTags: [String] {
+        ModelCapabilities.tags(modelName: model, label: label, capabilities: capabilities,
+                               supportsImage: supportsImage, supportsVoice: supportsVoice,
+                               supportsSearch: supportsSearch ?? supportsWebSearch,
+                               supportsReasoning: supportsReasoning,
+                               supportsThinking: supportsThinking)
+    }
     var routeTotal: Int { max(1, routeCount ?? 1) }
 }
 

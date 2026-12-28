@@ -18,39 +18,52 @@ struct BackgroundRefreshSettingsView: View {
                 Text("应用内偏好")
             } footer: {
                 Text("此开关仅控制本 App 是否请求后台刷新，不会更改系统开关。仅更新公开配置，刷新时机由 iOS 调度，不保证固定间隔执行。")
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
 
             Section {
-                LabeledContent("系统后台刷新状态", value: systemStatusText)
-                    .accessibilityIdentifier("settings.backgroundRefresh.systemStatus")
-                LabeledContent("低电量模式", value: isLowPowerModeEnabled ? "已开启" : "已关闭")
-                    .accessibilityIdentifier("settings.backgroundRefresh.lowPowerMode")
+                LabeledContent("系统后台刷新状态") {
+                    Text(systemStatusText).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                }
+                .accessibilityIdentifier("settings.backgroundRefresh.systemStatus")
+                LabeledContent("低电量模式") {
+                    Text(isLowPowerModeEnabled ? "已开启" : "已关闭")
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                }
+                .accessibilityIdentifier("settings.backgroundRefresh.lowPowerMode")
                 Text(readinessText)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             } header: {
                 Text("系统状态")
             }
+            .amorePinkSecondaryRow()
 
             Section {
                 Button("打开本 App 系统设置") {
                     guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                     openURL(url)
                 }
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 .accessibilityIdentifier("settings.backgroundRefresh.openSystemSettings")
             } header: {
                 Text("系统设置")
             } footer: {
                 Text("后台 App 刷新由 iOS 管理。若暂不可用，可关闭低电量模式，并前往系统设置 → 通用 → 后台 App 刷新检查总开关及本 App 开关；系统限制可能需要由设备管理者调整。")
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
 
             Section("使用说明") {
                 Text("仅更新匿名公开配置，不上传聊天内容，也不会自动生成或续写付费回复。")
                 Text("后台 App 刷新不能保证聊天常驻，也不是永久保活；强制退出 App 后不会自动唤醒。")
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+            .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .navigationTitle("后台 App 刷新")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { refreshSystemState() }

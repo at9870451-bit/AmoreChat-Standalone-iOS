@@ -17,35 +17,46 @@ struct MembershipView: View {
         NavigationStack {
             List {
                 if !notice.isEmpty {
-                    Section { Text(notice).font(.footnote).foregroundStyle(.green) }
+                    Section {
+                        Text(notice).font(.footnote)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : Color.green)
+                            .amorePinkSecondaryRow()
+                    }
                 }
                 if !error.isEmpty {
-                    Section { Text(error).font(.footnote).foregroundStyle(.red) }
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                            .amorePinkSecondaryRow()
+                    }
                 }
                 Section {
                     if let user = backend.user {
                         if let plan = user.membershipPlan, let expires = user.membershipExpiresAt {
-                            LabeledContent("当前会员", value: plan)
-                            LabeledContent("到期", value: beijing(expires))
+                            membershipRow("当前会员", value: plan)
+                            membershipRow("到期", value: beijing(expires))
                         } else {
                             Text("当前没有按时间会员；按量套餐购买后直接增加 Token 余额。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color.secondary)
+                                .amorePinkSecondaryRow()
                         }
-                        LabeledContent("Token 余额", value: String(user.tokenBalance))
+                        membershipRow("Token 余额", value: String(user.tokenBalance))
                     }
-                } header: { Text("会员状态") }
+                } header: { membershipHeader("会员状态") }
 
                 if providers.count > 1 {
-                    Section("支付方式") {
+                    Section {
                         Picker("支付通道", selection: $selectedProvider) {
                             ForEach(providers) { p in Text(p.name).tag(p.code) }
                         }
-                    }
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : Color.primary)
+                        .amorePinkSecondaryRow()
+                    } header: { membershipHeader("支付方式") }
                 }
 
-                Section("购买套餐") {
+                Section {
                     if plans.isEmpty && !busy {
-                        Text("后台暂未配置可购买套餐。").font(.footnote).foregroundStyle(.secondary)
+                        Text("后台暂未配置可购买套餐。").font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color.secondary)
+                            .amorePinkSecondaryRow()
                     }
                     ForEach(plans) { plan in
                         Button {
@@ -54,31 +65,54 @@ struct MembershipView: View {
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(plan.name).font(.headline)
+                                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : Color.accentColor)
                                     if !plan.description.isEmpty {
-                                        Text(plan.description).font(.caption).foregroundStyle(.secondary)
+                                        Text(plan.description).font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color.secondary)
                                     }
                                     Text(plan.isTime ? "按到期时间 · \(plan.durationDays) 天"
                                                      : "按 Token 量 · \(plan.quotaTokens) Token")
-                                        .font(.caption2).foregroundStyle(.tertiary)
+                                        .font(.caption2).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color(uiColor: .tertiaryLabel))
                                 }
                                 Spacer()
-                                Text(plan.priceText).font(.headline).foregroundStyle(.tint)
+                                Text(plan.priceText).font(.headline)
+                                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : Color.accentColor)
                             }
                         }
                         .disabled(busy || selectedProvider.isEmpty)
+                        .amorePinkSecondaryRow()
                     }
-                }
+                } header: { membershipHeader("购买套餐") }
                 Section {
                     Text("支付成功后按北京时间计算会员到期；按量套餐直接发放 Token。支付回调由服务器验签，客户端只轮询订单状态。")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color.secondary)
+                        .amorePinkSecondaryRow()
                 }
             }
+            .amorePinkSecondaryList()
             .navigationTitle("会员与充值")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .overlay { if busy { ProgressView() } }
             .task { await load() }
             .onDisappear { poll?.cancel(); poll = nil }
         }
+        .amoreThemedSheet()
+    }
+
+    /// 粉时组头用 muted 粉、行标签/值用深字；非粉保持系统默认色。
+    private func membershipHeader(_ title: String) -> some View {
+        Text(title)
+            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : Color.secondary)
+    }
+
+    private func membershipRow(_ title: String, value: String) -> some View {
+        LabeledContent {
+            Text(value)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : Color.secondary)
+        } label: {
+            Text(title)
+                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : Color.primary)
+        }
+        .amorePinkSecondaryRow()
     }
 
     private func load() async {

@@ -27,20 +27,29 @@ struct AvatarSetupView: View {
                 VStack(spacing: 22) {
                     Text(isInitialSetup ? "为自己选一个头像" : "本机头像")
                         .font(.title2.weight(.semibold))
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     LocalAvatarView(size: 112, previewImage: draft?.image,
                                     hidesStoredAvatar: removesAvatar || draft != nil)
                         .padding(.top, 4)
                     Text("头像只保存在本机，不会上传。你可以随时在账户页更换或删除。")
                         .font(.subheadline)
-                        .foregroundStyle(ChatTheme.muted)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .multilineTextAlignment(.center)
 
                     PhotosPicker(selection: $pickedPhoto, matching: .images,
                                  preferredItemEncoding: .current) {
                         Label(hasAvatar ? "更换头像" : "从照片库选择头像", systemImage: "photo")
                             .frame(maxWidth: .infinity, minHeight: 48)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
+                            .background(AmoreThemed.isActive ? AmoreThemed.card.opacity(0.96) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(AmoreThemed.isActive ? AmoreThemed.dash : Color.clear,
+                                                  style: AmoreThemed.strokeStyle(lineWidth: 1.5))
+                            }
                     }
-                    .buttonStyle(.bordered)
+                    .avatarSetupPickerStyle()
                     .disabled(isBusy || profile.accountID == nil)
                     .accessibilityIdentifier("avatar.choose")
 
@@ -48,8 +57,10 @@ struct AvatarSetupView: View {
                         HStack {
                             ProgressView()
                             Text("正在处理照片…").font(.subheadline)
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                             Spacer()
                             Button("取消", action: cancelImport)
+                                .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                         }
                     }
 
@@ -71,28 +82,34 @@ struct AvatarSetupView: View {
 
                     Button(action: finish) {
                         HStack(spacing: 8) {
-                            if profile.isSaving { ProgressView() }
+                            if profile.isSaving { ProgressView().tint(.white) }
                             Text("完成").fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity, minHeight: 48)
+                        .foregroundStyle(doneForeground)
+                        .background(doneBackground,
+                                    in: RoundedRectangle(cornerRadius: AmoreThemed.isActive ? 24 : 0,
+                                                         style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .avatarSetupDoneStyle()
                     .disabled(isBusy || profile.accountID == nil)
                     .accessibilityIdentifier("avatar.done")
 
                     if isInitialSetup {
                         Button("暂时跳过", action: skip)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                             .disabled(profile.isLoading || profile.isSaving || !accountMatches)
                             .accessibilityIdentifier("avatar.skip")
                     }
                     Text("仅保存最长边不超过 768 像素的头像缩略图，移除照片的位置等原始信息。不会影响聊天附件。")
                         .font(.caption)
-                        .foregroundStyle(ChatTheme.muted)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
             }
-            .background(ChatTheme.settingsBackground.ignoresSafeArea())
+            .background((AmoreThemed.isActive ? Color.clear : ChatTheme.settingsBackground).ignoresSafeArea())
+            .amorePinkSecondaryPage()
             .navigationTitle(isInitialSetup ? "设置头像" : "更换头像")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -108,8 +125,9 @@ struct AvatarSetupView: View {
                 }
             }
         }
-        .tint(ChatTheme.accent)
-        .foregroundStyle(ChatTheme.text)
+        .tint(AmoreThemed.isActive ? AmoreThemed.tint : ChatTheme.accent)
+        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+        .amoreThemedSheet()
         .interactiveDismissDisabled(isInitialSetup || profile.isSaving)
         .onAppear { editorAccountID = profile.accountID }
         .onChange(of: pickedPhoto) { _, item in
@@ -134,6 +152,19 @@ struct AvatarSetupView: View {
         } message: {
             Text("点击「完成」后恢复默认头像，不会删除照片库中的原图。")
         }
+    }
+
+    private var doneDisabled: Bool { isBusy || profile.accountID == nil }
+
+    /// 粉时禁用态粉灰底 + 强调粉字保持可读；非粉交回 borderedProminent 配色。
+    private var doneForeground: Color {
+        guard AmoreThemed.isActive else { return .white }
+        return doneDisabled ? AmoreThemed.accentText : .white
+    }
+
+    private var doneBackground: Color {
+        guard AmoreThemed.isActive else { return .clear }
+        return doneDisabled ? AmoreThemed.dash.opacity(0.4) : AmoreThemed.primary
     }
 
     private func importPhoto(_ item: PhotosPickerItem) {
@@ -199,5 +230,20 @@ struct AvatarSetupView: View {
             guard profile.accountID == accountID else { return }
             if await profile.completeSetup() { dismiss() }
         }
+    }
+}
+
+
+/// 粉主题头像页按钮样式：选图自绘白底虚线边、完成自绘粉底；
+/// 非粉主题一律原样（bordered / borderedProminent）。
+private extension View {
+    @ViewBuilder
+    func avatarSetupPickerStyle() -> some View {
+        if AmoreThemed.isActive { buttonStyle(.plain) } else { buttonStyle(.bordered) }
+    }
+
+    @ViewBuilder
+    func avatarSetupDoneStyle() -> some View {
+        if AmoreThemed.isActive { buttonStyle(.plain) } else { buttonStyle(.borderedProminent) }
     }
 }

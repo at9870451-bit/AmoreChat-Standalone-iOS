@@ -16,50 +16,69 @@ struct HelpFeedbackView: View {
                     SubmitFeedbackView().id(account.user?.id)
                 } label: {
                     Label("提交问题与建议", systemImage: "square.and.pencil")
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 }
                 .accessibilityIdentifier("support.feedback.open")
                 Text("仅上传你主动填写的反馈与联系方式，不会附带聊天记录、模型密钥或设备标识。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
             if isLoading && document == nil {
                 Section { ProgressView("正在读取帮助…") }
+                    .amorePinkSecondaryRow()
             }
             if let document {
                 Section(document.title.isEmpty ? "使用帮助" : document.title) {
                     if document.body.isEmpty && document.images.isEmpty {
-                        Text("管理员尚未发布帮助内容。").foregroundStyle(.secondary)
+                        Text("管理员尚未发布帮助内容。").foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     } else if !document.body.isEmpty {
                         // Plain text only: remote content cannot execute HTML or scripts.
                         Text(verbatim: document.body).textSelection(.enabled)
+                            .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
                     }
                     ForEach(Array(document.images.enumerated()), id: \.offset) { _, path in
                         RemoteHelpImage(path: path)
                     }
                 }
+                .amorePinkSecondaryRow()
                 if !document.qqGroup.isEmpty || SupportClient.qqURL(document.qqLink) != nil {
                     Section("交流群") {
                         if !document.qqGroup.isEmpty {
-                            LabeledContent("QQ 群", value: document.qqGroup).textSelection(.enabled)
+                            LabeledContent("QQ 群") {
+                                Text(document.qqGroup).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                            }
+                            .textSelection(.enabled)
                         }
                         if let url = SupportClient.qqURL(document.qqLink) {
-                            Link(destination: url) { Label("打开 QQ 群链接", systemImage: "person.3") }
+                            Link(destination: url) {
+                                Label("打开 QQ 群链接", systemImage: "person.3")
+                                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
+                            }
                         }
                     }
+                    .amorePinkSecondaryRow()
                 }
             }
             if let errorText {
                 Section {
-                    Text(errorText).font(.footnote).foregroundStyle(.secondary)
+                    Text(errorText).font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     Button("重新读取") { refresh &+= 1 }
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 }
+                .amorePinkSecondaryRow()
             }
             Section {
-                Button { refresh &+= 1 } label: { Label("刷新帮助", systemImage: "arrow.clockwise") }
+                Button { refresh &+= 1 } label: {
+                    Label("刷新帮助", systemImage: "arrow.clockwise")
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
+                }
                     .disabled(isLoading)
                 Text("帮助内容由管理员远程发布；图片仅从本应用服务器加载。请勿在反馈中填写密码、API Key 或私人聊天。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
+            .amorePinkSecondaryRow()
         }
+        .amorePinkSecondaryList()
         .task(id: refresh) {
             guard !account.isTestMode else { return }
             isLoading = true
@@ -85,7 +104,7 @@ private struct RemoteHelpImage: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit().accessibilityLabel("帮助图片")
             } else if failed {
-                Label("帮助图片暂不可用", systemImage: "photo").foregroundStyle(.secondary)
+                Label("帮助图片暂不可用", systemImage: "photo").foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             } else { ProgressView("正在加载图片…") }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,39 +161,46 @@ private struct SubmitFeedbackView: View {
             if let receipt {
                 Section {
                     Label("反馈已保存，编号 #\(receipt.id)", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : .green)
                     Text("管理员可以在服务器后台查看你的问题。")
                     Button("再写一条") {
                         self.receipt = nil; pendingSubmission = nil
                         content = ""; contact = ""; accepted = false
                     }
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                 }
+                .amorePinkSecondaryRow()
             } else {
                 Section("问题与建议") {
                     TextEditor(text: $content).frame(minHeight: 160)
                         .accessibilityLabel("反馈内容").accessibilityIdentifier("support.feedback.content")
-                    Text("\(content.utf16.count) / 5000 字符").font(.caption).foregroundStyle(.secondary)
+                    Text("\(content.utf16.count) / 5000 字符").font(.caption).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 }
+                .amorePinkSecondaryRow()
                 Section("联系方式（选填）") {
                     TextField("QQ、邮箱等，最多 160 字符", text: $contact)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("support.feedback.contact")
                 }
+                .amorePinkSecondaryRow()
                 Section {
                     Toggle("同意将以上反馈提交给管理员", isOn: $accepted)
                     Text("会提交：你填写的内容、联系方式、应用版本及当前登录账户。不会自动提交聊天、附件或模型密钥；请先删除敏感信息。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                     if let errorText { Text(errorText).foregroundStyle(.red).font(.footnote) }
                     Button { confirmSend = true } label: {
                         if sending { ProgressView("正在提交…") }
                         else { Label("提交反馈", systemImage: "paperplane") }
                     }
+                    .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.accentText : ChatTheme.accent)
                     .disabled(!valid || sending)
                     .accessibilityIdentifier("support.feedback.submit")
                 }
+                .amorePinkSecondaryRow()
                 .disabled(sending)
             }
         }
+        .amorePinkSecondaryList()
         .navigationTitle("提交反馈")
         .disabled(sending)
         .alert("提交给管理员？", isPresented: $confirmSend) {
