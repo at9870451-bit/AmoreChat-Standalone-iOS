@@ -353,7 +353,7 @@ struct RootView: View {
         .statusBarHidden(ThemeManager.shared.statusBarHidden)
     }
 
-    var body: some View {
+    private var styledOverlays: some View {
         styledCanvas
         .overlay(alignment: .top) {
             Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)") {
@@ -528,6 +528,10 @@ struct RootView: View {
         } message: {
             Text(extrasNotice ?? "")
         }
+    }
+
+    var body: some View {
+        styledOverlays
     }
 
     private func dismissAnnouncement() {

@@ -1330,7 +1330,7 @@ private struct MiniPhoneWalletPage: View {
                 TextField("金额", text: $amountText)
                     .keyboardType(.decimalPad)
                     .font(.system(size: 15)).foregroundStyle(MiniColors.text)
-                    .padding(.horizontal, 12).frame(width: 96, minHeight: 40)
+                    .padding(.horizontal, 12).frame(width: 96, height: 40)
                     .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
             }
             Button { add() } label: {
@@ -1795,7 +1795,7 @@ private struct MiniPhoneNutritionPage: View {
                 TextField("千卡", text: $kcalText)
                     .keyboardType(.numberPad)
                     .font(.system(size: 15)).foregroundStyle(MiniColors.text)
-                    .padding(.horizontal, 12).frame(width: 84, minHeight: 40)
+                    .padding(.horizontal, 12).frame(width: 84, height: 40)
                     .amoreGlass(radius: 12, tint: MiniColors.primary, thin: true, shadowRadius: 3)
                 Button { add() } label: {
                     Text("记上")
@@ -2935,8 +2935,8 @@ private struct MiniPhoneNotePage: View {
         }
         .onAppear {
             noteStore.seedIfNeeded(appID: app.id,
-                                   seedTitle: app.content?.title ?? "",
-                                   seedBody: app.content?.body ?? "")
+                                   seedTitle: app.content.title,
+                                   seedBody: app.content.body)
         }
         .task {
             // 自动写：打开笔记页时若开启且今天还没 AI 笔记，真调模型写一篇。

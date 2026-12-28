@@ -251,7 +251,7 @@ struct PixelFigureSpec {
         case .crown:
             set(6, 0, accent); set(8, 0, accent); set(10, 0, accent)
             rect(6, 10, 1, 1, accent)
-            set(3, 13, mouth); set(2, 12, hex(0x3E7C59)) // 手边玫瑰
+            set(3, 13, mouth); set(2, 12, PixelFigureSpec.hex(0x3E7C59)) // 手边玫瑰
         case .scarf:
             rect(5, 10, 10, 10, accent); set(9, 11, accent); set(9, 12, accent)
         case .hairpin:
@@ -264,7 +264,7 @@ struct PixelFigureSpec {
             set(4, 3, accent); set(11, 3, accent) // 双马尾发圈
         case .leafEars:
             set(3, 6, skin); set(12, 6, skin) // 精灵耳
-            set(4, 2, accent); set(5, 1, hex(0x5A9E5F)); set(11, 2, accent)
+            set(4, 2, accent); set(5, 1, PixelFigureSpec.hex(0x5A9E5F)); set(11, 2, accent)
         case .tie:
             set(7, 11, accent); set(8, 11, accent); set(7, 12, accent); set(8, 13, accent)
             set(6, 12, accent.opacity(0.8)) // 口袋巾
