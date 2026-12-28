@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "amore_cat_face.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

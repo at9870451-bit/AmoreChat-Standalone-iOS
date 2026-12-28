@@ -5,10 +5,10 @@ import WebKit
 /// A deliberately small, offline Markdown renderer; unsupported LaTeX remains readable.
 struct RichTextView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source.utf8.count == rhs.source.utf8.count && lhs.source == rhs.source
+        lhs.source == rhs.source
             && lhs.isReasoning == rhs.isReasoning
             && lhs.isStreaming == rhs.isStreaming && lhs.isPlainText == rhs.isPlainText
-            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor
+            && lhs.assistantBubble == rhs.assistantBubble && lhs.bubbleTextColor == rhs.bubbleTextColor && lhs.operit == rhs.operit && lhs.themeVersion == rhs.themeVersion
     }
     let source: String
     var isReasoning = false
@@ -16,6 +16,9 @@ struct RichTextView: View, Equatable {
     var isPlainText = false
     var assistantBubble: ThemeConfig.Bubble? = nil
     var bubbleTextColor: Color? = nil
+    var operit: OperitThemeValues? = nil
+    var themeVersion: Int = 0
+    var showsThemeMotif = true
     // At most one page is laid out, even after repeatedly browsing a huge message.
     @State private var pageOffset = 0
     @State private var followsStream = true
@@ -39,7 +42,7 @@ struct RichTextView: View, Equatable {
                 messageBody(visibleText)
             } else {
                 messageBody(visibleText)
-                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false))
+                    .modifier(ThemedMessageBubbleStyle(bubble: assistantBubble, isUser: false, operit: operit, showsMotif: showsThemeMotif))
                     .accessibilityIdentifier("message.assistant.content")
             }
             if page.hasLater {
@@ -87,6 +90,7 @@ struct RichTextView: View, Equatable {
                             codeBlock(language, code, highlighted: highlighted)
                         case .table(let rows, let columns): table(rows, columns: columns)
                         case .formula(let input, let display, let html): formulaView(input, display: display, html: html)
+                        case .image(let url, let alt): messageImage(url: url, alt: alt)
                         }
                     }
                 }
@@ -107,12 +111,41 @@ struct RichTextView: View, Equatable {
         canAppendTailInline && rendering.snapshot?.blocks.last?.id == block.id ? rendering.tail : ""
     }
 
+    @ViewBuilder private func messageImage(url raw: String, alt: String) -> some View {
+        if let url = URL(string: raw) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                        .frame(maxWidth: 320, maxHeight: 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                case .failure:
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("图片加载失败", systemImage: "photo")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(raw).font(.caption2).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                default:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("图片加载中…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 60)
+                }
+            }
+            .accessibilityLabel(alt.isEmpty ? "回复图片" : alt)
+        }
+    }
+
     private func prose(_ text: Text) -> some View {
-        return text.font(.system(size: isReasoning ? reasoningSize : bodySize, weight: .regular))
+        let size = isReasoning ? reasoningSize : CGFloat(ThemeProtocol.clamped(assistantBubble?.fontSize, 10...36, fallback: Double(bodySize)))
+        return text.font(operit == nil ? .system(size: size, weight: ThemeComposerAppearance.weight(assistantBubble?.fontWeight)) : OperitRuntime.font(size, user: false, values: operit))
             .foregroundColor(bubbleTextColor ?? (!isReasoning && !isPlainText
                 ? ThemeComposerAppearance.color(assistantBubble?.fg, ChatTheme.text) : nil))
-            .lineSpacing(isReasoning ? 6 : 8)
-            .textSelection(.enabled)
+            .lineSpacing(CGFloat(ThemeProtocol.clamped(assistantBubble?.lineSpacing, 0...64, fallback: isReasoning ? 6 : 8)) * (operit?.bounded("font_scale", 0.8...1.5) ?? 1))
+            // 不挂 .textSelection：每块文本的选择手势/布局 machinery 是滚动卡顿源；
+            // 复制/选择文本仍走消息行菜单与选择页。
     }
     private func codeBlock(_ language: String, _ code: String, highlighted: AttributedString) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -123,7 +156,7 @@ struct RichTextView: View, Equatable {
             }.padding(.horizontal, 12).padding(.vertical, 8)
             FittingHorizontalBlock {
                 Text(highlighted)
-                    .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                    .font(.system(.footnote, design: .monospaced))
                     .fixedSize(horizontal: true, vertical: false).padding(12)
             }
         }.background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12))

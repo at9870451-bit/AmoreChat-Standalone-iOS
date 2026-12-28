@@ -1,7 +1,9 @@
 import Foundation
 
 // This project intentionally has no Amore/OpenMinis runtime or copied models.
-enum ChatRole: String, Codable, Sendable { case user, assistant }
+/// system 只用于聊天流里的本地系统小条（如像素小人互动提示）：
+/// 只展示、不作为模型历史发送（后端编码时过滤），旧存档无此值不受影响。
+enum ChatRole: String, Codable, Sendable { case user, assistant, system }
 enum MessageStatus: String, Codable, Sendable { case complete, streaming, failed }
 
 /// Stored locally and optional on old archives; never substitutes partial output for success.
@@ -45,11 +47,13 @@ struct ChatAttachment: Codable, Identifiable, Sendable, Equatable {
     let byteCount: Int?
     /// Optional for old archives. Import metadata is shareable locally, never model context.
     var localOnly: Bool? = nil
+    /// Optional extracted text, including imported attachments.text. Raw media stays owned locally.
+    var text: String? = nil
 
     init(id: UUID = UUID(), name: String, localURL: URL, type: String, byteCount: Int? = nil,
-         localOnly: Bool? = nil) {
+         localOnly: Bool? = nil, text: String? = nil) {
         self.id = id; self.name = name; self.localURL = localURL; self.type = type
-        self.byteCount = byteCount; self.localOnly = localOnly
+        self.byteCount = byteCount; self.localOnly = localOnly; self.text = text
     }
 }
 
@@ -90,6 +94,8 @@ struct SkillInjectionReceipt: Codable, Identifiable, Sendable, Equatable {
 struct ChatMessageVersion: Codable, Sendable, Equatable {
     var content: String
     var reasoning: String?
+    /// nil preserves legacy inference from this version's own reasoning.
+    var thinkingRequested: Bool? = nil
     var reasoningDuration: TimeInterval? = nil
     var sources: [WebSource]? = nil
     var status: MessageStatus
@@ -102,6 +108,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     let role: ChatRole
     var content: String
     var reasoning: String?
+    /// true if any segment of this reply explicitly opted into thinking.
     /// nil identifies legacy/imported messages; infer only from their own nonempty reasoning.
     var thinkingRequested: Bool? = nil
     var reasoningDuration: TimeInterval? = nil
@@ -140,7 +147,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
         guard var versions, !versions.isEmpty else { return }
         let index = min(max(versionIndex ?? versions.count - 1, 0), versions.count - 1)
         versions[index] = ChatMessageVersion(content: content, reasoning: reasoning,
-                                             reasoningDuration: reasoningDuration,
+                                             thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                              sources: sources, status: status,
                                              failureReason: failureReason, createdAt: createdAt)
         self.versions = versions
@@ -150,11 +157,11 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     /// Append a snapshot of the current fields as a new selected version.
     mutating func pushCurrentVersion() {
         var versions = versions ?? [ChatMessageVersion(content: content, reasoning: reasoning,
-                                                        reasoningDuration: reasoningDuration,
+                                                        thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                                         sources: sources, status: status,
                                                         failureReason: failureReason, createdAt: createdAt)]
         versions.append(ChatMessageVersion(content: content, reasoning: reasoning,
-                                           reasoningDuration: reasoningDuration,
+                                           thinkingRequested: thinkingRequested, reasoningDuration: reasoningDuration,
                                            sources: sources, status: status,
                                            failureReason: failureReason, createdAt: createdAt))
         self.versions = versions
@@ -168,6 +175,7 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
         let version = versions[index]
         content = version.content
         reasoning = version.reasoning
+        thinkingRequested = version.thinkingRequested
         reasoningDuration = version.reasoningDuration
         sources = version.sources
         status = version.status
@@ -188,6 +196,8 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     var messages: [ChatMessage]
     /// Optional, derived local cache; never substitutes for the original transcript.
     var contextCompaction: ContextCompactionState? = nil
+    /// Includes failed/cancelled attempts, preventing retry/continuation from buying another summary.
+    var summaryAttemptedUserID: UUID? = nil
     /// User-installed persona/worldbook text. Sent as a separate system context;
     /// never mixed into transcript messages or the public market upload.
     var marketPrompt: String? = nil
@@ -203,7 +213,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt
+        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt, summaryAttemptedUserID
     }
 
     init(from decoder: Decoder) throws {
@@ -218,6 +228,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
         messages = try values.decode([ChatMessage].self, forKey: .messages)
         // Corrupt/future derived data must never make the original archive unreadable.
         contextCompaction = try? values.decodeIfPresent(ContextCompactionState.self, forKey: .contextCompaction)
+        summaryAttemptedUserID = try? values.decodeIfPresent(UUID.self, forKey: .summaryAttemptedUserID)
         marketPrompt = try? values.decodeIfPresent(String.self, forKey: .marketPrompt)
     }
 }
@@ -227,6 +238,13 @@ struct ChatOptions: Sendable {
     let webSearch: Bool
     var marketPrompt: String? = nil
     var contextPrompt: String? = nil
+    /// Summary generation only. Prior summaries remain untrusted user DATA.
+    var summaryInstruction: String? = nil
+    /// AI 改小手机/主题等一次性结构化请求：覆盖默认人设系统提示词，
+    /// 但不像摘要那样强制要求 stop 结束标记（部分网关只发 [DONE]）。
+    var systemInstructionOverride: String? = nil
+    /// 输出上限（人设引擎开启时主聊天 2048、结构化生成 1024-2048）；nil 不下发。
+    var maxTokens: Int? = nil
 }
 
 enum BackendChunk: Sendable {

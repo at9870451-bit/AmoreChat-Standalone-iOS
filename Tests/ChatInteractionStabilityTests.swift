@@ -91,7 +91,7 @@ final class ChatInteractionStabilityTests: XCTestCase {
         try await waitForRequest(backend)
         var options = await backend.options
         XCTAssertTrue(try XCTUnwrap(options.first).deepThinking)
-        XCTAssertFalse(try XCTUnwrap(options.first).webSearch)
+        XCTAssertTrue(try XCTUnwrap(options.first).webSearch, "智能搜索内置默认开")
         await backend.emit(.text("chunk"))
         for _ in 0..<30 {
             if controller.transcriptRevision > revision { break }
@@ -105,7 +105,7 @@ final class ChatInteractionStabilityTests: XCTestCase {
         controller.send()
         try await waitForRequest(backend, count: 2)
         options = await backend.options
-        XCTAssertFalse(options[1].deepThinking)
+        XCTAssertTrue(options[1].deepThinking, "发送时深度思考强制开")
         XCTAssertTrue(options[1].webSearch)
         await backend.finish()
         try await waitForCompletion(controller)

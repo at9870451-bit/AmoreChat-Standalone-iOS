@@ -112,6 +112,8 @@ final class LocalDocumentImportTests: XCTestCase {
         XCTAssertEqual(result.sourceSessionCount, 0)
         XCTAssertTrue(result.sessions.isEmpty)
         XCTAssertEqual(try Data(contentsOf: source), zip)
+        // The result owns preview resources until explicitly discarded; source staging is already gone.
+        result.staging?.discard()
         XCTAssertEqual(try Set(stagingNames()), before)
 
         let invalid = Data("not a zip".utf8)

@@ -13,12 +13,14 @@ import CryptoKit
                 let session = ChatSession(draft: draft)
                 sessions.insert(session, at: 0)
                 currentID = session.id
-                persist()
+                persist(debounceMilliseconds: 900)
                 return
             }
             // The composer owns live input. Merge it at navigation/save boundaries,
             // not into the large sessions value for every keystroke.
-            persist()
+            // 草稿落盘防抖拉长：全量归档编码+原子写不该在每次停顿 250ms 时抢 CPU/IO；
+            // 切后台/发送/导航都有立即落盘兜底。
+            persist(debounceMilliseconds: 900)
         }
     }
     var attachments: [ChatAttachment] = [] {
@@ -29,19 +31,27 @@ import CryptoKit
                 let session = ChatSession(draftAttachments: attachments)
                 sessions.insert(session, at: 0)
                 currentID = session.id
-                persist()
+                persist(debounceMilliseconds: 900)
                 return
             }
-            persist()
+            persist(debounceMilliseconds: 900)
         }
     }
-    private(set) var thinkingEnabled = false
-    private(set) var webSearchEnabled = false
+    // 深度思考/智能搜索已内置默认开启（输入栏不再有胶囊开关）：偏好默认 true，
+    // 发送时再由 currentChatOptions 强制按模型能力开启；模型不支持时自动降级为关、不报错。
+    private var thinkingPreference = true
+    var thinkingEnabled: Bool { thinkingPreference && supportsThinking }
+    private(set) var webSearchEnabled = true
     var isGenerating = false
     var isLoading = true
     var canRetry: Bool {
         guard backendReady, !isGenerating, let latest = storedMessages.last else { return false }
         return latest.status == .failed && latest.role == .assistant
+    }
+    /// 末条助手回复可重新生成（其前一条须是用户消息；戳一戳回复前是系统小条，不可重生成）。
+    var canRegenerateLastTurn: Bool {
+        storedMessages.last?.role == .assistant
+            && storedMessages.dropLast().last?.role == .user
     }
     /// Busy/readiness only; row views already own a stable message and need no history search.
     var messageActionsAvailable: Bool { canStartMessageAction }
@@ -64,9 +74,28 @@ import CryptoKit
     private(set) var sentTurnRevision = 0
     private(set) var transcriptRevision = 0
     /// Stable stored rows for the transcript; the one live assistant is observed separately.
+    @ObservationIgnored private var currentSessionIndexCache: Int?
+    /// 当前会话下标缓存（以 id 校验）：storedMessages 被头部/列表/抽屉在每次 body
+    /// 求值时读取，不再每次线性扫 sessions。
+    private var currentSessionIndex: Int? {
+        guard let currentID else { return nil }
+        if let cached = currentSessionIndexCache, sessions.indices.contains(cached),
+           sessions[cached].id == currentID { return cached }
+        let found = sessions.firstIndex(where: { $0.id == currentID })
+        currentSessionIndexCache = found
+        return found
+    }
     var storedMessages: [ChatMessage] {
-        guard let currentID else { return [] }
-        return sessions.first(where: { $0.id == currentID })?.messages ?? []
+        guard let index = currentSessionIndex else { return [] }
+        return sessions[index].messages
+    }
+    var currentSessionTitle: String? {
+        guard let index = currentSessionIndex else { return nil }
+        return sessions[index].title
+    }
+    var hasStoredMessages: Bool {
+        guard let index = currentSessionIndex else { return false }
+        return !sessions[index].messages.isEmpty
     }
     var activeStreamedReply: ChatMessage? {
         replyBuffer?.sessionID == currentID ? streamedReply : nil
@@ -101,6 +130,13 @@ import CryptoKit
     @ObservationIgnored private let contextDefaults: UserDefaults
     /// Observable phase for the composer, without scanning or changing messages.
     private(set) var isCompactingContext = false
+    private(set) var contextSummaryStatus = "尚未生成摘要"
+    @ObservationIgnored private var summaryTask: Task<Void, Never>?
+    @ObservationIgnored private var summaryIdentity: UUID?
+    @ObservationIgnored private var summarySessionID: UUID?
+    @ObservationIgnored private var summarySourceRevision = 0
+    /// Test seam only; production always constructs a separate transport instance.
+    @ObservationIgnored private let injectedSummaryBackend: (any ChatBackend)?
     @ObservationIgnored private let backgroundActivity: ChatBackgroundActivity
     private var backend: any ChatBackend
     private var streamTask: Task<Void, Never>?
@@ -110,18 +146,21 @@ import CryptoKit
     @ObservationIgnored private var archiveWriteTask: Task<Void, Never>?
     @ObservationIgnored private var pendingArchiveSnapshot: ChatArchiveSnapshot?
     @ObservationIgnored private var replyBuffer: ReplyStreamBuffer?
+    /// 像素小人戳一戳的回复 id：模型失败/空回复时换本地兜底文案，不报错横幅。
+    @ObservationIgnored private var pixelPokeReplyIDs: Set<UUID> = []
     @ObservationIgnored private var availableServerModels: [BackendServerModel]?
     @ObservationIgnored private var pendingServerModels: [BackendServerModel]?
     @ObservationIgnored private var replyFlushTask: Task<Void, Never>?
     @ObservationIgnored private var streamCheckpointTask: Task<Void, Never>?
-    private let replyPublicationInterval: TimeInterval = 1.0 / 30.0
+    private let replyPublicationInterval: TimeInterval = 1.0 / 20.0
 
     init(archive: ChatArchive = ChatArchive(), backend: (any ChatBackend)? = nil,
          catalog: ModelCatalog? = nil, injectedModelName: String? = nil,
          modelSession: URLSession = .shared, backgroundActivity: ChatBackgroundActivity? = nil,
-         contextDefaults: UserDefaults = .standard) {
+         contextDefaults: UserDefaults = .standard, summaryBackend: (any ChatBackend)? = nil) {
         self.archive = archive
         self.contextDefaults = contextDefaults
+        self.injectedSummaryBackend = summaryBackend
         self.backgroundActivity = backgroundActivity ?? ChatBackgroundActivity()
         self.modelSession = modelSession
         self.catalog = catalog ?? ModelCatalog.shared
@@ -171,15 +210,13 @@ import CryptoKit
             || credentialDigest != modeCredentialDigest
             || (modeWasReady && !backendReady)
         if changed {
+            cancelContextSummary()
             modeConfigurationID = UUID()
-            thinkingEnabled = false
-            webSearchEnabled = false
+            // 智能搜索内置默认开：切模型不清零，不支持的模型发送时自动降级。
         }
         modeProfile = profile
         modeCredentialDigest = credentialDigest
         modeWasReady = backendReady
-        if !supportsThinking { thinkingEnabled = false }
-        if !supportsWebSearch { webSearchEnabled = false }
         errorText = routeMissing ? "当前服务器模型已变更，请在模型列表重新选择；本地会话和草稿已保留。" : nil
     }
 
@@ -198,7 +235,7 @@ import CryptoKit
     @discardableResult
     func setThinking(_ enabled: Bool) -> Bool {
         guard !isLoading, !isImporting, !enabled || supportsThinking else { return false }
-        thinkingEnabled = enabled
+        thinkingPreference = enabled
         return true
     }
 
@@ -207,6 +244,17 @@ import CryptoKit
         guard !isLoading, !isImporting, !enabled || supportsWebSearch else { return false }
         webSearchEnabled = enabled
         return true
+    }
+
+    /// 发送选项唯一落点：深度思考 + 智能搜索强制开启，只受模型能力门控。
+    /// 模型不支持思考/搜索时对应项自动为 false（原有降级路径），不报错、不拦截发送。
+    /// send/继续/重试/重新生成/重新执行/编辑重发全部走这里。
+    private func currentChatOptions(query: String? = nil) -> ChatOptions {
+        ChatOptions(deepThinking: supportsThinking,
+                    webSearch: supportsWebSearch,
+                    marketPrompt: currentMarketPrompt,
+                    contextPrompt: currentContextPrompt(query: query),
+                    maxTokens: PersonaEngine.isEnabled ? 2048 : nil)
     }
 
     func selectModel(_ id: UUID) {
@@ -236,6 +284,8 @@ import CryptoKit
         let previous = serverChatAuthorization?.identity
         let next = authorization?.identity
         guard previous != next else { return }
+        cancelContextSummary()
+        summarySourceRevision &+= 1
         serverChatAuthorization = authorization
         serverAccessToken = nil
         // Revocation/account replacement cancels this generation; an ordinary
@@ -250,6 +300,8 @@ import CryptoKit
 
     func setServerAccessToken(_ token: String?) {
         guard serverAccessToken != token else { return }
+        cancelContextSummary()
+        summarySourceRevision &+= 1
         // A logout/account/token transition must invalidate both summary and answer
         // immediately, even if the old backend ignores cooperative cancellation.
         let interruption = isGenerating ? "账户凭据已变化，已停止生成；完整本机历史和附件已保留。已发出的模型请求可能计费。" : nil
@@ -333,6 +385,7 @@ import CryptoKit
 
     func newChat(marketPrompt: String? = nil, title: String = "新对话") {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
+        cancelContextSummary()
         syncComposer()
         localEditRevision &+= 1
         let session = ChatSession(title: title, marketPrompt: marketPrompt)
@@ -365,7 +418,12 @@ import CryptoKit
         let safeTitle = String(title.prefix(80)).replacingOccurrences(of: "\n", with: " ")
         let block = "【\(safeTitle)】\n\(clean)"
         if let previous = session.marketPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !previous.isEmpty {
-            session.marketPrompt = String((previous + "\n\n" + block).prefix(2_000_000))
+            // 不静默截断：超限明确报错，旧注入保持不变。
+            guard previous.count + block.count + 2 <= 2_000_000 else {
+                errorText = "已注入内容与新内容合计超过 200 万字，未注入新内容；请先移除旧注入。"
+                return false
+            }
+            session.marketPrompt = previous + "\n\n" + block
         } else {
             session.marketPrompt = block
         }
@@ -400,6 +458,7 @@ import CryptoKit
     func open(_ id: UUID) {
         guard !isGenerating && !isImporting else { errorText = "请先停止生成或等待导入完成。"; return }
         guard sessions.contains(where: { $0.id == id }) else { return }
+        cancelContextSummary()
         syncComposer()
         localEditRevision &+= 1
         currentID = id
@@ -422,6 +481,7 @@ import CryptoKit
 
     func delete(_ id: UUID) {
         guard !isImporting, !isGenerating, let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        if summarySessionID == id { cancelContextSummary() }
         syncComposer()
         localEditRevision &+= 1
         let removed = sessions.remove(at: i)
@@ -470,6 +530,7 @@ import CryptoKit
 
     func deleteAllSessions() {
         guard !isImporting && !isGenerating else { errorText = "请先停止生成或等待导入完成。"; return }
+        invalidateContextSummary(clearCache: false)
         syncComposer()
         localEditRevision &+= 1
         let previous = sessions
@@ -556,10 +617,83 @@ import CryptoKit
     }
 
     private func currentContextPrompt(query: String? = nil) -> String? {
-        let q = query ?? sessions.first(where: { $0.id == currentID })?
-            .messages.last(where: { $0.role == .user })?.content ?? ""
+        // 世界书关键词扫描当前输入 + 最近几轮对话：触发词在上一轮出现时本轮仍生效，
+        // 不会因为只看最后一句而丢条目。人设/常驻条目与 query 无关，每轮必注入。
+        let recent = sessions.first(where: { $0.id == currentID })?
+            .messages.suffix(6).map(\.content).joined(separator: "\n") ?? ""
+        let q = [query ?? "", recent].filter { !$0.isEmpty }.joined(separator: "\n")
         return ContextLibraryStore.shared.library.injectionText(
             query: q, sessions: sessions, currentSessionID: currentID)
+    }
+
+    /// 主动图片生成成功后把图片作为一条助手消息落进当前会话（Markdown 图片渲染）。
+    func appendProactiveImage(url: String) {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let message = ChatMessage(role: .assistant, content: "![主动图片](\(url))")
+        sessions[index].messages.append(message)
+        sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
+        persist()
+    }
+
+    /// 像素小人连点三下：聊天流先插系统小条，再走现有发送链
+    /// （startResponse + 当前模型/人设上下文）发一条隐藏触发消息，
+    /// 触发消息不落聊天记录；未配置模型或请求失败时本地兜底文案直接作助手回复。
+    /// 草稿与附件不动。生成中/导入中直接忽略（连点冷却在挂件侧）。
+    func sendPixelPoke() {
+        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        let notice = ChatMessage(
+            role: .system,
+            content: "小人互动：对方刚才连续戳了你趴在输入栏上的像素小人（3下）")
+        let trigger = "（小人互动：对方刚才连续戳了你趴在输入栏上的像素小人，一共戳了3下）"
+            + "请以你的人设口吻只回一句话，简短俏皮地回应被戳了三下，不要解释、不要提系统提示。"
+        // 先算选项：上下文扫描不带刚插入的系统小条。
+        let options = ChatOptions(deepThinking: false, webSearch: false,
+                                  marketPrompt: currentMarketPrompt,
+                                  contextPrompt: currentContextPrompt(query: trigger))
+        if currentID == nil {
+            let session = ChatSession()
+            sessions.insert(session, at: 0)
+            currentID = session.id
+        }
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var session = sessions[index]
+        if backendReady {
+            let reply = ChatMessage(role: .assistant, content: "",
+                                    thinkingRequested: false, status: .streaming)
+            let history = session.messages.filter { $0.role != .system }
+                + [ChatMessage(role: .user, content: trigger)]
+            session.messages.append(contentsOf: [notice, reply])
+            session.updatedAt = .now
+            sessions[index] = session
+            sessions.sort(by: order)
+            errorText = nil
+            transcriptRevision &+= 1
+            sentTurnRevision &+= 1
+            persist()
+            pixelPokeReplyIDs.insert(reply.id)
+            startResponse(in: id, reply: reply, options: options,
+                          requestHistory: history, allowAutomaticSummary: false)
+        } else {
+            session.messages.append(contentsOf: [
+                notice,
+                ChatMessage(role: .assistant, content: Self.pixelPokeFallbackText()),
+            ])
+            session.updatedAt = .now
+            sessions[index] = session
+            sessions.sort(by: order)
+            transcriptRevision &+= 1
+            sentTurnRevision &+= 1
+            persist()
+        }
+    }
+
+    static func pixelPokeFallbackText() -> String {
+        ["戳三下干嘛…好啦好啦，我在呢。",
+         "嗯？戳我三下，是想我了吗。",
+         "哎呀，被你戳醒啦，说吧想聊什么。",
+         "三下都戳完了，这下该陪我说话了吧。"].randomElement()
+            ?? "戳三下干嘛…好啦好啦，我在呢。"
     }
 
     func send() {
@@ -567,9 +701,7 @@ import CryptoKit
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        let options = currentChatOptions(query: text)
         if currentID == nil {
             let session = ChatSession()
             sessions.insert(session, at: 0)
@@ -592,7 +724,7 @@ import CryptoKit
         transcriptRevision &+= 1
         sentTurnRevision &+= 1
         persist()
-        startResponse(in: id, reply: reply, options: options)
+        startResponse(in: id, reply: reply, options: options, allowAutomaticSummary: true)
     }
 
     /// One-off request from a mini-app's `PolarisRoom.chat` bridge. It never
@@ -610,6 +742,30 @@ import CryptoKit
         return answer
     }
 
+    /// AI 改小手机 / AI 改主题的一次性结构化请求：走现有当前模型通道
+    /// （与聊天同一 backend/鉴权/模型选择），内置系统提示词经 systemInstructionOverride
+    /// 覆盖默认人设提示词，要求模型只输出 JSON。不碰会话/草稿/转录。
+    func structuredReply(systemPrompt: String, userPrompt: String,
+                         maxTokens: Int = 1536) async throws -> String {
+        guard backendReady else { throw BackendUnavailable() }
+        guard !isGenerating else {
+            throw NSError(domain: "AmoreChat.AICustomize", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "当前模型正在回复聊天，请等它回完再试。",
+            ])
+        }
+        let requestBackend = backend
+        let options = ChatOptions(deepThinking: false, webSearch: false,
+                                  systemInstructionOverride: systemPrompt,
+                                  maxTokens: maxTokens)
+        let history = [ChatMessage(role: .user, content: userPrompt)]
+        let stream = try await requestBackend.stream(messages: history, options: options)
+        var answer = ""
+        for try await chunk in stream {
+            if case .text(let delta) = chunk { answer += delta }
+        }
+        return answer
+    }
+
     func canContinueResponse(_ replyID: UUID) -> Bool {
         guard canStartMessageAction, let reply = storedMessages.last,
               reply.id == replyID, reply.role == .assistant, reply.status == .failed else { return false }
@@ -619,9 +775,7 @@ import CryptoKit
     func continueResponse(_ replyID: UUID) {
         guard canContinueResponse(replyID), let id = currentID,
               let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         var reply = sessions[index].messages[sessions[index].messages.count - 1]
         var history = Array(sessions[index].messages.dropLast())
         if !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -632,8 +786,10 @@ import CryptoKit
         reply.status = .streaming
         reply.failureReason = nil
         reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
-        // This is still the same reply. Keep its original thinkingRequested flag,
-        // even if today's request options differ; do not rewrite earlier provenance.
+        // The merged reply records whether any segment explicitly opted into thinking.
+        // Turning it off for this request must retain earlier reasoning and consent.
+        if options.deepThinking { reply.thinkingRequested = true }
+        reply.syncCurrentVersion()
         sessions[index].messages[sessions[index].messages.count - 1] = reply
         sessions[index].updatedAt = .now
         localEditRevision &+= 1
@@ -656,6 +812,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }),
               let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { return }
         syncComposer()
+        cancelContextSummary()
         let source = sessions[index]
         let history = source.messages[...offset].map { original in
             var copy = ChatMessage(role: original.role, content: original.content,
@@ -667,9 +824,7 @@ import CryptoKit
             copy.failureReason = original.failureReason
             return copy
         }
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         let reply = ChatMessage(role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking, status: .streaming)
         let suffix = " · 重新执行"
@@ -712,6 +867,7 @@ import CryptoKit
         else { return }
         var message = sessions[sessionIndex].messages[messageIndex]
         guard message.status != .streaming, message.selectVersion(index) else { return }
+        invalidateContextSummary()
         sessions[sessionIndex].messages[messageIndex] = message
         sessions[sessionIndex].updatedAt = .now
         localEditRevision &+= 1
@@ -738,10 +894,9 @@ import CryptoKit
             draft: original.draft, draftAttachments: original.draftAttachments,
             messages: original.messages, marketPrompt: original.marketPrompt)
         priorBranch.contextCompaction = original.contextCompaction
+        invalidateContextSummary()
 
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt(query: text))
+        let options = currentChatOptions(query: text)
         var oldReply: ChatMessage?
         if offset + 1 < sessions[sessionIndex].messages.count,
            sessions[sessionIndex].messages[offset + 1].role == .assistant {
@@ -759,11 +914,13 @@ import CryptoKit
         if let oldReply {
             let previous = oldReply.versions ?? [ChatMessageVersion(
                 content: oldReply.content, reasoning: oldReply.reasoning,
+                thinkingRequested: oldReply.thinkingRequested,
                 reasoningDuration: oldReply.reasoningDuration, sources: oldReply.sources,
                 status: oldReply.status, failureReason: oldReply.failureReason,
                 createdAt: oldReply.createdAt)]
             reply.versions = previous + [ChatMessageVersion(
-                content: "", reasoning: nil, status: .streaming, createdAt: .now)]
+                content: "", reasoning: nil, thinkingRequested: options.deepThinking,
+                status: .streaming, createdAt: .now)]
             reply.versionIndex = reply.versions!.count - 1
         }
         sessions[sessionIndex].messages.append(reply)
@@ -780,20 +937,20 @@ import CryptoKit
     }
 
     private func restartResponse(in id: UUID, at index: Int) {
-        let options = ChatOptions(deepThinking: thinkingEnabled && supportsThinking,
-                                  webSearch: webSearchEnabled && supportsWebSearch,
-                                  marketPrompt: currentMarketPrompt, contextPrompt: currentContextPrompt())
+        let options = currentChatOptions()
         var old = sessions[index].messages[sessions[index].messages.count - 1]
         old.syncCurrentVersion()
         let previous = old.versions ?? [ChatMessageVersion(
-            content: old.content, reasoning: old.reasoning, reasoningDuration: old.reasoningDuration,
-            sources: old.sources, status: old.status, failureReason: old.failureReason,
+            content: old.content, reasoning: old.reasoning, thinkingRequested: old.thinkingRequested,
+            reasoningDuration: old.reasoningDuration, sources: old.sources,
+            status: old.status, failureReason: old.failureReason,
             createdAt: old.createdAt)]
         var reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
                                 createdAt: old.createdAt, status: .streaming)
         reply.versions = previous + [ChatMessageVersion(
-            content: "", reasoning: nil, status: .streaming, createdAt: old.createdAt)]
+            content: "", reasoning: nil, thinkingRequested: options.deepThinking,
+            status: .streaming, createdAt: old.createdAt)]
         reply.versionIndex = reply.versions!.count - 1
         sessions[index].messages[sessions[index].messages.count - 1] = reply
         sessions[index].updatedAt = .now
@@ -810,6 +967,7 @@ import CryptoKit
               let index = sessions.firstIndex(where: { $0.id == id }),
               let offset = sessions[index].messages.firstIndex(where: { $0.id == messageID })
         else { return }
+        invalidateContextSummary()
         let removed = Array(sessions[index].messages[offset...])
         sessions[index].messages.removeSubrange(offset...)
         sessions[index].updatedAt = .now
@@ -826,6 +984,7 @@ import CryptoKit
               sessions[index].messages[offset].role == .user else { return }
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.count <= 300_000 else { return }
+        invalidateContextSummary()
         let removed = Array(sessions[index].messages[(offset + 1)...])
         sessions[index].messages[offset].content = text
         sessions[index].messages.removeSubrange((offset + 1)...)
@@ -838,9 +997,8 @@ import CryptoKit
     }
 
     func stop() {
-        interruptResponse(reason: .cancelled, message: isCompactingContext
-            ? "已停止上下文摘要；完整本机历史和附件已保留，未发起后续回复。已发出的摘要请求可能计费。"
-            : "已停止生成。")
+        cancelContextSummary()
+        interruptResponse(reason: .cancelled, message: "已停止生成；原文和附件已保留，已发出的请求可能计费。")
     }
 
     private func responseIsCurrent(_ identity: UUID, sessionID: UUID, replyID: UUID) -> Bool {
@@ -850,7 +1008,9 @@ import CryptoKit
     }
 
     private func startResponse(in id: UUID, reply: ChatMessage, options: ChatOptions,
-                               requestHistory: [ChatMessage]? = nil) {
+                               requestHistory: [ChatMessage]? = nil, allowAutomaticSummary: Bool = false) {
+        // A new generation invalidates any older summary, including noncooperative transports.
+        cancelContextSummary()
         isGenerating = true
         completedReplyText = nil
         streamedReply = reply
@@ -886,7 +1046,7 @@ import CryptoKit
                     try await historyPreparation.value
                 } onCancel: { historyPreparation.cancel() }
                 guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
-                let prepared = try await prepareRequestHistory(history, backend: requestBackend,
+                let prepared = try await prepareRequestHistory(history, allowAutomaticSummary: allowAutomaticSummary,
                                                                sessionID: id, replyID: reply.id, identity: identity)
                 try Task.checkCancellation()
                 guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
@@ -914,14 +1074,27 @@ import CryptoKit
             // A finite background lease may already have finalized this partial
             // turn. Its delayed network cancellation must not touch a newer turn.
             guard responseIsCurrent(identity, sessionID: id, replyID: reply.id) else { return }
-            isCompactingContext = false
+            // Summary owns its own lifecycle and may outlive this main response.
             // All exit paths publish pending real content and close the monotonic timer.
             replyBuffer?.finishTiming(now: ProcessInfo.processInfo.systemUptime)
             flushPendingReply()
+            // 戳一戳回复失败/空回复：换本地兜底文案并按完成落盘，不留失败横幅；
+            // 用户主动停止（cancelled）不兜底，保留原停止状态。
+            let pokeFallback = pixelPokeReplyIDs.remove(reply.id) != nil
+                && failure != .cancelled
+                && (replyBuffer?.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if pokeFallback { errorText = nil }
             mutateReply(reply.id, in: id) {
-                $0.status = status
-                $0.failureReason = failure
-                if status != .complete { $0.injectedSkills = nil }
+                if pokeFallback {
+                    $0.content = Self.pixelPokeFallbackText()
+                    $0.status = .complete
+                    $0.failureReason = nil
+                    $0.injectedSkills = nil
+                } else {
+                    $0.status = status
+                    $0.failureReason = failure
+                    if status != .complete { $0.injectedSkills = nil }
+                }
             }
             if status == .complete, let answer = replyBuffer?.answer,
                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -953,68 +1126,167 @@ import CryptoKit
         }
     }
 
-    /// The only compaction entry point: all send/retry/regenerate/continue/branch
-    /// requests pass here. It never edits transcript rows, reasoning or attachment IO.
-    private func prepareRequestHistory(_ history: [ChatMessage], backend: any ChatBackend,
-                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
-        guard ContextCompactor.isEnabled(in: contextDefaults),
-              let session = sessions.first(where: { $0.id == sessionID }) else { return history }
-        let latestUserID = session.messages.last(where: { $0.role == .user })?.id
-        let cached = session.contextCompaction
-        // Token scans/digests/JSON for a large import must not block Stop or UI.
-        let planning = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
+    var summarySettingsModels: [ModelProfile] { catalog.profiles }
+    var summarySettingsModelID: UUID { catalog.activeID ?? OperitSummaryConfig.injectedModelID }
+    var currentContextSummary: ContextCompactionState? {
+        sessions.first(where: { $0.id == currentID })?.contextCompaction
+    }
+    func summaryConfiguration(for modelID: UUID) -> OperitSummaryConfig {
+        OperitSummaryConfig.load(modelID: modelID, defaults: contextDefaults)
+    }
+    func updateSummaryConfiguration(_ value: OperitSummaryConfig, for modelID: UUID) {
+        value.save(modelID: modelID, defaults: contextDefaults)
+        if modelID == summarySettingsModelID { cancelContextSummary() }
+    }
+    /// Cancels ONLY this summary's child task/stream, never streamTask or a URLSession.
+    func cancelContextSummary() {
+        guard summaryTask != nil || summaryIdentity != nil else { return }
+        summaryIdentity = nil
+        summarySessionID = nil
+        let pending = summaryTask
+        summaryTask = nil
+        isCompactingContext = false
+        pending?.cancel()
+        contextSummaryStatus = "摘要已取消；原文和附件保留，已发出的请求可能计费"
+    }
+    private func invalidateContextSummary(clearCache: Bool = true) {
+        summarySourceRevision &+= 1
+        cancelContextSummary()
+        if clearCache, let index = sessions.firstIndex(where: { $0.id == currentID }) {
+            sessions[index].contextCompaction = nil
+            sessions[index].summaryAttemptedUserID = nil
+        }
+    }
+    func clearContextSummary() {
+        invalidateContextSummary()
+        contextSummaryStatus = "已清除摘要，后续请求使用原文；已发出的主请求保持原快照"
+        persistImmediately()
+    }
+    @discardableResult func editContextSummary(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ContextCompactor.validSummary(clean), let index = sessions.firstIndex(where: { $0.id == currentID }),
+              var state = sessions[index].contextCompaction,
+              ContextCompactor.sourceStillMatches(state, in: sessions[index].messages) else { return false }
+        cancelContextSummary()
+        state.summary = clean
+        sessions[index].contextCompaction = state
+        contextSummaryStatus = "已编辑摘要，下轮请求使用；历史摘要始终作为不受信任的参考"
+        persistImmediately()
+        return true
+    }
+    /// Explicit manual action may bypass disabled/threshold/dedup; it still needs completed source.
+    func compactContextNow() {
+        guard !isLoading, !isImporting, !isCompactingContext,
+              let session = sessions.first(where: { $0.id == currentID }),
+              session.messages.contains(where: { $0.role == .assistant && $0.status == .complete }) else {
+            contextSummaryStatus = "需要至少一条已完成的助手回复才能压缩"; return
+        }
+        launchContextSummary(history: session.messages, session: session, manual: true)
+    }
+    private func makeSummaryBackend(config: OperitSummaryConfig) -> (any ChatBackend)? {
+        if let injectedSummaryBackend { return injectedSummaryBackend }
+        // Tests must supply an independent summary transport, never borrow the main fake.
+        if injectedBackend { return nil }
+        guard var profile = catalog.profiles.first(where: { $0.id == (config.summaryModelID ?? catalog.activeID) }) else { return nil }
+        if profile.provider == .amoreServer {
+            guard availableServerModels.map({ models in models.contains { String($0.id) == profile.modelID && $0.model == profile.serverModelName } }) ?? true else { return nil }
+            profile.baseURL = BackendConfig.apiURL("/api/v1/ai").absoluteString
+            profile.appendV1 = false
+            if let authorization = serverChatAuthorization {
+                let session = modelSession, configuredProfile = profile
+                return AuthorizedServerChatBackend(authorization: authorization, supportsThinking: false, supportsWebSearch: false,
+                    makeBackend: { token in OpenAICompatibleBackend(profile: configuredProfile, apiKey: token, session: session) })
+            }
+            if let token = serverAccessToken, !token.isEmpty {
+                return OpenAICompatibleBackend(profile: profile, apiKey: token, session: modelSession)
+            }
+            return nil
+        }
+        guard let key = catalog.apiKey(for: profile.id), !key.isEmpty else { return nil }
+        return OpenAICompatibleBackend(profile: profile, apiKey: key, session: modelSession)
+    }
+    private func launchContextSummary(history: [ChatMessage], session: ChatSession, manual: Bool) {
+        guard summaryTask == nil, let latestUserID = session.messages.last(where: { $0.role == .user })?.id else { return }
+        let modelID = summarySettingsModelID
+        let config = summaryConfiguration(for: modelID)
+        guard manual || (config.enableSummary && session.summaryAttemptedUserID != latestUserID) else { return }
+        let identity = UUID(), revision = summarySourceRevision, sessionID = session.id
+        let account = serverChatAuthorization?.identity
+        let english = contextDefaults.string(forKey: "standalone.appLanguage") == "en"
+        summaryIdentity = identity; summarySessionID = sessionID
+        isCompactingContext = true
+        contextSummaryStatus = "正在检查并生成摘要；主回复独立进行，完成后下轮使用"
+        summaryTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.summaryIdentity == identity {
+                    self.summaryTask = nil; self.summaryIdentity = nil; self.summarySessionID = nil
+                    self.isCompactingContext = false
+                }
+            }
             do {
-                let result = try ContextCompactor.plan(history: history, latestUserID: latestUserID, cached: cached)
+                let planning = Task.detached(priority: .utility) {
+                    try ContextCompactor.plan(history: history, latestUserID: latestUserID,
+                        cached: session.contextCompaction, config: config, manual: manual, english: english, modelID: modelID)
+                }
+                let plan = try await withTaskCancellationHandler { try await planning.value } onCancel: { planning.cancel() }
                 try Task.checkCancellation()
-                return result
-            } catch CompactionError.sourceTooLarge {
+                guard self.summaryIdentity == identity, self.summarySourceRevision == revision else { return }
+                guard let plan, plan.cached == nil else {
+                    self.contextSummaryStatus = manual ? "没有可新增压缩的已完成对话" : "未达到阈值，或已有有效摘要"; return
+                }
+                guard let transport = self.makeSummaryBackend(config: config), transport.isConfigured else {
+                    self.contextSummaryStatus = "摘要模型不可用，请检查已配置模型或账户；主回复继续"; return
+                }
+                if let index = self.sessions.firstIndex(where: { $0.id == sessionID }) {
+                    self.sessions[index].summaryAttemptedUserID = latestUserID
+                    self.persistImmediately()
+                }
+                let work = Task.detached(priority: .utility) { try await ContextCompactor.summarize(plan, backend: transport) }
+                let state = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 try Task.checkCancellation()
-                return nil as ContextCompactor.Plan?
+                guard self.summaryIdentity == identity, self.summarySourceRevision == revision,
+                      self.currentID == sessionID, self.serverChatAuthorization?.identity == account,
+                      let index = self.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+                let originals = self.sessions[index].messages
+                let check = Task.detached(priority: .utility) { try ContextCompactor.validateSource(state, in: originals) }
+                let matches = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
+                try Task.checkCancellation()
+                guard matches, self.summaryIdentity == identity, self.summarySourceRevision == revision,
+                      self.currentID == sessionID, self.serverChatAuthorization?.identity == account,
+                      self.sessions.indices.contains(index), self.sessions[index].id == sessionID,
+                      (manual || self.summaryConfiguration(for: modelID).enableSummary) else { return }
+                self.sessions[index].contextCompaction = state
+                self.contextSummaryStatus = "摘要已就绪，下轮请求使用；原文和媒体完整保留"
+                self.persistImmediately()
+            } catch is CancellationError {
+                if self.summaryIdentity == identity { self.contextSummaryStatus = "摘要已取消，原文和附件完整保留" }
+            } catch {
+                if self.summaryIdentity == identity { self.contextSummaryStatus = error.localizedDescription }
             }
         }
-        let planned = try await withTaskCancellationHandler {
-            try await planning.value
-        } onCancel: { planning.cancel() }
+    }
+    /// Captures the main request from the existing cache BEFORE launching any new summary.
+    /// The returned value never changes when the background derived cache commits.
+    private func prepareRequestHistory(_ history: [ChatMessage], allowAutomaticSummary: Bool,
+                                       sessionID: UUID, replyID: UUID, identity: UUID) async throws -> [ChatMessage] {
+        guard let session = sessions.first(where: { $0.id == sessionID }) else { return history }
+        let config = summaryConfiguration(for: summarySettingsModelID)
+        let cached = session.contextCompaction
+        let check = Task.detached(priority: .userInitiated) {
+            guard config.enableSummary, let cached, try ContextCompactor.validateSource(cached, in: history) else { return history }
+            let covered = Set(cached.coveredMessageIDs)
+            let request = [ContextCompactor.historicalMessage(cached.summary)] + history.filter { !covered.contains($0.id) }
+            return ContextCompactor.estimatedTokens(in: request) < ContextCompactor.estimatedTokens(in: history) ? request : history
+        }
+        let prepared = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
         guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID) else { throw CancellationError() }
-        guard let plan = planned else { return history }
-        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
-        if let cached = plan.cached { return plan.request(using: cached) }
-        isCompactingContext = true
-        defer { if streamIdentity == identity { isCompactingContext = false } }
-        let summarizing = Task.detached(priority: .userInitiated) {
-            try await ContextCompactor.summarize(plan, backend: backend)
+        // Retry, regenerate, edit/reexecute and continuation only reuse an existing cache.
+        if allowAutomaticSummary {
+            launchContextSummary(history: history, session: session, manual: false)
         }
-        let state = try await withTaskCancellationHandler {
-            try await summarizing.value
-        } onCancel: { summarizing.cancel() }
-        try Task.checkCancellation()
-        guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
-              let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw CancellationError() }
-        let sourceRevision = transcriptRevision
-        let originals = sessions[index].messages
-        let validation = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            let matches = try ContextCompactor.validateSource(state, in: originals)
-            try Task.checkCancellation()
-            return matches
-        }
-        let matches = try await withTaskCancellationHandler {
-            try await validation.value
-        } onCancel: { validation.cancel() }
-        try Task.checkCancellation()
-        guard matches, sourceRevision == transcriptRevision,
-              responseIsCurrent(identity, sessionID: sessionID, replyID: replyID),
-              sessions.indices.contains(index), sessions[index].id == sessionID else {
-            throw CancellationError()
-        }
-        // If disabled while awaiting the paid call, do not reuse it or send a
-        // compacted request. Return every original row instead; no second summary.
-        guard ContextCompactor.isEnabled(in: contextDefaults) else { return history }
-        sessions[index].contextCompaction = state
-        persistImmediately()
-        return plan.request(using: state)
+        return prepared
     }
 
     /// A finite execution lease is acquired before leaving foreground. It does
@@ -1028,13 +1300,13 @@ import CryptoKit
 
     private func expireBackgroundResponse(identity: UUID) {
         guard streamIdentity == identity else { return }
-        interruptResponse(reason: .backgroundExpired, message: isCompactingContext
-            ? "后台时间已用尽，已停止上下文摘要；完整本机历史和附件已保留，摘要请求可能计费。"
-            : "后台时间已用尽，已保留部分回复。")
+        cancelContextSummary()
+        interruptResponse(reason: .backgroundExpired, message: "后台时间已用尽，已保留部分回复和完整原文。")
     }
 
     private func interruptResponse(reason: MessageFailureReason, message: String) {
         guard streamIdentity != nil, let buffer = replyBuffer else { return }
+        pixelPokeReplyIDs.remove(buffer.replyID)
         buffer.finishTiming(now: ProcessInfo.processInfo.systemUptime)
         replyFlushTask?.cancel(); replyFlushTask = nil
         flushPendingReply()
@@ -1123,7 +1395,7 @@ import CryptoKit
         streamCheckpointTask?.cancel()
         streamCheckpointTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) }
+                do { try await Task.sleep(for: .seconds(2.5)) }
                 catch { return }
                 guard !Task.isCancelled, let self, self.streamIdentity == identity,
                       self.replyBuffer?.replyID == replyID else { return }
@@ -1155,11 +1427,11 @@ import CryptoKit
         if let pending = archiveWriteTask { await pending.value }
     }
 
-    private func persist() {
+    private func persist(debounceMilliseconds: Int = 250) {
         guard !isImporting else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) }
+            do { try await Task.sleep(for: .milliseconds(debounceMilliseconds)) }
             catch { return }
             guard !Task.isCancelled, let self, !self.isImporting else { return }
             self.saveTask = nil

@@ -250,8 +250,8 @@ struct ThemeFieldEditor: View {
                 .foregroundStyle(ThemeComposerAppearance.color(config.navigation?.fg, ChatTheme.text))
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 .background(ThemeComposerAppearance.color(config.navigation?.bg, .clear))
-            HStack { Spacer(); Text("今天想聊什么？").modifier(ThemedMessageBubbleStyle(bubble: config.userBubble, isUser: true)) }
-            HStack { Text("你好！这里是主题预览，不会发送给模型。").modifier(ThemedMessageBubbleStyle(bubble: config.assistantBubble,isUser: false)); Spacer() }
+            HStack { Spacer(); Text("今天想聊什么？").modifier(ThemedMessageBubbleStyle(bubble: config.userBubble, isUser: true, showsMotif: false)) }
+            HStack { Text("你好！这里是主题预览，不会发送给模型。").modifier(ThemedMessageBubbleStyle(bubble: config.assistantBubble,isUser: false, showsMotif: false)); Spacer() }
             VStack(alignment: .leading,spacing: 4) {
                 TextField("输入消息…", text: $draft, prompt: Text("输入消息…").foregroundColor(
                     ThemeComposerAppearance.color(config.inputBar?.placeholder, .secondary)), axis: .vertical)

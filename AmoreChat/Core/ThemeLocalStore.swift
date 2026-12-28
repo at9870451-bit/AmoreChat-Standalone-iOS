@@ -5,6 +5,10 @@ struct ThemeLocalState: Codable, Sendable {
     var applied: ThemeJSONValue?
     var draft: ThemeJSONValue?
     var favorites: [ThemeSummary] = []
+    var personaApplied: [String: ThemeJSONValue]? = nil
+    var personaDrafts: [String: ThemeJSONValue]? = nil
+    /// 用户在「外观」里选了系统/深色：不再自动套默认粉色主题。
+    var nativeAppearance: Bool? = nil
 }
 
 struct ThemeDownloadRecord: Codable, Sendable {
@@ -38,33 +42,53 @@ struct ThemeLocalStore: Sendable {
     static let maxImageDimension = 2048
     let root: URL
     private let catalogueRoot: URL
+    private let directoryAnchor: URL?
 
-    init(root: URL? = nil, account: Int64? = nil) {
-        let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    /// Only the OS-provided home (or an explicitly injected test container) is
+    /// trusted to contain system aliases such as /var -> /private/var. Never
+    /// resolve the store root itself: it and all children remain untrusted.
+    init(root: URL? = nil, account: Int64? = nil, trustedContainer: URL? = nil) {
+        let requested = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AmoreChat/LocalThemes-v2", isDirectory: true)
-        catalogueRoot = base
+        let container = trustedContainer ?? URL(fileURLWithPath: root == nil ? NSHomeDirectory() : "/", isDirectory: true)
+        let anchor = container.standardizedFileURL.resolvingSymlinksInPath()
+        let components = requested.pathComponents
+        let prefixes = [container.pathComponents, anchor.pathComponents]
+        if requested.isFileURL, container.isFileURL, !components.contains(".."), !components.contains("."),
+           let prefix = prefixes.first(where: { components.starts(with: $0) }) {
+            catalogueRoot = components.dropFirst(prefix.count).reduce(anchor) { $0.appendingPathComponent($1, isDirectory: true) }
+            directoryAnchor = anchor
+        } else {
+            catalogueRoot = requested
+            directoryAnchor = nil
+        }
         if let account {
-            self.root = base.appendingPathComponent("scopes", isDirectory: true)
+            self.root = catalogueRoot.appendingPathComponent("scopes", isDirectory: true)
                 .appendingPathComponent("account-\(account)", isDirectory: true)
         } else if root == nil {
-            self.root = base.appendingPathComponent("scopes/anonymous", isDirectory: true)
+            self.root = catalogueRoot.appendingPathComponent("scopes/anonymous", isDirectory: true)
         } else {
-            self.root = base
+            self.root = catalogueRoot
         }
     }
 
     private func checkedDirectory(_ url: URL, create: Bool) throws {
         let fm = FileManager.default
-        // Inspect existing ancestors as well: neither root nor images/accounts may
-        // be redirected through a symlink outside this application's container.
-        var cursor = url.standardizedFileURL
-        while cursor.path != "/" {
+        guard let directoryAnchor, url.isFileURL,
+              url.pathComponents.starts(with: directoryAnchor.pathComponents) else {
+            throw ThemeLocalError.unsafeFile
+        }
+        // Check every component below the canonical container, including the
+        // store root. Canonicalizing this whole path would trust injected links.
+        var cursor = url
+        while true {
             if fm.fileExists(atPath: cursor.path) {
                 let values = try cursor.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 guard values.isDirectory == true, values.isSymbolicLink != true else { throw ThemeLocalError.unsafeFile }
-            } else if (try? cursor.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            } else if cursor.path == directoryAnchor.path || (try? cursor.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
                 throw ThemeLocalError.unsafeFile
             }
+            if cursor.path == directoryAnchor.path { break }
             cursor.deleteLastPathComponent()
         }
         if create {
@@ -194,6 +218,44 @@ struct ThemeLocalStore: Sendable {
             data.append(byte)
         }
         return try saveImage(data)
+    }
+
+    static func ownedFilename(_ reference: String) -> String? {
+        let prefix = "amoretheme://owned/"
+        guard reference.hasPrefix(prefix) else { return nil }
+        let name = String(reference.dropFirst(prefix.count))
+        guard let dot = name.lastIndex(of: "."),
+              ["png", "mp4", "mov", "ttf", "otf", "ttc"].contains(String(name[name.index(after: dot)...])),
+              let uuid = UUID(uuidString: String(name[..<dot])), uuid.uuidString.lowercased() == name[..<dot] else { return nil }
+        return name
+    }
+    func ownedURL(_ reference: String) -> URL? {
+        guard let name = Self.ownedFilename(reference) else { return nil }
+        let url = root.appendingPathComponent("owned", isDirectory: true).appendingPathComponent(name)
+        guard (try? checkedDirectory(url.deletingLastPathComponent(), create: false)) != nil,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let bytes = values.fileSize, bytes > 0, bytes <= 30 * 1024 * 1024 else { return nil }
+        return url
+    }
+    func saveOwned(_ data: Data, extension ext: String) throws -> String {
+        guard ["png", "mp4", "mov", "ttf", "otf", "ttc"].contains(ext) else { throw ThemeLocalError.unsafeFile }
+        let name = UUID().uuidString.lowercased() + "." + ext
+        try write(data, to: root.appendingPathComponent("owned", isDirectory: true).appendingPathComponent(name), limit: 30 * 1024 * 1024)
+        return "amoretheme://owned/" + name
+    }
+    func removeOwned(_ reference: String) {
+        guard let url = ownedURL(reference) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    static func ownedReferences(_ document: ThemeJSONValue?) -> Set<String> {
+        guard let document else { return [] }
+        switch document {
+        case .object(let map): return map.values.reduce(into: Set<String>()) { $0.formUnion(ownedReferences($1)) }
+        case .array(let array): return array.reduce(into: Set<String>()) { $0.formUnion(ownedReferences($1)) }
+        case .string(let value): return value.hasPrefix("amoretheme://owned/") ? [value] : []
+        default: return []
+        }
     }
 
     static func downsampledJPEG(_ data: Data) throws -> Data {
