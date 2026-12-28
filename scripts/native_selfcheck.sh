@@ -61,6 +61,8 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/MiniApp.swift" \
   "$ROOT/AmoreChat/Core/MiniAppStore.swift" \
   "$ROOT/AmoreChat/Core/BuiltInPersona.swift" \
+  "$ROOT/AmoreChat/Core/WebSource.swift" \
+  "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/AmoreChat/Core/PersonaEngine.swift" \
   "$ROOT/scripts/native_miniapp_selfcheck.swift" -o "$WORK/native-miniapp-selfcheck"
