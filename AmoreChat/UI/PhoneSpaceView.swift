@@ -1183,14 +1183,14 @@ extension View {
 
 // MARK: - 内置 app 页面（本地数据、可交互）
 
-private enum MiniColors {
+@MainActor private enum MiniColors {
     static var text: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
     static var muted: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
     static var primary: Color { AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent }
     static var onPrimary: Color { AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
 }
 
-@MainActor private func miniHeader(_ title: String, _ symbol: String) -> some View {
+private func miniHeader(_ title: String, _ symbol: String) -> some View {
     HStack(spacing: 8) {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
@@ -1203,7 +1203,7 @@ private enum MiniColors {
     }
 }
 
-@MainActor private func miniAddRow(placeholder: String, text: Binding<String>,
+private func miniAddRow(placeholder: String, text: Binding<String>,
                         buttonTitle: String = "添加",
                         action: @escaping () -> Void) -> some View {
     HStack(spacing: 8) {
@@ -2934,8 +2934,8 @@ private struct MiniPhoneNotePage: View {
         }
         .onAppear {
             noteStore.seedIfNeeded(appID: app.id,
-                                   seedTitle: app.content.title,
-                                   seedBody: app.content.body)
+                                   seedTitle: app.content.title ?? "",
+                                   seedBody: app.content.body ?? "")
         }
         .task {
             // 自动写：打开笔记页时若开启且今天还没 AI 笔记，真调模型写一篇。
