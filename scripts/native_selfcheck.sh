@@ -55,7 +55,7 @@ xcrun --sdk macosx swiftc -O \
 
 # 小手机 mini-app protocol: HTML+JSON fence extraction, manifest/state seed,
 # deterministic fingerprint, built-in persona keyword, store round-trip and export.
-xcrun --sdk macosx swiftc -O \
+xcrun --sdk macosx swiftc \
   -parse-as-library -swift-version 5 -sdk "$SDK" \
   -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
   "$ROOT/AmoreChat/Core/MiniApp.swift" \
