@@ -239,7 +239,7 @@ final class AppInferenceStore: ObservableObject {
             Task { @MainActor in self?.noteAudioSignal() }
         })
         observers.append(center.addObserver(
-            forName: AVAudioSession.secondaryAudioShouldBeSilencedHintNotification,
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
             object: nil, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in self?.noteAudioSignal() }

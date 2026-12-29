@@ -172,7 +172,6 @@ enum BackendExtrasClient {
                     return audio
                 }
                 lastError = BackendExtrasError.unavailable("语音接口返回了无法识别的内容。")
-                lastError = error
             } catch {
                 // 只有接口不存在才试备用路径；网络/5xx 不重发防重复计费。
                 if let e = error as? BackendExtrasError, !e.isNotImplemented { throw e }
