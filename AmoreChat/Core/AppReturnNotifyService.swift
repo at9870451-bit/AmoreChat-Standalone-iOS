@@ -72,14 +72,14 @@ final class AppReturnNotifyService: ObservableObject {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in self?.schedule() }
-        }))
+        })
 
         // 回到本 App（点横幅或手动切回）→ 撤掉还没弹的
         observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in self?.cancelPending() }
-        }))
+        })
     }
 
     func stop() {
