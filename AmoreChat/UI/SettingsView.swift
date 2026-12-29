@@ -15,7 +15,8 @@ struct SettingsView: View {
     @State private var showVoice = false
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @AppStorage(AmoreAmbientSettings.enabledKey) private var ambientParticles = true
-    @AppStorage(AmoreNotifications.enabledKey) private var notificationsEnabled = false
+    @AppStorage(AmoreNotifications.enabledKey) private var notificationsEnabled = true
+    @AppStorage("amore.voiceReply.enabled") private var voiceReplyEnabled = true
     @State private var notifications = AmoreNotifications.shared
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
     @AppStorage("standalone.appLanguage") private var language = "system"
@@ -325,6 +326,17 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings.ambientParticles")
                     Text("聊天页按主题飘落/闪烁的轻量粒子；关闭后只保留静态背景。系统开启「减弱动态效果」时自动停。")
+                        .font(.footnote)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                        .padding(.horizontal, 16)
+                    Toggle("AI 每条回复回语音条", isOn: $voiceReplyEnabled)
+                        .tint(AmoreThemed.isActive ? AmoreThemed.tint : .green)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 53)
+                        .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface, in: Capsule())
+                        .accessibilityIdentifier("settings.voiceReply")
+                    Text("默认开启：你发文字，TA 也用当前人设音色回语音条，文字显示在气泡下方；关掉后只回文字。")
                         .font(.footnote)
                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .padding(.horizontal, 16)

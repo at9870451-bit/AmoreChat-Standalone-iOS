@@ -727,6 +727,60 @@ import CryptoKit
         startResponse(in: id, reply: reply, options: options, allowAutomaticSummary: true)
     }
 
+    /// 发送语音条：先转文字作消息内容（AI 按文字回复），语音条本体随消息展示；
+    /// 转文字失败仍发语音条，内容用占位说明，气泡下方可再点转文字重试。
+    func sendVoice(clip: VoiceClip, transcript: String?) {
+        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
+        var clip = clip
+        let text = transcript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !text.isEmpty { clip.transcript = text }
+        let content = text.isEmpty ? "（发来一条语音，转文字失败，请结合语境回应）" : text
+        let options = currentChatOptions(query: content)
+        if currentID == nil {
+            let session = ChatSession()
+            sessions.insert(session, at: 0)
+            currentID = session.id
+        }
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let message = ChatMessage(role: .user, content: content, voice: clip)
+        let reply = ChatMessage(role: .assistant, content: "",
+                                thinkingRequested: options.deepThinking, status: .streaming)
+        var session = sessions[index]
+        session.messages.append(contentsOf: [message, reply])
+        session.updatedAt = .now
+        if session.title == "新对话" { session.title = "语音消息" }
+        sessions[index] = session
+        sessions.sort(by: order)
+        errorText = nil
+        transcriptRevision &+= 1
+        sentTurnRevision &+= 1
+        persist()
+        startResponse(in: id, reply: reply, options: options, allowAutomaticSummary: true)
+    }
+
+    /// AI 回语音条：TTS 音频落文件后挂到最新一条助手消息上展示。
+    func attachVoiceToLatestReply(clip: VoiceClip) {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }),
+              let msgIndex = sessions[index].messages.lastIndex(where: { $0.role == .assistant })
+        else { return }
+        sessions[index].messages[msgIndex].voice = clip
+        transcriptRevision &+= 1
+        persist()
+    }
+
+    /// 转文字结果写回消息，气泡下方常驻显示。
+    func setVoiceTranscript(messageID: UUID, transcript: String) {
+        for i in sessions.indices {
+            if let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }) {
+                sessions[i].messages[j].voice?.transcript = transcript
+                transcriptRevision &+= 1
+                persist()
+                return
+            }
+        }
+    }
+
     /// One-off request from a mini-app's `PolarisRoom.chat` bridge. It never
     /// touches sessions, drafts, transcript or the visible conversation's state.
     func miniAppReply(history: [ChatMessage]) async throws -> String {

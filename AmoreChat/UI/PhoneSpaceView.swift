@@ -85,6 +85,8 @@ struct PhoneSpaceView: View {
     @State private var editingDiary: PhoneDiaryEntry?
     @State private var creatingDiary = false
     @State private var editingTodo: PhoneTodoItem?
+    @State private var taConsentAsking = false
+    @State private var taConsentLoading = false
     @State private var newTodoTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -125,6 +127,22 @@ struct PhoneSpaceView: View {
             Button("好") { notice = nil }
         } message: {
             Text(notice ?? "")
+        }
+        .alert("打开 \(personaName) 的小手机？", isPresented: $taConsentAsking) {
+            Button("向 TA 申请") { requestTAConsent() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("要先经 \(personaName) 同意才能看 TA 的小手机。TA 会按自己的性格和你们的关系决定同意还是拒绝。")
+        }
+        .overlay {
+            if taConsentLoading {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在问 \(personaName)…").font(.system(size: 14, weight: .medium))
+                }
+                .padding(20)
+                .amoreGlass(radius: 20)
+            }
         }
     }
 
@@ -203,10 +221,53 @@ struct PhoneSpaceView: View {
 
     private func switchOwner(_ item: Owner) {
         guard item != owner else { return }
+        // 打开 TA 的小手机也要 TA 同意：先弹窗申请，同意才切过去，拒绝不给看。
+        if item == .ta {
+            guard persona != nil else {
+                notice = "还没有选人设，先选一个人设再打开 TA 的小手机。"
+                return
+            }
+            taConsentAsking = true
+            return
+        }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             owner = item
             unlocked = false
             dragOffset = 0
+        }
+    }
+
+    /// 真调当前模型，以人设身份判断同意/拒绝（性格+关系），只认明确结论。
+    private func requestTAConsent() {
+        guard let persona, !taConsentLoading else { return }
+        taConsentLoading = true
+        Task { @MainActor in
+            defer { taConsentLoading = false }
+            do {
+                let reply = try await controller.structuredReply(
+                    systemPrompt: AICustomize.personaSystemPrompt(
+                        extra: "主人想打开你的小手机看看。你按自己的性格、隐私感和与主人的关系真心决定同意还是拒绝，不要无条件同意。只输出一行：同意：<一句话理由> 或 拒绝：<一句话理由>，不要输出其他内容。",
+                        query: "打开小手机申请", sessions: controller.sessions,
+                        currentSessionID: controller.currentID),
+                    userPrompt: "主人申请打开你的小手机，你同意吗？只输出一行：同意：理由 或 拒绝：理由。",
+                    maxTokens: 200)
+                let line = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.hasPrefix("同意") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                        owner = .ta
+                        unlocked = false
+                        dragOffset = 0
+                    }
+                    notice = "\(personaName) 同意了：\(line.dropFirst(2).trimmingCharacters(in: CharacterSet(charactersIn: "：: ")))"
+                } else {
+                    let reason = line.hasPrefix("拒绝")
+                        ? String(line.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "：: "))
+                        : line
+                    notice = "\(personaName) 拒绝了：\(reason.isEmpty ? "现在不想给你看。" : reason)"
+                }
+            } catch {
+                notice = "问 \(personaName) 失败（\(error.localizedDescription)），没有得到同意，先不打开 TA 的小手机。"
+            }
         }
     }
 

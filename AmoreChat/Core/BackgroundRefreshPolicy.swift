@@ -3,6 +3,7 @@ import Foundation
 /// Earliest scheduling hints, never promises of execution or perpetual chat.
 struct BackgroundRefreshPolicy {
     static let taskIdentifier = "app.amorechat.standalone.refresh"
+    static let processingIdentifier = "app.amorechat.standalone.processing"
     static let preferenceKey = "standalone.backgroundRefresh.enabled"
     static let minimumInterval: TimeInterval = 15 * 60
     static let refreshTimeout: TimeInterval = 20

@@ -315,7 +315,8 @@ private struct MessageHost: View {
                            || !message.attachments.isEmpty), transcriptWidth: transcriptWidth,
                    themeVersion: ThemeManager.shared.configVersion,
                    operit: ThemeManager.shared.config.operit,
-                   onOpenMiniApp: onOpenMiniApp)
+                   onOpenMiniApp: onOpenMiniApp,
+                   onVoiceTranscript: { controller.setVoiceTranscript(messageID: message.id, transcript: $0) })
             .equatable()
     }
 }
@@ -348,6 +349,7 @@ private struct MessageRow: View, Equatable {
     var themeVersion: Int = 0
     var operit: OperitThemeValues? = nil
     let onOpenMiniApp: (MiniAppLaunch) -> Void
+    var onVoiceTranscript: (String) -> Void = { _ in }
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -402,7 +404,12 @@ private struct MessageRow: View, Equatable {
                 if MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
                     MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
                 }
-                if !message.content.isEmpty {
+                if let voice = message.voice {
+                    VoiceBubbleView(messageID: message.id, clip: voice, isUser: isUser,
+                                    fallbackText: message.content,
+                                    onTranscript: onVoiceTranscript)
+                }
+                if message.voice == nil && !message.content.isEmpty {
                     let shownContent = draft != nil
                         ? MiniAppExtractor.visibleChatText(message.content) : message.content
                     Group {
@@ -705,5 +712,130 @@ private struct EmptyHeroScale: ViewModifier {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
+    }
+}
+
+/// 语音条气泡（微信式）：喇叭波形 + 秒数，点播放/暂停，波形随进度点亮；
+/// 下方「转文字」按钮/长按转文字，转好常驻显示在气泡下方，失败中文提示。
+@MainActor
+private struct VoiceBubbleView: View {
+    let messageID: UUID
+    let clip: VoiceClip
+    let isUser: Bool
+    let fallbackText: String
+    var onTranscript: (String) -> Void = { _ in }
+    @State private var player = VoiceClipPlayer.shared
+    @State private var transcript: String?
+    @State private var transcribing = false
+    @State private var errorText: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isThis: Bool { player.playingID == messageID }
+    private var shownTranscript: String? {
+        if let transcript, !transcript.isEmpty { return transcript }
+        if let done = clip.transcript, !done.isEmpty { return done }
+        // AI 语音条的文字就是回复内容，直接显示在下方。
+        if !isUser, !fallbackText.isEmpty { return fallbackText }
+        return nil
+    }
+    private var bubbleWidth: CGFloat {
+        min(240, 110 + CGFloat(clip.duration) * 8)
+    }
+
+    var body: some View {
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            Button { togglePlay() } label: {
+                HStack(spacing: 10) {
+                    if isUser { Spacer(minLength: 0) }
+                    waveform
+                    Text(clip.secondsLabel)
+                        .font(.system(size: 16, weight: .medium))
+                        .monospacedDigit()
+                    if !isUser { Spacer(minLength: 0) }
+                }
+                .foregroundStyle(isUser ? Color.white : ChatTheme.text)
+                .padding(.horizontal, 14)
+                .frame(width: bubbleWidth, height: 44)
+                .background(isUser ? ChatTheme.accent : ChatTheme.surface,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("语音消息 \(clip.secondsLabel)，\(isThis && player.isPlaying ? "暂停" : "播放")")
+            .accessibilityIdentifier("message.voice")
+            .contextMenu {
+                Button("转文字", systemImage: "text.bubble") { transcribe() }
+            }
+
+            if let shownTranscript {
+                Text(shownTranscript)
+                    .font(.system(size: 15))
+                    .foregroundStyle(ChatTheme.text)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(ChatTheme.surface.opacity(0.85),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(maxWidth: 300, alignment: isUser ? .trailing : .leading)
+                    .textSelection(.enabled)
+            } else {
+                Button { transcribe() } label: {
+                    HStack(spacing: 5) {
+                        if transcribing { ProgressView().controlSize(.small) }
+                        Text(transcribing ? "转文字中…" : "转文字")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(ChatTheme.muted)
+                    .padding(.horizontal, 10).frame(minHeight: 30)
+                    .background(ChatTheme.surface.opacity(0.7), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(transcribing)
+                .accessibilityIdentifier("message.voice.transcribe")
+            }
+            if let errorText {
+                Text(errorText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ChatTheme.danger)
+                    .frame(maxWidth: 300, alignment: isUser ? .trailing : .leading)
+            }
+        }
+    }
+
+    private var waveform: some View {
+        HStack(spacing: 3) {
+            Image(systemName: isThis && player.isPlaying ? "pause.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 15, weight: .semibold))
+            ForEach(0..<5, id: \.self) { i in
+                let lit = isThis && player.progress * 5 > Double(i)
+                Capsule()
+                    .frame(width: 3, height: [8, 14, 20, 14, 8][i])
+                    .opacity(lit || (isThis && player.isPlaying) ? 1 : 0.45)
+                    .scaleEffect(y: isThis && player.isPlaying && !reduceMotion ? 1.15 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25)
+                        .repeatForever(autoreverses: true).delay(Double(i) * 0.08),
+                               value: isThis && player.isPlaying)
+            }
+        }
+    }
+
+    private func togglePlay() {
+        errorText = nil
+        do { try player.toggle(messageID: messageID, clip: clip) }
+        catch { errorText = error.localizedDescription }
+    }
+
+    private func transcribe() {
+        guard !transcribing else { return }
+        transcribing = true
+        errorText = nil
+        Task { @MainActor in
+            defer { transcribing = false }
+            do {
+                let text = try await VoiceTranscriber.transcribe(clip: clip)
+                transcript = text
+                onTranscript(text)
+            } catch {
+                errorText = error.localizedDescription
+            }
+        }
     }
 }

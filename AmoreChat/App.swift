@@ -222,6 +222,8 @@ struct RootView: View {
     @AppStorage("standalone.appLanguage") private var language = "system"
     @AppStorage("standalone.fontScale") private var fontScale = 1.0
     @AppStorage("standalone.reader.muted") private var readerMuted = true
+    /// AI 每条回复自动回语音条（默认开，设置可关），不依赖用户发语音。
+    @AppStorage("amore.voiceReply.enabled") private var voiceReplyEnabled = true
     @AppStorage("standalone.speech.voiceID") private var readerVoiceID = ""
     @Environment(\.dynamicTypeSize) private var systemTextSize
     @Environment(\.scenePhase) private var scenePhase
@@ -443,6 +445,13 @@ struct RootView: View {
         }
         .task(id: ThemeManager.shared.activeCategory) { AmoreSticker.prewarm() }
         .task {
+            // 灵动岛默认开启：首次启动请求通知授权并启动 Live Activity。
+            if !backend.isTestMode {
+                let name = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
+                await AmoreNotifications.shared.enableByDefaultIfNeeded(personaName: name)
+            }
+        }
+        .task {
             let fetched = await BackendExtrasClient.fetchAnnouncements()
             let read = AnnouncementReadStore.readIDs
             announcements = fetched.filter { !read.contains($0.id) }
@@ -588,15 +597,16 @@ struct RootView: View {
                 }
             }
         }
-        guard scenePhase == .active, !settingsOpen, !modelSettingsOpen,
+        guard !settingsOpen, !modelSettingsOpen,
               !speech.isStarting, !speech.isRecording, !speech.isFinishing else { return }
         let persona = ContextLibraryStore.shared.library.selectedPersona
         var spokeProactively = false
         if let persona {
             let voiceCount = nextProactiveCount(personaID: persona.id, kind: "voice")
             let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
-            if persona.proactiveVoiceEnabled,
-               persona.voiceFrequency.shouldTrigger(replyCount: voiceCount) {
+            // 用户发文字也回语音条：默认每条都回，不看主动语音频率；设置关了才不回。
+            _ = voiceCount
+            if voiceReplyEnabled {
                 spokeProactively = true
                 speakWithPersonaVoice(reply, persona: persona, fallbackToLocal: !readerMuted)
             }
@@ -614,6 +624,12 @@ struct RootView: View {
                     }
                 }
             }
+        }
+        if voiceReplyEnabled, persona == nil {
+            // 无人设也回语音条：用后端默认音色合成。
+            spokeProactively = true
+            speakWithPersonaVoice(reply, persona: PersonaProfile(name: personaName),
+                                  fallbackToLocal: !readerMuted)
         }
         if !spokeProactively, !readerMuted {
             reader.read(reply, voiceID: readerVoiceID)
@@ -633,8 +649,17 @@ struct RootView: View {
         let token = backend.currentAccessToken
         Task { @MainActor in
             do {
-                try await VoicePlayer.shared.speak(text: text, voice: persona.selectedVoice,
-                                                   token: token)
+                // AI 回语音条：TTS 合成落文件挂到回复消息，点气泡播放；
+                // 合成成功直接播放一次，失败降级本地朗读。
+                let data = try await BackendExtrasClient.synthesizeSpeech(
+                    text: text, voice: persona.selectedVoice, token: token)
+                let fileName = try VoiceMessageStore.save(data: data)
+                let duration = VoiceMessageStore.duration(
+                    of: VoiceMessageStore.directory.appendingPathComponent(fileName))
+                controller.attachVoiceToLatestReply(
+                    clip: VoiceClip(fileName: fileName, duration: max(1, duration),
+                                    transcript: text))
+                try VoicePlayer.shared.play(data: data)
             } catch {
                 extrasNotice = error.localizedDescription
                 if fallbackToLocal { reader.read(text, voiceID: readerVoiceID) }

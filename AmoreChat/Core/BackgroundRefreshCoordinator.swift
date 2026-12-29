@@ -27,11 +27,11 @@ final class BackgroundRefreshCoordinator {
     private var active: Run?
 
     private final class Run {
-        let task: BGAppRefreshTask
+        let task: BGTask
         var worker: Task<Void, Never>?
         var deadline: Task<Void, Never>?
         var completed = false
-        init(task: BGAppRefreshTask) { self.task = task }
+        init(task: BGTask) { self.task = task }
     }
 
     private init() {}
@@ -54,17 +54,21 @@ final class BackgroundRefreshCoordinator {
 
     func register() {
         guard !registered, !isolatedTest else { return }
-        registered = scheduler.register(forTaskWithIdentifier: BackgroundRefreshPolicy.taskIdentifier,
+        let refreshOK = scheduler.register(forTaskWithIdentifier: BackgroundRefreshPolicy.taskIdentifier,
                                         using: .main) { task in
-            // BGTaskScheduler dispatches onto the main queue requested above.
             MainActor.assumeIsolated {
-                guard let refresh = task as? BGAppRefreshTask else {
-                    task.setTaskCompleted(success: false)
-                    return
-                }
-                BackgroundRefreshCoordinator.shared.handle(refresh)
+                BackgroundRefreshCoordinator.shared.handle(task)
             }
         }
+        // BGProcessingTask 时间窗更长，适合自主模式真调一轮模型；
+        // 与 AppRefresh 双排，系统给哪个跑哪个（同一时刻只跑一个，见 handle）。
+        let processingOK = scheduler.register(forTaskWithIdentifier: BackgroundRefreshPolicy.processingIdentifier,
+                                        using: .main) { task in
+            MainActor.assumeIsolated {
+                BackgroundRefreshCoordinator.shared.handle(task)
+            }
+        }
+        registered = refreshOK || processingOK
     }
 
     /// Called on background transition or explicit preference changes. A single
@@ -72,15 +76,19 @@ final class BackgroundRefreshCoordinator {
     func schedule() {
         guard registered, allowed else {
             scheduler.cancel(taskRequestWithIdentifier: BackgroundRefreshPolicy.taskIdentifier)
+            scheduler.cancel(taskRequestWithIdentifier: BackgroundRefreshPolicy.processingIdentifier)
             return
         }
-        let request = BGAppRefreshTaskRequest(identifier: BackgroundRefreshPolicy.taskIdentifier)
-        request.earliestBeginDate = BackgroundRefreshPolicy.earliestBeginDate(now: Date())
-        do { try scheduler.submit(request) }
-        catch {
-            // Disabled/limited scheduling is normal. Do not poll, log auth data,
-            // show a false permission grant, or retry in a tight loop.
-        }
+        let earliest = BackgroundRefreshPolicy.earliestBeginDate(now: Date())
+        let refresh = BGAppRefreshTaskRequest(identifier: BackgroundRefreshPolicy.taskIdentifier)
+        refresh.earliestBeginDate = earliest
+        try? scheduler.submit(refresh)
+        let processing = BGProcessingTaskRequest(identifier: BackgroundRefreshPolicy.processingIdentifier)
+        processing.earliestBeginDate = earliest
+        processing.requiresNetworkConnectivity = true
+        processing.requiresExternalPower = false
+        try? scheduler.submit(processing)
+        // Disabled/limited scheduling is normal; never poll or tight-retry.
     }
 
     func preferenceDidChange() {
@@ -88,7 +96,7 @@ final class BackgroundRefreshCoordinator {
         schedule()
     }
 
-    private func handle(_ task: BGAppRefreshTask) {
+    private func handle(_ task: BGTask) {
         guard active == nil, allowed else {
             task.setTaskCompleted(success: false)
             schedule()
@@ -105,8 +113,9 @@ final class BackgroundRefreshCoordinator {
         }
         run.deadline = Task { [weak self, weak run] in
             // 自主模式开启时给模型一轮多留几秒（系统仍可能提前过期，属尽力而为）。
+            let isProcessing = task.identifier == BackgroundRefreshPolicy.processingIdentifier
             let limit = PersonaAutonomyEngine.shared.isEnabled
-                ? max(BackgroundRefreshPolicy.refreshTimeout, 28)
+                ? (isProcessing ? 150 : max(BackgroundRefreshPolicy.refreshTimeout, 28))
                 : BackgroundRefreshPolicy.refreshTimeout
             do { try await Task.sleep(for: .seconds(limit)) }
             catch { return }

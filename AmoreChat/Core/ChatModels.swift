@@ -124,15 +124,19 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     /// currently shown. nil means a legacy single version.
     var versions: [ChatMessageVersion]? = nil
     var versionIndex: Int? = nil
+    /// 语音条（用户录音或 AI TTS）；nil 为普通文字消息，旧存档不受影响。
+    var voice: VoiceClip? = nil
 
     init(id: UUID = UUID(), role: ChatRole, content: String,
          reasoning: String? = nil, thinkingRequested: Bool? = nil,
          attachments: [ChatAttachment] = [],
-         createdAt: Date = .now, status: MessageStatus = .complete) {
+         createdAt: Date = .now, status: MessageStatus = .complete,
+         voice: VoiceClip? = nil) {
         self.id = id; self.role = role; self.content = content
         self.reasoning = reasoning; self.thinkingRequested = thinkingRequested
         self.attachments = attachments
         self.createdAt = createdAt; self.status = status
+        self.voice = voice
     }
 
     var versionCount: Int { max(versions?.count ?? 1, 1) }

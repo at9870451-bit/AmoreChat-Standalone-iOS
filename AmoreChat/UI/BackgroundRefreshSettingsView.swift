@@ -17,7 +17,7 @@ struct BackgroundRefreshSettingsView: View {
             } header: {
                 Text("应用内偏好")
             } footer: {
-                Text("此开关仅控制本 App 是否请求后台刷新，不会更改系统开关。仅更新公开配置，刷新时机由 iOS 调度，不保证固定间隔执行。")
+                Text("此开关仅控制本 App 是否请求后台刷新，不会更改系统开关。用于更新公开配置，并在开启人设自主模式时尽力真调模型写一轮；时机由 iOS 调度，不保证固定间隔执行。")
                     .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()
@@ -56,8 +56,8 @@ struct BackgroundRefreshSettingsView: View {
             .amorePinkSecondaryRow()
 
             Section("使用说明") {
-                Text("仅更新匿名公开配置，不上传聊天内容，也不会自动生成或续写付费回复。")
-                Text("后台 App 刷新不能保证聊天常驻，也不是永久保活；强制退出 App 后不会自动唤醒。")
+                Text("更新公开配置；人设自主模式开启时，后台会用你当前模型（服务器模型或自有 API）生成一轮笔记/日记等，可能消耗模型额度。")
+                Text("后台刷新不能保证准时或每次执行，也不是永久保活；强制退出 App 后不会自动唤醒，错过的自主轮次打开 App 时补跑（最多 3 轮）。请保持系统设置 → 通用 → 后台 App 刷新开启，并关闭低电量模式。")
             }
             .font(.footnote)
             .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)

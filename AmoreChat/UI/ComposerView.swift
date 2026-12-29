@@ -45,6 +45,8 @@ struct ComposerView: View {
     @State private var showingFileImporter = false
     @State private var showingImportFolder = false
     @State private var inputError: String?
+    @State private var voiceRecorder = VoiceRecorder.shared
+    @State private var sendingVoice = false
     @ScaledMetric(relativeTo: .body) private var inputSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var chipSize: CGFloat = 13.5
 
@@ -355,33 +357,51 @@ struct ComposerView: View {
         }
     }
 
+    /// 按住说话发语音条（微信式）：按住录音，松手自动转文字并发送语音条，
+    /// AI 按转文字内容回复；转文字失败仍发语音条，气泡下可重试转文字。
     private var voicePad: some View {
-        Text(speechPermissionPending ? "正在等待系统授权…" : (speechFinishing ? "正在整理最终文字…" :
-             (speechPartial.isEmpty ? (holdingToSpeak || speechInputActive ? "正在聆听…" : "按住说话") : speechPartial)))
+        Text(sendingVoice ? "正在转文字发送…"
+             : (voiceRecorder.isRecording
+                ? "松开发送 \(Int(voiceRecorder.elapsed.rounded()))\""
+                : "按住说话"))
             .font(.body.weight(.semibold))
-            .foregroundStyle(speechInputActive ? ComposerColors.blue : ComposerColors.text)
-            .lineLimit(1...5)
+            .foregroundStyle(voiceRecorder.isRecording ? ComposerColors.blue : ComposerColors.text)
+            .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: 40)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).updating($voiceTouchDown) { _, down, _ in down = true })
             .onChange(of: voiceTouchDown) { _, down in
                 if down {
                     guard !controller.isGenerating, !controller.isImporting,
-                          !speechInputActive, !speechPermissionPending else { return }
+                          !sendingVoice, !voiceRecorder.isRecording else { return }
                     holdingToSpeak = true
-                    onSpeechStart()
+                    Task { @MainActor in
+                        do { try await voiceRecorder.start() }
+                        catch { inputError = error.localizedDescription; holdingToSpeak = false }
+                    }
                 } else if holdingToSpeak {
                     holdingToSpeak = false
-                    onSpeechStop()
+                    finishVoiceMessage()
                 }
             }
             .accessibilityIdentifier(elementID("speech.hold"))
             .modifier(ComposerLayoutProbe(id: "speech.hold", onChange: onLayoutChange))
-            .accessibilityHint("按住实时听写，松开后填入草稿")
-            .accessibilityAction(named: Text(speechInputActive ? "结束听写" : "开始听写")) {
-                if speechInputActive { onSpeechStop() }
-                else if !controller.isGenerating && !controller.isImporting { onSpeechStart() }
+            .accessibilityHint("按住录音，松开发送语音条并自动转文字")
+    }
+
+    private func finishVoiceMessage() {
+        guard voiceRecorder.isRecording else { return }
+        sendingVoice = true
+        Task { @MainActor in
+            defer { sendingVoice = false }
+            do {
+                let clip = try voiceRecorder.stop()
+                let transcript = try? await VoiceTranscriber.transcribe(clip: clip)
+                controller.sendVoice(clip: clip, transcript: transcript)
+            } catch {
+                inputError = error.localizedDescription
             }
+        }
     }
 
     private var stopAction: some View {

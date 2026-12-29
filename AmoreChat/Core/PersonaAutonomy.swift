@@ -7,8 +7,8 @@ import Observation
 ///
 /// - 前台：task loop 每分钟检查一次，到期即生成（App 打开/切聊天/切小手机也立即检查）。
 /// - 打开补跑：错过的轮次最多补 3 轮，防刷额度；每轮一种类型轮换、不重复。
-/// - 后台：BGAppRefreshTask 尽力真调模型（仅自有 API 模型，见 backgroundRunOnce；
-///   服务器模型需要登录续期，后台不做，打开 App 时补跑）。iOS 后台执行时机
+/// - 后台：BGAppRefreshTask + BGProcessingTask 尽力真调模型（自有 API 与
+///   服务器模型都走，服务器模型从 Keychain 恢复登录态并续期）。iOS 后台执行时机
 ///   由系统决定，不保证准时。
 /// - 失败：明确中文报错 + 小条提示可重试，绝不用本地模板假装 AI 内容；
 ///   失败不推进轮次，自动重试退避 15 分钟。
@@ -34,6 +34,8 @@ final class PersonaAutonomyEngine {
 
     private var loopTask: Task<Void, Never>?
     private var loopController: ChatController?
+    /// 后台冷启动时持有鉴权 store，保活 token 续期闭包。
+    private var backgroundAuth: BackendAuthStore?
 
     private init() {
         notice = UserDefaults.standard.string(forKey: Self.noticeKey)
@@ -143,6 +145,8 @@ final class PersonaAutonomyEngine {
     /// App 前台时启动循环（每分钟检查到期）；切后台停止（后台靠 BGAppRefresh 尽力）。
     func startForegroundLoop(controller: ChatController) {
         loopController = controller
+        // 每次进前台都重排后台任务，确保切后台后系统有机会唤醒跑自主轮次。
+        BackgroundRefreshCoordinator.shared.schedule()
         guard loopTask == nil else {
             Task { await checkAndGenerate(controller: controller) }
             return
@@ -170,7 +174,9 @@ final class PersonaAutonomyEngine {
 
     /// 到期检查 + 补跑（最多 3 轮）。force 时忽略间隔立即跑 1 轮（手动重试/刚开启）。
     func checkAndGenerate(controller: ChatController, force: Bool = false) async {
-        guard !generating, !controller.isGenerating,
+        // 模型/鉴权未就绪（冷启动服务器模型还没加载完）时静默等下一分钟循环，
+        // 不报错、不退避 15 分钟——此前首次检查必失败，用户看到「AI 不能用」。
+        guard !generating, !controller.isGenerating, controller.backendReady,
               let persona, persona.autonomousEnabled else { return }
         if let nextRetryAt, Date.now < nextRetryAt, !force { return }
         let interval = persona.autonomousInterval * 3600
@@ -195,6 +201,8 @@ final class PersonaAutonomyEngine {
                 roundIndex += 1
                 setError(nil)
                 nextRetryAt = nil
+            } catch is BackendUnavailable {
+                return // 就绪竞态：下一分钟循环再试，不提示不退避
             } catch is CancellationError {
                 // 用户关闭自主模式/离开前台导致取消：不记为失败，也不安排重试。
                 return
@@ -299,14 +307,23 @@ final class PersonaAutonomyEngine {
     }
 
     private func parsePayload(_ reply: String) throws -> RoundPayload {
-        let data = try AICustomize.extractJSON(reply)
-        guard let payload = try? JSONDecoder().decode(RoundPayload.self, from: data) else {
-            throw AICustomizeError.invalidJSON
+        if let data = try? AICustomize.extractJSON(reply),
+           let payload = try? JSONDecoder().decode(RoundPayload.self, from: data) {
+            let body = (payload.body ?? payload.message ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty { return payload }
         }
-        let body = (payload.body ?? payload.message ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { throw AICustomizeError.invalidJSON }
-        return payload
+        // 很多服务器模型不严格输出 JSON：把纯文本回复直接当正文落盘，
+        // 不因格式问题整轮失败（安卓同口径）。空回复才算失败。
+        var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            text = text.components(separatedBy: "\n").dropFirst()
+                .joined(separator: "\n")
+                .replacingOccurrences(of: "```", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty else { throw AICustomizeError.emptyReply }
+        return RoundPayload(title: nil, body: String(text.prefix(600)), message: nil)
     }
 
     private func save(_ payload: RoundPayload, kind: RoundKind,
@@ -369,19 +386,41 @@ final class PersonaAutonomyEngine {
         if let last = lastGeneratedAt, Date.now.timeIntervalSince(last) < interval {
             return
         }
-        guard let profile = ModelCatalog.shared.active,
-              profile.provider != .amoreServer,
-              let key = ModelCatalog.shared.apiKey(for: profile.id), !key.isEmpty else {
+        guard let profile = ModelCatalog.shared.active else { return }
+        let backend: any ChatBackend
+        if profile.provider == .amoreServer {
+            // 服务器模型后台也要能跑（安卓可以）：从 Keychain 恢复登录态，
+            // token 过期走同一续期通道；未登录/需重登则静默等打开 App 补跑。
+            let auth = BackendAuthStore()
+            backgroundAuth = auth
+            guard let authorization = await auth.prepareBackgroundChatAuthorization() else {
+                setError("自主模式后台生成失败：服务器模型登录态不可用，打开 App 登录后会自动补跑。")
+                return
+            }
+            var serverProfile = profile
+            serverProfile.baseURL = BackendConfig.apiURL("/api/v1/ai").absoluteString
+            serverProfile.appendV1 = false
+            let configured = serverProfile
+            backend = AuthorizedServerChatBackend(
+                authorization: authorization,
+                supportsThinking: configured.allowsThinking,
+                supportsWebSearch: configured.allowsWebSearch,
+                makeBackend: { token in
+                    OpenAICompatibleBackend(profile: configured, apiKey: token)
+                })
+        } else if let key = ModelCatalog.shared.apiKey(for: profile.id), !key.isEmpty {
+            backend = OpenAICompatibleBackend(profile: profile, apiKey: key)
+        } else {
             return
         }
         generating = true
         defer { generating = false }
-        let backend = OpenAICompatibleBackend(profile: profile, apiKey: key)
         let kind = RoundKind(rawValue: roundIndex % RoundKind.allCases.count) ?? .note
         do {
             let options = ChatOptions(
                 deepThinking: false, webSearch: false,
-                systemInstructionOverride: backgroundSystemPrompt(persona: persona))
+                systemInstructionOverride: backgroundSystemPrompt(persona: persona),
+                maxTokens: 1536)
             let stream = try await backend.stream(
                 messages: [ChatMessage(role: .user, content: userPrompt(kind: kind))],
                 options: options)

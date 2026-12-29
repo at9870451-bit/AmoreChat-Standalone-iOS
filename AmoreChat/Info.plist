@@ -7,4 +7,8 @@
 <key>NSMicrophoneUsageDescription</key><string>仅在您主动录入语音时使用麦克风。</string>
 <key>NSCameraUsageDescription</key><string>仅在您主动选择拍照附件时使用相机。</string>
 <key>NSPhotoLibraryUsageDescription</key><string>仅在您主动选择相册图片时读取照片。</string>
-<key>NSSupportsLiveActivities</key><true/></dict></plist>
+<key>NSSupportsLiveActivities</key><true/>
+<key>BackendBaseURL</key><string>https://ww.uc0.cn</string>
+<key>UIBackgroundModes</key><array><string>fetch</string><string>processing</string></array>
+<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.amorechat.standalone.refresh</string><string>app.amorechat.standalone.processing</string></array>
+</dict></plist>

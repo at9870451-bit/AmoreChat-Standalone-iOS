@@ -16,9 +16,28 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AmoreNotifications()
     static let enabledKey = "amore.notifications.enabled"
 
+    static let askedKey = "amore.notifications.asked"
+    /// 灵动岛/通知模式默认开启：从未设置过时为 true，用户手动关过则尊重关闭。
     var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.enabledKey) }
+        get {
+            if UserDefaults.standard.object(forKey: Self.enabledKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: Self.enabledKey)
+        }
         set { UserDefaults.standard.set(newValue, forKey: Self.enabledKey) }
+    }
+
+    /// 首次启动默认开启：请求授权并启动灵动岛；之后尊重用户开关，不反复弹授权。
+    func enableByDefaultIfNeeded(personaName: String) async {
+        guard !UserDefaults.standard.bool(forKey: Self.askedKey) else {
+            if enabled {
+                startOrUpdateActivity(personaName: personaName,
+                                      title: "AmoreChat",
+                                      message: "TA 的新动态会出现在这里")
+            }
+            return
+        }
+        UserDefaults.standard.set(true, forKey: Self.askedKey)
+        _ = await enable(personaName: personaName)
     }
     var authorizationDenied = false
     #if canImport(ActivityKit)
@@ -48,6 +67,7 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func disable() {
+        UserDefaults.standard.set(true, forKey: Self.askedKey)
         enabled = false
         #if canImport(ActivityKit)
         let current = activity

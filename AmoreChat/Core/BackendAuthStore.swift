@@ -231,6 +231,29 @@ final class BackendAuthStore {
         }
     }
 
+    /// 后台自主模式冷启动：只从 Keychain/快照恢复登录态（不启动前台任务），
+    /// 返回可续期的聊天鉴权；未登录或需重登返回 nil，打开 App 后补跑。
+    func prepareBackgroundChatAuthorization() async -> ServerChatAuthorization? {
+        guard !isTestMode, !forcedSignedOut else { return nil }
+        if credentials == nil {
+            do {
+                credentials = try persistence.loadCredentials()
+                if let stored = credentials, let snapshot = try persistence.loadSnapshot(),
+                   stored.userID == snapshot.user.id, snapshot.user.enabled {
+                    user = snapshot.user
+                    serverModels = snapshot.models
+                    phase = .signedIn
+                }
+            } catch {
+                return nil // 锁屏 Keychain 不可读等：等打开 App
+            }
+        }
+        guard credentials != nil, user != nil, !requiresReauthentication else { return nil }
+        phase = .signedIn
+        if authStatus == .signedOut { authStatus = .validating }
+        return chatAuthorization
+    }
+
     func clearSignInError() {
         guard !doingNetworkWork else { return }
         errorText = nil
