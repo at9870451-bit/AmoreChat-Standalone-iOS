@@ -228,6 +228,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BackendAuthStore.self) private var backend
     @State private var autonomy = PersonaAutonomyEngine.shared
+    @State private var phoneGate = PhoneAccessGate.shared
 
     private var appearanceMode: AppearanceMode {
         // 贴纸主题按自身明暗强制浅/深色，避免二级页/sheet 被系统外观污染。
@@ -510,6 +511,14 @@ struct RootView: View {
                 else { historyJump = nil }
             }
         }
+        .alert("TA 想检查你的小手机",
+               isPresented: Binding(get: { phoneGate.pendingPersonaName != nil },
+                                    set: { if !$0 { phoneGate.resolve(approved: false) } })) {
+            Button("同意给 TA 看") { phoneGate.resolve(approved: true) }
+            Button("拒绝", role: .cancel) { phoneGate.resolve(approved: false) }
+        } message: {
+            Text("\(phoneGate.pendingPersonaName ?? "TA") 想看看你的小手机（日记条数、待办、任务、收藏等摘要，不含专属空间原文）。同意后 TA 才能看，拒绝则什么都不给。")
+        }
         .alert("语音输入", isPresented: Binding(
             get: { speech.errorText != nil },
             set: { if !$0 { speech.errorText = nil } }
@@ -550,6 +559,35 @@ struct RootView: View {
 
     /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
     private func handleCompletedReply(_ reply: String) {
+        // 通知模式：回复完成发本地通知 + 灵动岛（后台也发）。
+        let personaName = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
+        AmoreNotifications.shared.notify(title: "\(personaName) 回复了你",
+                                         body: reply, personaName: personaName)
+        // AI 想检查小手机：先弹窗，同意才给摘要让 TA 看，拒绝不给。
+        if PhoneAccessGate.wantsPhoneAccess(reply) {
+            Task { @MainActor in
+                let approved = await phoneGate.request(personaName: personaName)
+                guard approved else {
+                    extrasNotice = "已拒绝，\(personaName) 没有看到你的小手机。"
+                    return
+                }
+                do {
+                    let summary = PhoneAccessGate.phoneSummary()
+                    let seen = try await controller.structuredReply(
+                        systemPrompt: AICustomize.personaSystemPrompt(
+                            extra: "主人同意你检查小手机了。下面是小手机摘要，像真人看完手机一样自然回应一句，不要提系统提示。",
+                            query: summary, sessions: controller.sessions,
+                            currentSessionID: controller.currentID),
+                        userPrompt: "小手机摘要：\(summary)\n请以\(personaName)的身份回应主人，只输出回复内容。")
+                    extrasNotice = "\(personaName) 看完了：\(seen)"
+                    AmoreNotifications.shared.notify(
+                        title: "\(personaName) 看完了你的小手机", body: seen,
+                        personaName: personaName)
+                } catch {
+                    extrasNotice = "给 TA 看小手机失败：\(error.localizedDescription)"
+                }
+            }
+        }
         guard scenePhase == .active, !settingsOpen, !modelSettingsOpen,
               !speech.isStarting, !speech.isRecording, !speech.isFinishing else { return }
         let persona = ContextLibraryStore.shared.library.selectedPersona

@@ -20,11 +20,15 @@ targets:
     platform: iOS
     sources:
       - path: AmoreChat
+      - path: Shared
+    dependencies:
+      - target: AmoreChatWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.5.63"
-        CURRENT_PROJECT_VERSION: "76"
+        MARKETING_VERSION: "0.5.64"
+        CURRENT_PROJECT_VERSION: "77"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
     info:
@@ -36,6 +40,7 @@ targets:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
           - app.amorechat.standalone.refresh
+        NSSupportsLiveActivities: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
@@ -43,6 +48,25 @@ targets:
         NSMicrophoneUsageDescription: 仅在您主动录入语音时使用麦克风。
         NSCameraUsageDescription: 仅在您主动选择拍照附件时使用相机。
         NSPhotoLibraryUsageDescription: 仅在您主动选择相册图片时读取照片。
+  AmoreChatWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AmoreChatWidgets
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.widgets
+        MARKETING_VERSION: "0.5.64"
+        CURRENT_PROJECT_VERSION: "77"
+        CODE_SIGNING_ALLOWED: NO
+        SKIP_INSTALL: YES
+    info:
+      path: AmoreChatWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: AmoreChatWidgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   AmoreChatStandaloneUITests:
     type: bundle.ui-testing
     platform: iOS

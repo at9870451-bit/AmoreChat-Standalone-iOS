@@ -645,6 +645,7 @@ private struct MarketUploadView: View {
     // 状态
     @State private var uploading = false
     @State private var error: String?
+    @State private var importNotice: String?
 
     private var textColor: Color { AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text }
     private var mutedColor: Color { AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted }
@@ -705,6 +706,11 @@ private struct MarketUploadView: View {
                 }
                 .amoreThemedRow()
 
+                if let importNotice {
+                    Section { Label(importNotice, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green) }
+                        .amoreThemedRow()
+                }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
                         .amoreThemedRow()
@@ -997,9 +1003,175 @@ private struct MarketUploadView: View {
             if name.trimmingCharacters(in: .whitespaces).isEmpty {
                 name = source.deletingPathExtension().lastPathComponent
             }
+            // 自动识别内容填入表单：解析成功后改走表单提交，用户改字段能生效；
+            // 解析不了（扫描版 PDF 等）保留原文件直传，不丢文件。
+            if let text = Self.readImportText(temp, extensionName: extensionName),
+               applyImportedText(text, fileName: source.deletingPathExtension().lastPathComponent) {
+                try? FileManager.default.removeItem(at: temp)
+                pickedFile = nil
+                importNotice = "已识别文件内容并填入表单，检查后点「上传」即可。"
+                error = nil
+            } else {
+                importNotice = "没能识别出可填字段，已保留原文件，填好名字/简介后可直接上传。"
+            }
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+
+    /// 读导入文件文本：txt/md/json 直读，docx 走已有解析，pdf 暂不解析（保留原文件）。
+    private static func readImportText(_ url: URL, extensionName: String) -> String? {
+        if extensionName == "docx" || extensionName == "doc" {
+            return try? OfficeDocumentText.docx(url)
+        }
+        guard ["txt", "text", "md", "markdown", "json"].contains(extensionName),
+              let data = try? Data(contentsOf: url), data.count <= 4_000_000 else { return nil }
+        return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .utf16)
+    }
+
+    /// 把导入文本识别填入表单字段。返回是否填到了正文（设定/条目）。
+    @discardableResult
+    private func applyImportedText(_ raw: String, fileName: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if let data = text.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) {
+            return applyImportedJSON(object, fileName: fileName)
+        }
+        // 类型识别
+        if text.contains("【世界书】") || text.contains("条目内容：") { kind = .worldbook }
+        else if text.contains("【人设】") || text.contains("人物设定") { kind = .persona }
+        func field(_ labels: [String]) -> String? {
+            for label in labels {
+                for line in text.components(separatedBy: "\n") {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.hasPrefix(label) {
+                        let value = String(trimmed.dropFirst(label.count))
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "：: "))
+                        if !value.isEmpty { return value }
+                    }
+                }
+            }
+            return nil
+        }
+        func section(_ labels: [String]) -> String? {
+            let lines = text.components(separatedBy: "\n")
+            for (index, line) in lines.enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard labels.contains(where: { trimmed == $0 || trimmed == $0 + "：" || trimmed == $0 + ":" })
+                else { continue }
+                var collected: [String] = []
+                for next in lines.dropFirst(index + 1) {
+                    let t = next.trimmingCharacters(in: .whitespaces)
+                    if ["声线", "交流语言", "我是TA的", "TA称呼我", "表达风格", "用户设定",
+                        "动作描述", "单次最多回复", "对话示例", "标签", "简介", "性别"]
+                        .contains(where: { t.hasPrefix($0 + "：") || t.hasPrefix($0 + ":") || t == $0 }) {
+                        break
+                    }
+                    collected.append(next)
+                }
+                let value = collected.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { return value }
+            }
+            return nil
+        }
+        if let value = field(["【人设】", "【世界书】", "名字", "名称", "name"]) { name = value }
+        else if name.isEmpty { name = fileName }
+        if let value = field(["简介", "介绍", "description"]) { intro = value }
+        if let value = field(["性别"]) , ["男", "女"].contains(value) { gender = value }
+        if let value = field(["表达风格", "风格"]) { style = value }
+        if let value = field(["我是TA的", "我是 TA 的"]) { relationToTA = value }
+        if let value = field(["TA称呼我", "TA 称呼我"]) { taCallsMe = value }
+        if let value = field(["标签"]) {
+            tags = value.components(separatedBy: CharacterSet(charactersIn: "、,，/ "))
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                .prefix(10).map { String($0.prefix(16)) }
+        }
+        if let value = section(["用户设定"]) { userSetting = value }
+        if let value = section(["对话示例"]) { dialogueSample = value }
+        if kind == .worldbook {
+            if let value = section(["条目内容", "条目", "世界书"]) { entries = value; return true }
+            entries = text; return true
+        }
+        if let value = section(["人物设定", "人设设定", "设定"]) { setting = value; return true }
+        // 无结构 txt：首行短当名字，其余整段作设定，首段作简介。
+        let lines = text.components(separatedBy: "\n")
+        if let first = lines.first?.trimmingCharacters(in: .whitespaces),
+           first.count <= 30, lines.count > 1 {
+            if name == fileName { name = first }
+            setting = lines.dropFirst().joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            setting = text
+        }
+        if intro.isEmpty {
+            intro = String(setting.components(separatedBy: "\n\n").first?
+                .replacingOccurrences(of: "\n", with: " ").prefix(80) ?? "")
+        }
+        return !setting.isEmpty
+    }
+
+    /// JSON 识别：兼容本 App 导出、SillyTavern 角色卡（data.*）与世界书 entries。
+    @discardableResult
+    private func applyImportedJSON(_ object: Any, fileName: String) -> Bool {
+        func dict(_ value: Any?) -> [String: Any]? { value as? [String: Any] }
+        var root = dict(object) ?? [:]
+        if let data = dict(root["data"]) { for (k, v) in data where root[k] == nil { root[k] = v } }
+        func str(_ keys: [String]) -> String? {
+            for key in keys {
+                if let value = root[key] as? String {
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+            return nil
+        }
+        // 世界书 entries：数组或字典，拼条目正文。
+        var entryTexts: [String] = []
+        if let list = root["entries"] as? [Any] {
+            for item in list {
+                if let d = dict(item), let content = d["content"] as? String, !content.isEmpty {
+                    let title = (d["comment"] as? String) ?? (d["name"] as? String) ?? ""
+                    entryTexts.append(title.isEmpty ? content : "【\(title)】\n\(content)")
+                } else if let content = item as? String, !content.isEmpty {
+                    entryTexts.append(content)
+                }
+            }
+        } else if let map = dict(root["entries"]) {
+            for value in map.values {
+                if let d = dict(value), let content = d["content"] as? String, !content.isEmpty {
+                    let title = (d["comment"] as? String) ?? ""
+                    entryTexts.append(title.isEmpty ? content : "【\(title)】\n\(content)")
+                }
+            }
+        }
+        name = str(["name", "title", "char_name"]) ?? fileName
+        intro = str(["intro", "description", "summary"]) ?? intro
+        if let value = str(["gender"]), ["男", "女"].contains(value) { gender = value }
+        style = str(["style", "personality"]) ?? style
+        relationToTA = str(["relationToTA", "relation"]) ?? relationToTA
+        taCallsMe = str(["taCallsMe"]) ?? taCallsMe
+        userSetting = str(["userSetting", "scenario"]) ?? userSetting
+        dialogueSample = str(["dialogueSample", "mes_example", "first_mes"]) ?? dialogueSample
+        if let list = root["tags"] as? [Any] {
+            tags = list.compactMap { $0 as? String }.filter { !$0.isEmpty }
+                .prefix(10).map { String($0.prefix(16)) }
+        }
+        if !entryTexts.isEmpty {
+            kind = .worldbook
+            entries = entryTexts.joined(separator: "\n\n")
+            return true
+        }
+        kind = .persona
+        setting = str(["setting", "persona", "systemPrompt", "system_prompt", "basic",
+                       "instruction", "description", "personality"]) ?? ""
+        if intro.isEmpty, !setting.isEmpty {
+            intro = String(setting.replacingOccurrences(of: "\n", with: " ").prefix(80))
+        }
+        return !setting.isEmpty
     }
 
     /// 把表单拼成人设/世界书文本（作为 file part 上传）。

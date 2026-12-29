@@ -123,6 +123,10 @@ final class PersonaAutonomyEngine {
         notice = text
         noticeIsError = isError
         UserDefaults.standard.set(text, forKey: Self.noticeKey)
+        // 通知模式：自主动态同步本地通知 + 灵动岛。
+        AmoreNotifications.shared.notify(
+            title: isError ? "自主模式生成失败" : "\(persona?.name ?? "TA") 有新动态",
+            body: text, personaName: persona?.name ?? "TA")
     }
 
     private func setError(_ text: String?) {

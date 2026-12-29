@@ -15,6 +15,8 @@ struct SettingsView: View {
     @State private var showVoice = false
     @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @AppStorage(AmoreAmbientSettings.enabledKey) private var ambientParticles = true
+    @AppStorage(AmoreNotifications.enabledKey) private var notificationsEnabled = false
+    @State private var notifications = AmoreNotifications.shared
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system.rawValue
     @AppStorage("standalone.appLanguage") private var language = "system"
     @AppStorage("standalone.fontScale") private var fontScale = 1.0
@@ -323,6 +325,32 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings.ambientParticles")
                     Text("聊天页按主题飘落/闪烁的轻量粒子；关闭后只保留静态背景。系统开启「减弱动态效果」时自动停。")
+                        .font(.footnote)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
+                        .padding(.horizontal, 16)
+                    Toggle("通知模式（通知 + 灵动岛）", isOn: Binding(
+                        get: { notificationsEnabled },
+                        set: { on in
+                            if on {
+                                Task {
+                                    let name = ContextLibraryStore.shared.library
+                                        .selectedPersona?.name ?? "TA"
+                                    notificationsEnabled = await notifications.enable(personaName: name)
+                                }
+                            } else {
+                                notifications.disable()
+                                notificationsEnabled = false
+                            }
+                        }))
+                        .tint(AmoreThemed.isActive ? AmoreThemed.tint : .green)
+                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 53)
+                        .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface, in: Capsule())
+                        .accessibilityIdentifier("settings.notifications")
+                    Text(notifications.authorizationDenied
+                         ? "通知权限被拒绝：请到系统「设置 > AmoreChat > 通知」开启后再打开。灵动岛只在 iPhone 14 Pro 及以后机型显示，其他机型显示在锁屏；Live Activity 单次最长约 8 小时，系统会自动结束。"
+                         : "开启后自主模式新动态、AI 回复完成会发本地通知，并同步到灵动岛/锁屏。灵动岛只在 iPhone 14 Pro 及以后机型显示，其他机型显示在锁屏；Live Activity 单次最长约 8 小时。")
                         .font(.footnote)
                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .padding(.horizontal, 16)

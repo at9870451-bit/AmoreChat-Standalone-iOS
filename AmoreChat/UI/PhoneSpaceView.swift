@@ -3,7 +3,7 @@ import UIKit
 import Combine
 
 /// 「小手机」页：锁屏大时钟 + 「我的小手机 / TA的小手机」切换，上滑或轻点解锁；
-/// 解锁后是玻璃桌面（壁纸 + 时钟/像素小人小组件 + 玻璃图标网格 + 玻璃 dock）。
+/// 解锁后是玻璃桌面（壁纸 + 时钟/像素小人小组件 + 玻璃图标网格，无底部 dock）。
 /// 每个图标都能打开进对应页面（内置日记/待办/任务/钱包/收藏/小号分身/人设广场/
 /// 番茄钟/记忆墙/营养小票/音乐/专属空间，及 AI 生成的假微信/天气/日期/笔记等），
 /// 页面有本地数据与可交互内容，并带返回按钮。「让AI改」入口生成新假 app 上桌面。
@@ -363,13 +363,11 @@ struct PhoneSpaceView: View {
         [.taDiary, .plaza, .memory, .music, .favorites, .pomodoro]
     }
     private var gridAIApps: [MiniPhoneApp] {
-        aiApps.apps.filter { $0.layout == "grid" }
+        // dock 已去掉：原 dock 布局的 AI app 并入桌面网格，不丢图标。
+        aiApps.apps.filter { $0.layout == "grid" || $0.layout == "dock" }
     }
     private var widgetAIApps: [MiniPhoneApp] {
         aiApps.apps.filter { $0.layout == "widget" }
-    }
-    private var dockAIApps: [MiniPhoneApp] {
-        Array(aiApps.apps.filter { $0.layout == "dock" }.prefix(2))
     }
 
     private var unlockedContent: some View {
@@ -394,14 +392,11 @@ struct PhoneSpaceView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 64)
-                .padding(.bottom, 118)
+                .padding(.bottom, 24)
                 .frame(maxWidth: 680)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            dock
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
         }
         .accessibilityIdentifier("phone.unlocked")
     }
@@ -613,78 +608,14 @@ struct PhoneSpaceView: View {
         .accessibilityLabel(title)
     }
 
-    // MARK: - 底部玻璃 dock
-
-    private var dock: some View {
-        HStack(spacing: 6) {
-            if owner == .mine {
-                dockIcon(title: "日记", symbol: BuiltinKind.diary.symbol, tint: iconTint(0)) {
-                    destination = .builtin(.diary)
-                }
-                dockIcon(title: "待办", symbol: BuiltinKind.todo.symbol, tint: iconTint(1)) {
-                    destination = .builtin(.todo)
-                }
-                ForEach(dockAIApps) { app in
-                    dockIcon(title: app.name, symbol: app.icon, tint: iconTint(2)) {
-                        destination = .aiApp(app.id)
-                    }
-                    .contextMenu {
-                        Button(role: .destructive) { aiApps.remove(app.id) } label: {
-                            Label("删除这个 app", systemImage: "trash")
-                        }
-                    }
-                }
-                if dockAIApps.isEmpty {
-                    dockIcon(title: "音乐", symbol: BuiltinKind.music.symbol, tint: iconTint(2)) {
-                        destination = .builtin(.music)
-                    }
-                }
-                dockIcon(title: "让AI改", symbol: "wand.and.stars", tint: primaryColor) {
-                    aiSheetOpen = true
-                }
-            } else {
-                dockIcon(title: "TA的日记", symbol: BuiltinKind.taDiary.symbol, tint: iconTint(0)) {
-                    destination = .builtin(.taDiary)
-                }
-                dockIcon(title: "人设广场", symbol: BuiltinKind.plaza.symbol, tint: iconTint(1)) {
-                    destination = .builtin(.plaza)
-                }
-                dockIcon(title: "音乐", symbol: BuiltinKind.music.symbol, tint: iconTint(2)) {
-                    destination = .builtin(.music)
-                }
-                dockIcon(title: "锁屏", symbol: "lock.fill", tint: mutedColor) {
-                    lock()
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .amoreGlass(radius: 30, tint: primaryColor)
-        .accessibilityIdentifier("phone.desktop.dock")
-    }
-
-    private func dockIcon(title: String, symbol: String, tint: Color,
-                          action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(tint)
-                    .frame(width: 52, height: 52)
-                    .amoreGlass(radius: 16, tint: tint, thin: true, shadowRadius: 5)
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(textColor)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-    }
-
     // MARK: - 图标打开的页面（统一返回按钮）
+
+    private func isWeChat(_ target: Destination) -> Bool {
+        if case .aiApp(let id) = target {
+            return aiApps.apps.first { $0.id == id }?.type == "wechat"
+        }
+        return false
+    }
 
     private func destinationTitle(_ target: Destination) -> String {
         switch target {
@@ -700,16 +631,17 @@ struct PhoneSpaceView: View {
         NavigationStack {
             ZStack {
                 background
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                // 全屏全面屏：内容铺满整屏，不再套卡片留边；微信页自带滚动+底栏固定。
+                if isWeChat(target) {
+                    destinationContent(target)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
                         destinationContent(target)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 18)
-                    .frame(maxWidth: 680)
-                    .frame(maxWidth: .infinity)
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(destinationTitle(target))
             .navigationBarTitleDisplayMode(.inline)
@@ -1170,9 +1102,10 @@ private struct DesktopPixelWidget: View {
 private struct PhoneCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .amoreGlass(radius: 24,
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .amoreGlass(radius: 0,
                         tint: AmoreThemed.isActive ? AmoreThemed.primary : ChatTheme.accent)
     }
 }
@@ -1876,12 +1809,8 @@ private struct MiniPhoneMusicPage: View {
         var seconds: Int
     }
 
-    static let defaultSongs: [Song] = [
-        Song(title: "雪夜玻璃", artist: "小手机电台", seconds: 214),
-        Song(title: "蜜桃云朵", artist: "Amore", seconds: 186),
-        Song(title: "像素小人", artist: "连戳三下", seconds: 172),
-        Song(title: "晚安电台", artist: "TA", seconds: 243),
-    ]
+    // 不内置假歌单：没有 AI/用户添加的歌曲时显示空状态。
+    static let defaultSongs: [Song] = []
 
     var songs: [Song]
     @State private var local = MiniPhoneLocalStore.shared
@@ -1958,6 +1887,10 @@ private struct MiniPhoneMusicPage: View {
                     .accessibilityLabel("下一首")
                     Spacer(minLength: 0)
                 }
+            }
+            if songs.isEmpty {
+                Text("还没有歌曲。用「让AI改」生成音乐 app 后，歌曲会出现在这里。")
+                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
             }
             Divider()
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
@@ -2081,7 +2014,12 @@ private struct MiniPhoneAIAppPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             content
+                .frame(maxWidth: .infinity,
+                       maxHeight: live.type == "wechat" ? .infinity : nil,
+                       alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: live.type == "wechat" ? .infinity : nil,
+               alignment: .topLeading)
         .sheet(isPresented: $editingContent) {
             MiniPhoneContentEditor(app: live) { content in
                 store.updateContent(live.id, content: content)
@@ -2461,13 +2399,8 @@ private struct MiniPhoneWeChatPage: View {
     @State private var failedText: String?
 
     private var contacts: [MiniPhoneChatLine] {
-        let lines = app.content.messages ?? []
-        let base = lines.isEmpty
-            ? [MiniPhoneChatLine(name: personaName, text: "在吗，今天也要好好说话哦", time: "刚刚")]
-            : lines
-        // 当前人设永远在列表里（自主模式/真聊天都找得到）。
-        if base.contains(where: { $0.name == personaName }) { return base }
-        return [MiniPhoneChatLine(name: personaName, text: "点我聊天", time: "刚刚")] + base
+        // 不内置假联系人：只显示当前真人设，旧版 AI 生成的小明/阿May 等模板联系人一律过滤。
+        [MiniPhoneChatLine(name: personaName, text: "", time: "")]
     }
 
     var body: some View {
@@ -2475,11 +2408,13 @@ private struct MiniPhoneWeChatPage: View {
             if let openContact {
                 conversation(openContact)
             } else {
-                tabContent
+                ScrollView { tabContent.frame(maxWidth: .infinity, alignment: .leading) }
+                    .scrollDismissesKeyboard(.interactively)
                 Divider()
                 bottomTabs
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .phoneCard()
         .accessibilityIdentifier("phone.wechat")
     }
@@ -2648,7 +2583,7 @@ private struct MiniPhoneWeChatPage: View {
 
     private func conversation(_ contact: MiniPhoneChatLine) -> some View {
         let messages = chatStore.messages(appID: app.id, contact: contact.name,
-                                          seed: contact.text)
+                                          seed: "")
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Button { openContact = nil } label: {
@@ -2672,6 +2607,8 @@ private struct MiniPhoneWeChatPage: View {
                 PixelCompanionFigure(height: 34)
             }
             Divider()
+            ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
             if messages.isEmpty {
                 Text("还没有消息，发一句打招呼吧。")
                     .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
@@ -2704,6 +2641,10 @@ private struct MiniPhoneWeChatPage: View {
                     }
                 }
             }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollDismissesKeyboard(.interactively)
             HStack(spacing: 8) {
                 TextField("发消息…", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
@@ -2730,7 +2671,7 @@ private struct MiniPhoneWeChatPage: View {
             }
         }
         .onAppear {
-            chatStore.seedIfNeeded(appID: app.id, contact: contact.name, seed: contact.text)
+            chatStore.seedIfNeeded(appID: app.id, contact: contact.name, seed: "")
         }
     }
 

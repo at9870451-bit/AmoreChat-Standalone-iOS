@@ -248,7 +248,7 @@ enum AICustomize {
     JSON 结构严格如下：
     {"apps":[{"name":"微信","icon":"message.fill","type":"wechat","layout":"grid",\
     "content":{"title":"微信","body":"","items":["通讯录","发现"],\
-    "messages":[{"name":"小明","text":"在吗","time":"09:30"}],\
+    "messages":[],\
     "city":"","temperature":"","condition":"","dateText":""}}]}
     规则：
     1. apps 数组 1-4 个；name 是桌面图标下显示的短名字（不超过 6 个字）。
@@ -257,9 +257,9 @@ enum AICustomize {
     3. type 从 wechat、weather、date、note、music、wallet、task、list、generic 中选最接近的；\
     微信类聊天 app 用 wechat，天气用 weather，日期/日历用 date，笔记/备忘录用 note，\
     其余无法归类的用 generic。
-    4. layout 从 grid（普通图标）、widget（桌面宽小组件）、dock（底部 dock）中选，默认 grid；\
+    4. layout 从 grid（普通图标）、widget（桌面宽小组件）中选，默认 grid，不要用 dock（底部栏已去掉）；\
     天气/时钟这类适合 widget。
-    5. content 按 type 填：wechat 填 messages（3-6 条仿聊天列表，name/text/time）；\
+    5. content 按 type 填：wechat 的 messages 必须填空数组 []，禁止编造小明/阿May等假联系人和假聊天记录，联系人只显示当前真人设；\
     weather 填 city/temperature（如 "22°"）/condition/items（未来几小时或几天，字符串数组）；\
     date 填 dateText/items（日程字符串数组）；note 填 title/body（笔记正文）；\
     music/wallet/task/list/generic 填 title/body/items（列表字符串数组）。
@@ -349,13 +349,15 @@ enum AICustomize {
             let name = (draft.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return nil }
             let type = knownTypes.contains(draft.type ?? "") ? draft.type! : "generic"
-            let layout = ["grid", "widget", "dock"].contains(draft.layout ?? "")
+            let layout = ["grid", "widget"].contains(draft.layout ?? "")
                 ? draft.layout! : "grid"
+            var content = draft.content ?? MiniPhoneAppContent()
+            if type == "wechat" { content.messages = [] } // 不存假联系人/假记录
             return MiniPhoneApp(
                 name: String(name.prefix(8)),
                 icon: validSymbol(draft.icon) ?? defaultIcon(for: type),
                 type: type,
-                content: draft.content ?? MiniPhoneAppContent(),
+                content: content,
                 layout: layout)
         }
         guard !apps.isEmpty else { throw AICustomizeError.noApps }
