@@ -59,6 +59,12 @@ import CryptoKit
         backendReady && !isGenerating && !isLoading && !isImporting && !isAttachingFile
     }
     private(set) var completedReplyText: String?
+    /// 与 completedReplyText 同一条回复的形态快照（生成开始时定死）。
+    private(set) var completedReplyVoicePlanned: Bool?
+    /// AI 语音开关当前值（默认开）；只在新回复创建时读一次作形态快照。
+    static var voiceReplySettingEnabled: Bool {
+        UserDefaults.standard.object(forKey: "amore.voiceReply.enabled") as? Bool ?? true
+    }
     private(set) var isImporting = false
     private(set) var isAttachingFile = false
     private(set) var uploadFileLimitBytes: Int64 = .max
@@ -629,7 +635,7 @@ import CryptoKit
     /// 主动图片生成成功后把图片作为一条助手消息落进当前会话（Markdown 图片渲染）。
     func appendProactiveImage(url: String) {
         guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        let message = ChatMessage(role: .assistant, content: "![主动图片](\(url))")
+        let message = ChatMessage(role: .assistant, content: "![主动图片](\(url))", voiceReplyPlanned: false)
         sessions[index].messages.append(message)
         sessions[index].updatedAt = .now
         transcriptRevision &+= 1
@@ -666,7 +672,8 @@ import CryptoKit
         var session = sessions[index]
         if backendReady {
             let reply = ChatMessage(role: .assistant, content: "",
-                                    thinkingRequested: false, status: .streaming)
+                                    thinkingRequested: false, status: .streaming,
+                                    voiceReplyPlanned: Self.voiceReplySettingEnabled)
             let history = session.messages.filter { $0.role != .system }
                 + [ChatMessage(role: .user, content: trigger)]
             session.messages.append(contentsOf: [notice, reply])
@@ -683,7 +690,7 @@ import CryptoKit
         } else {
             session.messages.append(contentsOf: [
                 notice,
-                ChatMessage(role: .assistant, content: pixelPokeFallbackText()),
+                ChatMessage(role: .assistant, content: pixelPokeFallbackText(), voiceReplyPlanned: false),
             ])
             session.updatedAt = .now
             sessions[index] = session
@@ -715,7 +722,8 @@ import CryptoKit
         guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let message = ChatMessage(role: .user, content: text, attachments: attachments)
         let reply = ChatMessage(role: .assistant, content: "",
-                                thinkingRequested: options.deepThinking, status: .streaming)
+                                thinkingRequested: options.deepThinking, status: .streaming,
+                                voiceReplyPlanned: Self.voiceReplySettingEnabled)
         var session = sessions[index]
         session.messages.append(contentsOf: [message, reply])
         session.draft = ""; session.draftAttachments = []
@@ -750,7 +758,8 @@ import CryptoKit
         guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let message = ChatMessage(role: .user, content: content, voice: clip)
         let reply = ChatMessage(role: .assistant, content: "",
-                                thinkingRequested: options.deepThinking, status: .streaming)
+                                thinkingRequested: options.deepThinking, status: .streaming,
+                                voiceReplyPlanned: Self.voiceReplySettingEnabled)
         var session = sessions[index]
         session.messages.append(contentsOf: [message, reply])
         session.updatedAt = .now
@@ -765,11 +774,25 @@ import CryptoKit
     }
 
     /// AI 回语音条：TTS 音频落文件后挂到最新一条助手消息上展示。
-    func attachVoiceToLatestReply(clip: VoiceClip) {
+    @discardableResult
+    func attachVoiceToLatestReply(clip: VoiceClip) -> UUID? {
         guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }),
-              let msgIndex = sessions[index].messages.lastIndex(where: { $0.role == .assistant })
-        else { return }
+              let msgIndex = sessions[index].messages.lastIndex(where: { $0.role == .assistant }),
+              sessions[index].messages[msgIndex].voiceReplyPlanned == true
+        else { return nil }
         sessions[index].messages[msgIndex].voice = clip
+        transcriptRevision &+= 1
+        persist()
+        return sessions[index].messages[msgIndex].id
+    }
+
+    /// TTS 合成失败：本条改回文本形态展示原文，不留空白语音占位。
+    func markLatestReplyAsText() {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }),
+              let msgIndex = sessions[index].messages.lastIndex(where: { $0.role == .assistant }),
+              sessions[index].messages[msgIndex].voice == nil
+        else { return }
+        sessions[index].messages[msgIndex].voiceReplyPlanned = false
         transcriptRevision &+= 1
         persist()
     }
@@ -843,6 +866,9 @@ import CryptoKit
             history.append(ChatMessage(role: .user, content: "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。"))
         }
         reply.status = .streaming
+        if reply.voiceReplyPlanned == nil {
+            reply.voiceReplyPlanned = reply.voice != nil
+        }
         reply.failureReason = nil
         reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
         // The merged reply records whether any segment explicitly opted into thinking.
@@ -885,7 +911,8 @@ import CryptoKit
         }
         let options = currentChatOptions()
         let reply = ChatMessage(role: .assistant, content: "",
-                                thinkingRequested: options.deepThinking, status: .streaming)
+                                thinkingRequested: options.deepThinking, status: .streaming,
+                                voiceReplyPlanned: Self.voiceReplySettingEnabled)
         let suffix = " · 重新执行"
         let branchTitle = String(source.title.prefix(80 - suffix.count)) + suffix
         let branch = ChatSession(title: branchTitle, messages: history + [reply], marketPrompt: source.marketPrompt)
@@ -969,7 +996,8 @@ import CryptoKit
         sessions[sessionIndex].messages.removeSubrange((offset + 1)...)
         var reply = ChatMessage(id: oldReply?.id ?? UUID(), role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
-                                createdAt: oldReply?.createdAt ?? .now, status: .streaming)
+                                createdAt: oldReply?.createdAt ?? .now, status: .streaming,
+                                voiceReplyPlanned: Self.voiceReplySettingEnabled)
         if let oldReply {
             let previous = oldReply.versions ?? [ChatMessageVersion(
                 content: oldReply.content, reasoning: oldReply.reasoning,
@@ -1006,7 +1034,8 @@ import CryptoKit
             createdAt: old.createdAt)]
         var reply = ChatMessage(id: old.id, role: .assistant, content: "",
                                 thinkingRequested: options.deepThinking,
-                                createdAt: old.createdAt, status: .streaming)
+                                createdAt: old.createdAt, status: .streaming,
+                                voiceReplyPlanned: Self.voiceReplySettingEnabled)
         reply.versions = previous + [ChatMessageVersion(
             content: "", reasoning: nil, thinkingRequested: options.deepThinking,
             status: .streaming, createdAt: old.createdAt)]
@@ -1072,6 +1101,7 @@ import CryptoKit
         cancelContextSummary()
         isGenerating = true
         completedReplyText = nil
+        completedReplyVoicePlanned = nil
         streamedReply = reply
         replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id,
                                         initialAnswer: reply.content, initialSources: reply.sources ?? [],
@@ -1158,6 +1188,7 @@ import CryptoKit
             }
             if status == .complete, let answer = replyBuffer?.answer,
                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                completedReplyVoicePlanned = reply.voiceReplyPlanned
                 completedReplyText = answer
             }
             replyFlushTask?.cancel(); replyFlushTask = nil
@@ -1391,6 +1422,7 @@ import CryptoKit
         isGenerating = false
         isCompactingContext = false
         completedReplyText = nil
+        completedReplyVoicePlanned = nil
         // Invalidate first so delayed cancellation cannot overwrite a retry.
         expired?.cancel()
         backgroundActivity.end()

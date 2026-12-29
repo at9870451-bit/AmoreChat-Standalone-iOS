@@ -88,9 +88,42 @@ struct OpenAICompatibleBackend: ChatBackend {
                 do {
                     do {
                         defer { bodyFile?.remove() }
-                        try await Self.receive(request: outbound, session: transport,
-                                               acceptsSkillReceipts: acceptsSkillReceipts,
-                                               requiresStop: options.summaryInstruction != nil, continuation: continuation)
+                        // 内部线路切换：服务器模型在未出字前遇网络/5xx/上游忙，
+                        // 自动换域名重试（最多 2 次）；已开始输出的 interrupted 不重试防重复。
+                        var attemptRequest = outbound
+                        var attempt = 0
+                        while true {
+                            do {
+                                try await Self.receive(request: attemptRequest, session: transport,
+                                                       acceptsSkillReceipts: acceptsSkillReceipts,
+                                                       requiresStop: options.summaryInstruction != nil, continuation: continuation)
+                                break
+                            } catch {
+                                let lineFailure: Bool
+                                if error is URLError { lineFailure = true }
+                                else if let adapter = error as? AdapterError {
+                                    switch adapter {
+                                    case .http(let status), .busy(let status),
+                                         .unavailableModel(let status), .upstreamTimeout(let status):
+                                        lineFailure = status >= 500 || status == 429
+                                    default: lineFailure = false
+                                    }
+                                } else { lineFailure = false }
+                                guard acceptsSkillReceipts, lineFailure, attempt < 2,
+                                      bodyFile == nil, !Task.isCancelled,
+                                      let next = BackendConfig.rotateOrigin(),
+                                      var components = attemptRequest.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+                                else { throw error }
+                                attempt += 1
+                                components.scheme = next.scheme
+                                components.host = next.host
+                                components.port = next.port
+                                guard let swapped = components.url else { throw error }
+                                attemptRequest.url = swapped
+                                attemptRequest = await BackendCDNVerification.shared.apply(to: attemptRequest)
+                                try await Task.sleep(for: .milliseconds(400 * attempt))
+                            }
+                        }
                     }
                     continuation.finish()
                 } catch {

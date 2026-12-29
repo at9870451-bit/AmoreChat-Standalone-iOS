@@ -85,14 +85,15 @@ final class BackendAuthStore {
     var isSignedIn: Bool { phase == .signedIn }
     var canUseServer: Bool {
         authStatus == .online && credentials?.requiresRenewal != true &&
-        credentials?.refreshPending != true && credentials != nil &&
+        credentials != nil &&
         (credentials?.expiresAt.map { $0 > Date() } ?? false)
     }
     var currentAccessToken: String? { canUseServer ? credentials?.accessToken : nil }
     var isOfflineSession: Bool { isSignedIn && !canUseServer }
     var serverSessionUnavailable: Bool { !canUseServer }
     var requiresReauthentication: Bool {
-        authStatus == .renewalRequired || credentials?.refreshPending == true || credentials?.requiresRenewal == true
+        // refreshPending 只是上次续期结果未确认，自动重试续期即可，不要求重新登录。
+        authStatus == .renewalRequired || credentials?.requiresRenewal == true
     }
     var sessionNotice: String? { serverSessionMessage }
     var serverSessionMessage: String? {
@@ -202,12 +203,16 @@ final class BackendAuthStore {
                 verifiedAt = snapshot.verifiedAt
                 phase = .signedIn
             } else {
-                phase = credentials == nil ? .signedOut : .checking
+                // 有凭据就是已登录：快照缺失/对不上只影响资料展示，绝不把账号打回未登录。
+                phase = credentials == nil ? .signedOut : .signedIn
             }
         } catch {
-            // Locked Keychain or unreadable cache never destroys saved credentials.
-            phase = .signedOut
-            errorText = "无法读取本机登录状态，请解锁设备后重试。"
+            // Locked Keychain or unreadable cache never destroys saved credentials,
+            // and must not present as signed out: keep checking and retry shortly.
+            phase = .checking
+            authStatus = .offline
+            errorText = "暂时无法读取本机登录状态，正在自动重试。"
+            scheduleAuthRetry()
         }
         guard generation == epoch else { return }
         guard credentials != nil else {
@@ -219,7 +224,7 @@ final class BackendAuthStore {
             }
             return
         }
-        authStatus = requiresReauthentication ? .renewalRequired : .validating
+        authStatus = credentials?.requiresRenewal == true ? .renewalRequired : .validating
         // Verified local identity is restored synchronously above, before any network await.
         Task { [weak self] in
             guard let self, self.foregroundActive, self.generation == epoch else { return }
@@ -417,7 +422,7 @@ final class BackendAuthStore {
     private func scheduleRenewal() {
         expiryTask?.cancel()
         guard foregroundActive, let expiry = credentials?.expiresAt,
-              credentials?.requiresRenewal != true, credentials?.refreshPending != true else { return }
+              credentials?.requiresRenewal != true else { return }
         let epoch = generation
         let token = credentials?.accessToken
         // Extremely short/malformed lifetimes must not create a one-second rotate loop.
@@ -437,7 +442,7 @@ final class BackendAuthStore {
         }
         guard var saved = credentials else { throw BackendError.unauthorized }
         if let rejected, rejected != saved.accessToken { return saved.accessToken }
-        guard !saved.requiresRenewal, !saved.refreshPending else { throw BackendError.sessionUnavailable }
+        guard !saved.requiresRenewal else { throw BackendError.sessionUnavailable }
         guard let refresh = saved.refreshToken, !refresh.isEmpty else {
             requireRenewal()
             throw BackendError.unauthorized
@@ -490,9 +495,16 @@ final class BackendAuthStore {
                 if let backend = error as? BackendError, backend.isUnauthorized || backend.isRefreshRejected || backend.isAccountDisabled {
                     requireRenewal()
                 } else {
-                    // Preserve the pending marker even across relaunch: a lost response might have rotated.
+                    // 网络/后端异常绝不清账号：清掉 pending 允许自动重试续期，
+                    // 若服务端其实已轮换，重试会被明确拒绝，那时才要求重新登录。
+                    if var saved = credentials {
+                        saved.refreshPending = false
+                        credentials = saved
+                        try? persistence.saveCredentials(saved)
+                    }
                     authStatus = .offline
-                    errorText = "云端续期未能确认，请重新登录以安全恢复云端；本机内容仍可使用。"
+                    errorText = "云端续期暂时失败，账号已保留，正在自动重试。"
+                    scheduleAuthRetry()
                 }
             }
             throw error
@@ -508,7 +520,23 @@ final class BackendAuthStore {
         expiryTask?.cancel()
         expiryTask = nil
         authStatus = .renewalRequired
-        if !isSignedIn { phase = .signedOut }
+        // 账号保留在本机（资料/聊天不动），只是云端需重新登录恢复。
+        if credentials != nil { phase = .signedIn }
+    }
+
+    @ObservationIgnored private var authRetryTask: Task<Void, Never>?
+    /// 后端/网络恢复后自动重试，不让用户手动重登。退避 15s，成功即停。
+    private func scheduleAuthRetry() {
+        guard foregroundActive, authRetryTask == nil else { return }
+        let epoch = generation
+        authRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, !Task.isCancelled else { return }
+            self.authRetryTask = nil
+            guard self.foregroundActive, self.generation == epoch else { return }
+            if self.credentials == nil { self.started = false; await self.start() }
+            else if !self.canUseServer { await self.refreshUser() }
+        }
     }
 
     private func tokenForRequest() async throws -> String {
@@ -516,8 +544,9 @@ final class BackendAuthStore {
             return try await finishRefresh(task, id: id, epoch: generation)
         }
         guard let saved = credentials else { throw BackendError.unauthorized }
-        guard !saved.requiresRenewal, !saved.refreshPending else { throw BackendError.sessionUnavailable }
+        guard !saved.requiresRenewal else { throw BackendError.sessionUnavailable }
         if let expiry = saved.expiresAt, expiry.timeIntervalSinceNow <= 45 { return try await renewedToken() }
+        if saved.refreshPending { return try await renewedToken() }
         return saved.accessToken
     }
 
@@ -530,7 +559,7 @@ final class BackendAuthStore {
         do {
             let value = try await operation(token)
             guard generation == epoch, credentials?.accessToken == token,
-                  credentials?.requiresRenewal != true, credentials?.refreshPending != true else { throw CancellationError() }
+                  credentials?.requiresRenewal != true else { throw CancellationError() }
             return (value, token)
         } catch let error as BackendError where error.isUnauthorized {
             guard generation == epoch else { throw CancellationError() }
@@ -539,7 +568,7 @@ final class BackendAuthStore {
             do {
                 let value = try await operation(replacement)
                 guard generation == epoch, credentials?.accessToken == replacement,
-                      credentials?.requiresRenewal != true, credentials?.refreshPending != true else { throw CancellationError() }
+                      credentials?.requiresRenewal != true else { throw CancellationError() }
                 return (value, replacement)
             } catch let retry as BackendError where retry.isUnauthorized {
                 if generation == epoch, credentials?.accessToken == replacement { requireRenewal() }
@@ -550,17 +579,22 @@ final class BackendAuthStore {
 
     private func handleReadFailure(_ error: Error, epoch: UInt64) {
         guard generation == epoch, !(error is CancellationError) else { return }
-        if let backend = error as? BackendError, backend.isAccountDisabled || backend.isUnauthorized {
+        if let backend = error as? BackendError, backend.isAccountDisabled {
             requireRenewal()
+        } else if let backend = error as? BackendError, backend.isUnauthorized {
+            // 单次 401 先自动续期重试，不直接判定账号失效。
+            authStatus = .offline
+            scheduleAuthRetry()
         } else if !requiresReauthentication {
             authStatus = .offline
+            scheduleAuthRetry()
         }
-        if !isSignedIn { phase = .signedOut }
+        if credentials != nil { phase = .signedIn }
         errorText = userMessage(error)
     }
 
     private func markOnline() {
-        guard credentials?.requiresRenewal != true, credentials?.refreshPending != true else { return }
+        guard credentials?.requiresRenewal != true else { return }
         authStatus = .online
         errorText = nil
         scheduleRenewal()

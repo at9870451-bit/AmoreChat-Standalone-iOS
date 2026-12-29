@@ -404,12 +404,34 @@ private struct MessageRow: View, Equatable {
                 if MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
                     MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
                 }
+                // 形态生成开始定死：语音形态从头到尾只显示语音（生成中占位），
+                // 文本形态只显示文本，不中途互转。旧存档 nil 按有无语音判断。
+                let voiceForm = !isUser && draft == nil && message.status != .failed
+                    && (message.voiceReplyPlanned == true
+                        || (message.voiceReplyPlanned == nil && message.voice != nil))
                 if let voice = message.voice {
                     VoiceBubbleView(messageID: message.id, clip: voice, isUser: isUser,
                                     fallbackText: message.content,
                                     onTranscript: onVoiceTranscript)
+                } else if voiceForm {
+                    HStack(spacing: 10) {
+                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 15, weight: .semibold))
+                        HStack(spacing: 3) {
+                            ForEach(0..<12, id: \.self) { i in
+                                Capsule().frame(width: 3, height: [8,14,20,14,8,12,18,10][i % 8]).opacity(0.45)
+                            }
+                        }
+                        Text(message.status == .streaming ? "正在说话…" : "语音生成中…")
+                            .font(.system(size: 14)).foregroundStyle(ChatTheme.muted)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(ChatTheme.text)
+                    .padding(.horizontal, 14)
+                    .frame(width: 220, height: 44, alignment: .leading)
+                    .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityIdentifier("message.voice.pending")
                 }
-                if message.voice == nil && !message.content.isEmpty {
+                if message.voice == nil && !voiceForm && !message.content.isEmpty {
                     let shownContent = draft != nil
                         ? MiniAppExtractor.visibleChatText(message.content) : message.content
                     Group {
@@ -459,10 +481,10 @@ private struct MessageRow: View, Equatable {
                 }
                 // Empty failed replies already have their real error/recovery row.
                 // Do not reserve a second 44-point toolbar containing only a Spacer.
-                if !isUser && (!message.content.isEmpty ||
+                if !isUser && ((!message.content.isEmpty && message.voiceReplyPlanned != true) ||
                     (canRegenerate && message.status == .complete)) {
                     HStack(spacing: 19) {
-                        if !message.content.isEmpty {
+                        if !message.content.isEmpty && message.voiceReplyPlanned != true {
                             Menu {
                                 Button("复制全文", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
                                 Button("选择文本", systemImage: "selection.pin.in.out") {
@@ -472,7 +494,7 @@ private struct MessageRow: View, Equatable {
                             .accessibilityLabel("复制或选择消息文本")
                             .accessibilityIdentifier("message.copyMenu")
                         }
-                        if message.status == .complete && !message.content.isEmpty {
+                        if message.status == .complete && !message.content.isEmpty && message.voiceReplyPlanned != true {
                             feedbackButton(1, "赞同", "hand.thumbsup")
                             feedbackButton(-1, "不赞同", "hand.thumbsdown")
                             Button { onReadAloud(message.content) } label: {
@@ -800,10 +822,9 @@ private struct VoiceBubbleView: View {
                 Capsule()
                     .frame(width: 3, height: [8,14,20,14,8,12,18,10][i % 8])
                     .opacity(lit || (isThis && player.isPlaying) ? 1 : 0.45)
-                    .scaleEffect(y: isThis && player.isPlaying && !reduceMotion ? 1.15 : 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25)
-                        .repeatForever(autoreverses: true).delay(Double(i) * 0.08),
-                               value: isThis && player.isPlaying)
+                    .scaleEffect(y: lit && !reduceMotion ? 1.15 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18),
+                               value: lit)
             }
         }
     }

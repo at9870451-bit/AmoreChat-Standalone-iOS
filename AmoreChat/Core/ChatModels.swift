@@ -126,17 +126,21 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     var versionIndex: Int? = nil
     /// 语音条（用户录音或 AI TTS）；nil 为普通文字消息，旧存档不受影响。
     var voice: VoiceClip? = nil
+    /// AI 回复形态在生成开始时定死：true=整条语音，false=整条文本，nil=旧存档。
+    /// 生成中途改设置不影响本条，避免文本流到一半突然变语音（或反之）。
+    var voiceReplyPlanned: Bool? = nil
 
     init(id: UUID = UUID(), role: ChatRole, content: String,
          reasoning: String? = nil, thinkingRequested: Bool? = nil,
          attachments: [ChatAttachment] = [],
          createdAt: Date = .now, status: MessageStatus = .complete,
-         voice: VoiceClip? = nil) {
+         voice: VoiceClip? = nil, voiceReplyPlanned: Bool? = nil) {
         self.id = id; self.role = role; self.content = content
         self.reasoning = reasoning; self.thinkingRequested = thinkingRequested
         self.attachments = attachments
         self.createdAt = createdAt; self.status = status
         self.voice = voice
+        self.voiceReplyPlanned = voiceReplyPlanned
     }
 
     var versionCount: Int { max(versions?.count ?? 1, 1) }

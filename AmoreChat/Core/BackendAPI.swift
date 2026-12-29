@@ -130,6 +130,21 @@ enum BackendConfig {
         return selectedOrigin
     }
 
+    /// 线路故障切换：当前域名网络失败/5xx/网关拦截时切到下一个候选域名并记住，
+    /// 后续请求直接走新线路，不必等重启重新探测。返回新域名，无可切时 nil。
+    @discardableResult
+    static func rotateOrigin() -> URL? {
+        originLock.lock(); defer { originLock.unlock() }
+        let candidates = candidateBaseURLs
+        guard candidates.count > 1,
+              let index = candidates.firstIndex(where: { $0.host?.lowercased() == selectedOrigin.host?.lowercased() })
+        else { return nil }
+        let next = candidates[(index + 1) % candidates.count]
+        selectedOrigin = next
+        didResolveOrigin = true
+        return next
+    }
+
     static func prepareOrigin() async {
         let selected = await BackendOriginResolver.shared.resolve(candidates: candidateBaseURLs)
         commitOrigin(selected)
@@ -579,6 +594,31 @@ actor BackendClient {
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String,
                                                   body: B?, token: String?, as type: T.Type) async throws -> T {
+        // 线路切换：只读请求与登录/续期在网络失败、网关拦截、5xx 时自动换域名重试
+        // （最多试遍候选域名）；注册/下单等不可重放的写操作不重试。
+        let retryable = method == "GET" || path == "/api/v1/auth/refresh" || path == "/api/v1/auth/login"
+        let attempts = (retryable && resolvesOrigin) ? min(3, BackendConfig.candidateBaseURLs.count) : 1
+        var lastError: Error = BackendError.network
+        for attempt in 0..<max(1, attempts) {
+            do {
+                return try await sendOnce(path, method: method, body: body, token: token, as: type)
+            } catch let error as BackendError {
+                lastError = error
+                let lineFailure: Bool
+                switch error {
+                case .network, .gatewayChallenge: lineFailure = true
+                case .http(let status, _, _): lineFailure = status >= 500
+                default: lineFailure = false
+                }
+                guard lineFailure, attempt + 1 < attempts, BackendConfig.rotateOrigin() != nil else { throw error }
+                try await Task.sleep(for: .milliseconds(300 * (attempt + 1)))
+            }
+        }
+        throw lastError
+    }
+
+    private func sendOnce<T: Decodable, B: Encodable>(_ path: String, method: String,
+                                                  body: B?, token: String?, as type: T.Type) async throws -> T {
         if resolvesOrigin { await BackendConfig.prepareOrigin() }
         let url = BackendConfig.apiURL(path)
         guard Self.sameOrigin(url, BackendConfig.baseURL), url.scheme == BackendConfig.baseURL.scheme else {
@@ -697,7 +737,7 @@ enum BackendTokenKeychain {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service, kSecAttrAccount as String: name]
         let attributes: [String: Any] = [kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)

@@ -121,8 +121,12 @@ enum VoiceMessageStore {
 
     func toggle(messageID: UUID, clip: VoiceClip) throws {
         if playingID == messageID, let player {
-            if player.isPlaying { player.pause(); isPlaying = false }
-            else { player.play(); isPlaying = true }
+            if player.isPlaying {
+                player.pause(); isPlaying = false
+                timer?.invalidate(); timer = nil
+            } else if player.play() {
+                isPlaying = true; startProgressTimer()
+            }
             return
         }
         stop()
@@ -143,9 +147,19 @@ enum VoiceMessageStore {
         playingID = messageID
         isPlaying = true
         progress = 0
+        startProgressTimer()
+    }
+
+    private func startProgressTimer() {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let p = self.player, p.duration > 0 else { return }
+                if !p.isPlaying {
+                    // 播完/被系统打断：立即复位，波纹回归静态。
+                    if p.currentTime >= p.duration - 0.05 { self.stop() }
+                    return
+                }
                 self.progress = min(1, p.currentTime / p.duration)
             }
         }
@@ -158,7 +172,15 @@ enum VoiceMessageStore {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.stop() }
+        Task { @MainActor in
+            if self.player === player { self.stop() }
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor in
+            if self.player === player { self.stop() }
+        }
     }
 }
 

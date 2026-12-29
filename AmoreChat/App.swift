@@ -484,7 +484,7 @@ struct RootView: View {
         }
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
-            if let reply { handleCompletedReply(reply) }
+            if let reply { handleCompletedReply(reply, voicePlanned: controller.completedReplyVoicePlanned) }
         }
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
@@ -567,7 +567,7 @@ struct RootView: View {
     }
 
     /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
-    private func handleCompletedReply(_ reply: String) {
+    private func handleCompletedReply(_ reply: String, voicePlanned: Bool?) {
         // 通知模式：回复完成发本地通知 + 灵动岛（后台也发）。
         let personaName = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
         AmoreNotifications.shared.notify(title: "\(personaName) 回复了你",
@@ -597,19 +597,20 @@ struct RootView: View {
                 }
             }
         }
-        guard !settingsOpen, !modelSettingsOpen,
-              !speech.isStarting, !speech.isRecording, !speech.isFinishing else { return }
         let persona = ContextLibraryStore.shared.library.selectedPersona
+        // 形态只认生成开始时的快照：中途改开关不影响本条。
+        // 代码/小手机/图片内容必须以文本呈现，不转语音。
+        let richContent = reply.contains("```") || reply.contains("~~~") || reply.contains("![")
+        let useVoice = voicePlanned == true && !richContent
+        if voicePlanned == true && richContent { controller.markLatestReplyAsText() }
         var spokeProactively = false
+        if useVoice {
+            spokeProactively = true
+            speakWithPersonaVoice(reply, persona: persona ?? PersonaProfile(name: personaName),
+                                  fallbackToLocal: false)
+        }
         if let persona {
-            let voiceCount = nextProactiveCount(personaID: persona.id, kind: "voice")
             let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
-            // 用户发文字也回语音条：默认每条都回，不看主动语音频率；设置关了才不回。
-            _ = voiceCount
-            if voiceReplyEnabled {
-                spokeProactively = true
-                speakWithPersonaVoice(reply, persona: persona, fallbackToLocal: !readerMuted)
-            }
             if persona.proactiveImageEnabled,
                persona.imageFrequency.shouldTrigger(replyCount: imageCount),
                !reply.contains("![") {
@@ -625,13 +626,9 @@ struct RootView: View {
                 }
             }
         }
-        if voiceReplyEnabled, persona == nil {
-            // 无人设也回语音条：用后端默认音色合成。
-            spokeProactively = true
-            speakWithPersonaVoice(reply, persona: PersonaProfile(name: personaName),
-                                  fallbackToLocal: !readerMuted)
-        }
-        if !spokeProactively, !readerMuted {
+        // 文本形态只朗读（若未静音），绝不挂语音条；语音形态不走本地朗读。
+        if !spokeProactively, !readerMuted, !settingsOpen, !modelSettingsOpen,
+           !speech.isStarting, !speech.isRecording, !speech.isFinishing {
             reader.read(reply, voiceID: readerVoiceID)
         }
     }
@@ -645,7 +642,7 @@ struct RootView: View {
 
     /// 按人设音色 TTS 播放；失败中文提示并可降级本地朗读，不崩溃。
     private func speakWithPersonaVoice(_ text: String, persona: PersonaProfile,
-                                       fallbackToLocal: Bool) {
+                                       fallbackToLocal: Bool, attachToReply: Bool = true) {
         let token = backend.currentAccessToken
         Task { @MainActor in
             do {
@@ -656,11 +653,20 @@ struct RootView: View {
                 let fileName = try VoiceMessageStore.save(data: data)
                 let duration = VoiceMessageStore.duration(
                     of: VoiceMessageStore.directory.appendingPathComponent(fileName))
-                controller.attachVoiceToLatestReply(
+                if !attachToReply {
+                    // 手动朗读文本消息：只播放，不把文本消息改成语音条。
+                    try VoicePlayer.shared.play(data: data)
+                } else if let messageID = controller.attachVoiceToLatestReply(
                     clip: VoiceClip(fileName: fileName, duration: max(1, duration),
-                                    transcript: text))
-                try VoicePlayer.shared.play(data: data)
+                                    transcript: text)) {
+                    // 自动播放走气泡播放器，波纹与播放状态同步、播完复位。
+                    try VoiceClipPlayer.shared.toggle(
+                        messageID: messageID,
+                        clip: VoiceClip(fileName: fileName, duration: max(1, duration),
+                                        transcript: text))
+                }
             } catch {
+                if attachToReply { controller.markLatestReplyAsText() }
                 extrasNotice = error.localizedDescription
                 if fallbackToLocal { reader.read(text, voiceID: readerVoiceID) }
             }
@@ -741,7 +747,7 @@ struct RootView: View {
                             else if reader.isSpeaking { reader.stop() }
                             else if let persona = ContextLibraryStore.shared.library.selectedPersona,
                                     persona.voiceId?.isEmpty == false {
-                                speakWithPersonaVoice(text, persona: persona, fallbackToLocal: true)
+                                speakWithPersonaVoice(text, persona: persona, fallbackToLocal: true, attachToReply: false)
                             } else { reader.read(text, voiceID: readerVoiceID) }
                         }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
                                        forceBottomSignal: forceBottomSignal, jump: historyJump,
