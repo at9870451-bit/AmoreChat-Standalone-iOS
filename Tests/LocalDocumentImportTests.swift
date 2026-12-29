@@ -137,3 +137,15 @@ final class LocalDocumentImportTests: XCTestCase {
         Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
     }
 }
+
+final class AmoreExportRoundTripTests: XCTestCase {
+    func testOwnExportJSONImportsBack() throws {
+        let session = ChatSession(title: "往返", messages: [ChatMessage(role: .user, content: "你好")])
+        let data = try JSONEncoder().encode([session])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).json")
+        try data.write(to: url); defer { try? FileManager.default.removeItem(at: url) }
+        let result = try LocalDocumentImport.loadHistory(url)
+        XCTAssertEqual(result.sessions.first?.id, session.id)
+        XCTAssertEqual(result.messageCount, 1)
+    }
+}

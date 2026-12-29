@@ -726,20 +726,21 @@ private struct VoiceBubbleView: View {
     var onTranscript: (String) -> Void = { _ in }
     @State private var player = VoiceClipPlayer.shared
     @State private var transcript: String?
+    @State private var showTranscript = false
     @State private var transcribing = false
     @State private var errorText: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isThis: Bool { player.playingID == messageID }
     private var shownTranscript: String? {
+        guard showTranscript else { return nil }
         if let transcript, !transcript.isEmpty { return transcript }
         if let done = clip.transcript, !done.isEmpty { return done }
-        // AI 语音条的文字就是回复内容，直接显示在下方。
-        if !isUser, !fallbackText.isEmpty { return fallbackText }
+        if !fallbackText.isEmpty { return fallbackText }
         return nil
     }
     private var bubbleWidth: CGFloat {
-        min(240, 110 + CGFloat(clip.duration) * 8)
+        min(260, max(110, 90 + CGFloat(clip.duration) * 6 + CGFloat((clip.transcript ?? fallbackText).count) * 1.2))
     }
 
     var body: some View {
@@ -776,20 +777,9 @@ private struct VoiceBubbleView: View {
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .frame(maxWidth: 300, alignment: isUser ? .trailing : .leading)
                     .textSelection(.enabled)
-            } else {
-                Button { transcribe() } label: {
-                    HStack(spacing: 5) {
-                        if transcribing { ProgressView().controlSize(.small) }
-                        Text(transcribing ? "转文字中…" : "转文字")
-                            .font(.system(size: 13, weight: .medium))
-                    }
+            } else if transcribing {
+                HStack(spacing: 5) { ProgressView().controlSize(.small); Text("转文字中…").font(.system(size: 13)) }
                     .foregroundStyle(ChatTheme.muted)
-                    .padding(.horizontal, 10).frame(minHeight: 30)
-                    .background(ChatTheme.surface.opacity(0.7), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(transcribing)
-                .accessibilityIdentifier("message.voice.transcribe")
             }
             if let errorText {
                 Text(errorText)
@@ -800,14 +790,15 @@ private struct VoiceBubbleView: View {
         }
     }
 
+    private var barCount: Int { max(5, min(28, Int(bubbleWidth / 9))) }
     private var waveform: some View {
         HStack(spacing: 3) {
             Image(systemName: isThis && player.isPlaying ? "pause.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 15, weight: .semibold))
-            ForEach(0..<5, id: \.self) { i in
-                let lit = isThis && player.progress * 5 > Double(i)
+            ForEach(0..<barCount, id: \.self) { i in
+                let lit = isThis && player.isPlaying && player.progress * Double(barCount) > Double(i)
                 Capsule()
-                    .frame(width: 3, height: [8, 14, 20, 14, 8][i])
+                    .frame(width: 3, height: [8,14,20,14,8,12,18,10][i % 8])
                     .opacity(lit || (isThis && player.isPlaying) ? 1 : 0.45)
                     .scaleEffect(y: isThis && player.isPlaying && !reduceMotion ? 1.15 : 1)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25)
@@ -824,6 +815,7 @@ private struct VoiceBubbleView: View {
     }
 
     private func transcribe() {
+        showTranscript = true
         guard !transcribing else { return }
         transcribing = true
         errorText = nil

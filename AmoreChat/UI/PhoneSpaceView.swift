@@ -1111,7 +1111,7 @@ private struct DesktopPixelWidget: View {
             .buttonStyle(.plain)
             .accessibilityLabel("像素小人，连点三下戳一戳")
             .accessibilityIdentifier("phone.desktop.pixelWidget")
-            Text(bubbleText ?? "连戳我三下")
+            Text(bubbleText ?? "戳戳我")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                 .lineLimit(1)
@@ -1137,7 +1137,7 @@ private struct DesktopPixelWidget: View {
         tapTimes = []
         cooldownUntil = now.addingTimeInterval(8)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        showBubble("戳三下干嘛")
+        showBubble(PixelPokeLines.bubble())
         controller.sendPixelPoke()
     }
 

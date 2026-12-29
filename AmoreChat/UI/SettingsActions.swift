@@ -46,7 +46,7 @@ struct DataManagementPage: View {
                 }
                 .disabled(controller.isGenerating || controller.isImporting)
                 .accessibilityIdentifier("history.import.open")
-                Text("选择 DeepSeek ZIP 或 Markdown 聊天记录，在预览中确认后保存到本机。也可以登录 DeepSeek 官网获取 ZIP。")
+                Text("选择本 App 导出的 JSON、DeepSeek ZIP 或 Markdown 聊天记录，在预览中确认后保存到本机。也可以登录 DeepSeek 官网获取 ZIP。")
                     .font(.footnote).foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
             }
             .amorePinkSecondaryRow()

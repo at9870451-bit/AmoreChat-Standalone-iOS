@@ -4,6 +4,7 @@ import Foundation
 extension LocalDocumentImport {
     /// The picker and both Imports folder entry points use the same preview and commit flow.
     static func loadHistory(_ source: URL) throws -> DeepSeekImportResult {
+        if source.pathExtension.lowercased() == "json" { return try AmoreExportImport.load(source) }
         if MarkdownHistoryImport.accepts(source) { return try MarkdownHistoryImport.load(source) }
         return try loadDeepSeek(source)
     }
@@ -176,5 +177,22 @@ enum MarkdownHistoryImport {
             if bold, inline.first == ":" || inline.first == "：" { inline = inline.dropFirst().drop(while: \.isWhitespace) }
             return (role, inline)
         }
+    }
+}
+
+/// 本 App 导出 JSON 往返导入：[ChatSession] 或 {sessions:[ChatSession]}。
+enum AmoreExportImport {
+    private struct Wrapper: Decodable { let sessions: [ChatSession] }
+    static func load(_ source: URL) throws -> DeepSeekImportResult {
+        let data = try Data(contentsOf: source)
+        let decoder = JSONDecoder()
+        let sessions: [ChatSession]
+        if let list = try? decoder.decode([ChatSession].self, from: data) { sessions = list }
+        else if let wrap = try? decoder.decode(Wrapper.self, from: data) { sessions = wrap.sessions }
+        else { throw DeepSeekImportError.invalidData("不是本 App 导出的聊天 JSON。") }
+        guard !sessions.isEmpty else { throw DeepSeekImportError.invalidData("导出文件中没有会话。") }
+        return DeepSeekImportResult(sessions: sessions, sourceSessionCount: sessions.count,
+            messageCount: sessions.reduce(0){$0+$1.messages.count}, branchCount: 0,
+            warnings: ["本 App 导出格式，附件仅路径不含文件本身。"])
     }
 }

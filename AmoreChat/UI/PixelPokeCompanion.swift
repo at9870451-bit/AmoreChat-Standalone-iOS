@@ -81,7 +81,7 @@ struct PixelPokeCompanion: View {
         tapTimes = []
         cooldownUntil = now.addingTimeInterval(8)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        showBubble(["戳三下干嘛", "嗯？"].randomElement() ?? "嗯？", exclaim: true)
+        showBubble(PixelPokeLines.bubble(), exclaim: true)
         controller.sendPixelPoke()
     }
 

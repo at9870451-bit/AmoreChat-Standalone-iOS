@@ -17,7 +17,7 @@ struct DeepSeekImportView: View {
         ScrollView {
         VStack(spacing: 16) {
             Text("导入聊天记录").font(.title3.bold())
-            Text("可选择 DeepSeek 官方 ZIP 或 UTF-8 的 .md / .markdown 文件。一个 Markdown 文件导入为一个会话；使用“## 用户”和“## 助手”等标记可区分发言，未标记时全文作为一条用户消息。所有文件先在本机预览，确认前不会保存或发送消息。")
+            Text("可选择本 App 导出的 JSON、DeepSeek 官方 ZIP 或 UTF-8 的 .md / .markdown 文件。一个 Markdown 文件导入为一个会话；使用“## 用户”和“## 助手”等标记可区分发言，未标记时全文作为一条用户消息。所有文件先在本机预览，确认前不会保存或发送消息。")
                 .font(.footnote).foregroundStyle(.secondary)
             Text("官方 ZIP 会校验文件头和 CRC；保留正文、思考和随包附件，工具片段与原始状态以本机元信息保存。缺少原件会提醒，不远程下载。请自行保留源文件备份。")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -55,7 +55,7 @@ struct DeepSeekImportView: View {
                 .accessibilityIdentifier("history.import.web")
             Text("在官方网页交互登录后获取官方 ZIP；仅本次临时会话，仍需校验与确认。若官网限制直接下载，请使用原始 ZIP 手动导入。")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("选择 ZIP 或 Markdown") { showingPicker = true }
+            Button("选择 ZIP、Markdown 或本 App 导出的 JSON") { showingPicker = true }
                 .buttonStyle(.bordered)
                 .disabled(isBusy)
                 .accessibilityIdentifier("history.import.pick")

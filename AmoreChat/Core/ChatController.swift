@@ -642,15 +642,21 @@ import CryptoKit
     /// 草稿与附件不动。生成中/导入中直接忽略（连点冷却在挂件侧）。
     func sendPixelPoke() {
         guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
-        let notice = ChatMessage(
-            role: .system,
-            content: "小人互动：对方刚才连续戳了你趴在输入栏上的像素小人（3下）")
-        let trigger = "（小人互动：对方刚才连续戳了你趴在输入栏上的像素小人，一共戳了3下）"
-            + "请以你的人设口吻只回一句话，简短俏皮地回应被戳了三下，不要解释、不要提系统提示。"
-        // 先算选项：上下文扫描不带刚插入的系统小条。
+        // 累计戳次：越戳越熟，文案/触发词都带上。
+        let total = UserDefaults.standard.integer(forKey: "pixelPokeTotal") + 1
+        UserDefaults.standard.set(total, forKey: "pixelPokeTotal")
+        lastPokeTotal = total
+        let notice = ChatMessage(role: .system, content: PixelPokeLines.notice())
+        let avoid = sessions.first(where: { $0.id == currentID })?.messages
+            .filter { $0.role == .assistant && $0.content.count <= 24 }
+            .map(\.content) ?? []
+        let trigger = PixelPokeLines.trigger(personaText: currentMarketPrompt,
+                                             total: total, avoid: avoid)
+        // 先算选项：上下文扫描不带刚插入的系统小条。限长防长篇。
         let options = ChatOptions(deepThinking: false, webSearch: false,
                                   marketPrompt: currentMarketPrompt,
-                                  contextPrompt: currentContextPrompt(query: trigger))
+                                  contextPrompt: currentContextPrompt(query: trigger),
+                                  maxTokens: 80)
         if currentID == nil {
             let session = ChatSession()
             sessions.insert(session, at: 0)
@@ -677,7 +683,7 @@ import CryptoKit
         } else {
             session.messages.append(contentsOf: [
                 notice,
-                ChatMessage(role: .assistant, content: Self.pixelPokeFallbackText()),
+                ChatMessage(role: .assistant, content: pixelPokeFallbackText()),
             ])
             session.updatedAt = .now
             sessions[index] = session
@@ -688,12 +694,11 @@ import CryptoKit
         }
     }
 
-    static func pixelPokeFallbackText() -> String {
-        ["戳三下干嘛…好啦好啦，我在呢。",
-         "嗯？戳我三下，是想我了吗。",
-         "哎呀，被你戳醒啦，说吧想聊什么。",
-         "三下都戳完了，这下该陪我说话了吧。"].randomElement()
-            ?? "戳三下干嘛…好啦好啦，我在呢。"
+    /// 最近一次戳的累计次数（兜底文案用）。
+    var lastPokeTotal = 1
+
+    func pixelPokeFallbackText() -> String {
+        PixelPokeLines.fallback(personaText: currentMarketPrompt, total: lastPokeTotal)
     }
 
     func send() {
@@ -1138,9 +1143,10 @@ import CryptoKit
                 && failure != .cancelled
                 && (replyBuffer?.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             if pokeFallback { errorText = nil }
+            let pokeFallbackText = pokeFallback ? pixelPokeFallbackText() : ""
             mutateReply(reply.id, in: id) {
                 if pokeFallback {
-                    $0.content = Self.pixelPokeFallbackText()
+                    $0.content = pokeFallbackText
                     $0.status = .complete
                     $0.failureReason = nil
                     $0.injectedSkills = nil
