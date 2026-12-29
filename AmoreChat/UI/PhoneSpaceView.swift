@@ -87,6 +87,8 @@ struct PhoneSpaceView: View {
     @State private var editingTodo: PhoneTodoItem?
     @State private var taConsentAsking = false
     @State private var taConsentLoading = false
+    @State private var consentedPersonaID: UUID?
+    @State private var unlockedPersonaID: UUID?
     @State private var newTodoTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -127,6 +129,13 @@ struct PhoneSpaceView: View {
             Button("好") { notice = nil }
         } message: {
             Text(notice ?? "")
+        }
+        .onChange(of: libraryStore.library.selectedPersonaID) { _, id in
+            // 同意只绑那个人设：切人设立即锁 TA 小手机并关已打开页。
+            if owner == .ta && id != consentedPersonaID {
+                owner = .mine; unlocked = false; unlockedPersonaID = nil
+                consentedPersonaID = nil; destination = nil
+            }
         }
         .alert("打开 \(personaName) 的小手机？", isPresented: $taConsentAsking) {
             Button("向 TA 申请") { requestTAConsent() }
@@ -233,6 +242,8 @@ struct PhoneSpaceView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             owner = item
             unlocked = false
+            unlockedPersonaID = nil
+            consentedPersonaID = nil
             dragOffset = 0
         }
     }
@@ -240,6 +251,7 @@ struct PhoneSpaceView: View {
     /// 真调当前模型，以人设身份判断同意/拒绝（性格+关系），只认明确结论。
     private func requestTAConsent() {
         guard let persona, !taConsentLoading else { return }
+        let askedID = persona.id
         taConsentLoading = true
         Task { @MainActor in
             defer { taConsentLoading = false }
@@ -252,7 +264,13 @@ struct PhoneSpaceView: View {
                     userPrompt: "主人申请打开你的小手机，你同意吗？只输出一行：同意：理由 或 拒绝：理由。",
                     maxTokens: 200)
                 let line = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                // 申请期间切了人设，同意不算数。
+                guard libraryStore.library.selectedPersonaID == askedID else {
+                    notice = "人设已切换，刚才的同意不算数，请重新申请。"
+                    return
+                }
                 if line.hasPrefix("同意") {
+                    consentedPersonaID = askedID
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                         owner = .ta
                         unlocked = false
@@ -377,6 +395,14 @@ struct PhoneSpaceView: View {
 
     private func unlock() {
         guard !unlocked else { return }
+        if owner == .ta {
+            guard let persona, consentedPersonaID == persona.id else {
+                notice = "还没得到 \(personaName) 同意，先申请再打开 TA 的小手机。"
+                taConsentAsking = true
+                return
+            }
+            unlockedPersonaID = persona.id
+        }
         withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
             unlocked = true
             dragOffset = 0
@@ -386,6 +412,7 @@ struct PhoneSpaceView: View {
     private func lock() {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
             unlocked = false
+            unlockedPersonaID = nil
             dragOffset = 0
         }
     }
@@ -2482,8 +2509,11 @@ private struct MiniPhoneWeChatPage: View {
         MiniPhoneChatLine(name: personaName, text: "", time: "")
     }
 
+    private var contactKey: String {
+        libraryStore.library.selectedPersona?.id.uuidString ?? personaName
+    }
     private var messages: [MiniPhoneWeChatMessage] {
-        chatStore.messages(appID: app.id, contact: personaName, seed: "")
+        chatStore.messages(appID: app.id, contact: contactKey, seed: "")
     }
 
     private var moments: [PhoneDiaryEntry] {
@@ -2978,7 +3008,7 @@ private struct MiniPhoneWeChatPage: View {
 
     /// 让当前模型按人设真写一条朋友圈并落盘（不写模板假动态）。
     private func postMoment() {
-        guard !postingMoment else { return }
+        guard !postingMoment, let owner = libraryStore.library.selectedPersona else { return }
         postingMoment = true
         Task { @MainActor in
             defer { postingMoment = false }
@@ -2995,8 +3025,7 @@ private struct MiniPhoneWeChatPage: View {
                 let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { throw AICustomizeError.emptyReply }
                 var library = libraryStore.library
-                guard let personaID = library.selectedPersona?.id,
-                      let index = library.personas.firstIndex(where: { $0.id == personaID })
+                guard let index = library.personas.firstIndex(where: { $0.id == owner.id })
                 else { throw AICustomizeError.emptyReply }
                 var entries = library.personas[index].phoneEntries ?? []
                 entries.insert(PhoneDiaryEntry(kind: "动态", title: "", body: text,
@@ -3096,7 +3125,7 @@ private struct MiniPhoneWeChatPage: View {
             inputBar(contact)
         }
         .onAppear {
-            chatStore.seedIfNeeded(appID: app.id, contact: contact.name, seed: "")
+            chatStore.migrate(appID: app.id, from: contact.name, to: contactKey); chatStore.seedIfNeeded(appID: app.id, contact: contactKey, seed: "")
         }
     }
 
@@ -3169,6 +3198,24 @@ private struct MiniPhoneWeChatPage: View {
                 avatar("我", size: 40)
             } else {
                 avatar(contact.name, size: 40)
+                if let file = message.voiceFileName {
+                    Button {
+                        try? VoiceClipPlayer.shared.toggle(
+                            messageID: message.id,
+                            clip: VoiceClip(fileName: file,
+                                            duration: message.voiceDuration ?? 1,
+                                            transcript: message.text))
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "speaker.wave.2.fill")
+                            Text("\(Int(message.voiceDuration ?? 1))\"")
+                        }
+                        .font(.system(size: 16)).foregroundStyle(wxText)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .background(wxBubbleOther, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                } else {
                 Text(message.text)
                     .font(.system(size: 16))
                     .foregroundStyle(wxText)
@@ -3176,6 +3223,7 @@ private struct MiniPhoneWeChatPage: View {
                     .background(wxBubbleOther,
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 52)
             }
         }
@@ -3189,7 +3237,7 @@ private struct MiniPhoneWeChatPage: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
         draft = ""
-        chatStore.append(appID: app.id, contact: contact.name,
+        chatStore.append(appID: app.id, contact: contactKey,
                          message: MiniPhoneWeChatMessage(fromMe: true, text: text))
         requestReply(contact, userText: text)
     }
@@ -3201,10 +3249,12 @@ private struct MiniPhoneWeChatPage: View {
 
     /// 真调当前模型 + 当前人设系统提示回复；失败中文报错可重试，不用模板充数。
     private func requestReply(_ contact: MiniPhoneChatLine, userText: String) {
+        let owner = libraryStore.library.selectedPersona
+        let key = contactKey
         sending = true
         errorText = nil
         failedText = nil
-        let history = chatStore.messages(appID: app.id, contact: contact.name, seed: "")
+        let history = chatStore.messages(appID: app.id, contact: contactKey, seed: "")
             .suffix(12)
             .map { "\($0.fromMe ? "主人" : contact.name)：\($0.text)" }
             .joined(separator: "\n")
@@ -3222,8 +3272,19 @@ private struct MiniPhoneWeChatPage: View {
                     userPrompt: "以下是微信对话记录：\n\(history)\n\n请以\(contact.name)的身份回复主人最后一句，只输出回复内容。")
                 let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { throw AICustomizeError.emptyReply }
-                chatStore.append(appID: app.id, contact: contact.name,
-                                 message: MiniPhoneWeChatMessage(fromMe: false, text: text))
+                var incoming = MiniPhoneWeChatMessage(fromMe: false, text: text)
+                chatStore.append(appID: app.id, contact: key, message: incoming)
+                // 仿微信回复也走人设语音：合成成功挂语音条，失败保留文字。
+                if ChatController.voiceReplySettingEnabled, let owner {
+                    if let data = try? await BackendExtrasClient.synthesizeSpeech(
+                        text: text, voice: owner.selectedVoice, token: controller.serverAccessToken),
+                       let file = try? VoiceMessageStore.save(data: data) {
+                        incoming.voiceFileName = file
+                        incoming.voiceDuration = max(1, VoiceMessageStore.duration(
+                            of: VoiceMessageStore.directory.appendingPathComponent(file)))
+                        chatStore.update(appID: app.id, contact: key, message: incoming)
+                    }
+                }
             } catch {
                 failedText = userText
                 errorText = "回复失败：\(error.localizedDescription) 你的消息已保存，点「重试发送」再试。"

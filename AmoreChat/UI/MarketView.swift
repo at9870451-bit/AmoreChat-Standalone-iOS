@@ -1600,6 +1600,16 @@ private struct MarketDetailView: View {
                 persona.proactiveImage = library.personas[index].proactiveImage
                 persona.proactiveVoiceFrequency = library.personas[index].proactiveVoiceFrequency
                 persona.proactiveImageFrequency = library.personas[index].proactiveImageFrequency
+                let old = library.personas[index]
+                persona.phoneEntries = old.phoneEntries
+                persona.autonomousMode = old.autonomousMode
+                persona.autonomousIntervalHours = old.autonomousIntervalHours
+                persona.chatAutonomousMode = old.chatAutonomousMode
+                persona.chatAutonomousIntervalMinutes = old.chatAutonomousIntervalMinutes
+                persona.appLockMode = old.appLockMode
+                persona.memoryEnabled = old.memoryEnabled
+                persona.recallPast = old.recallPast
+                persona.memoryCount = old.memoryCount
                 library.personas[index] = persona
             } else {
                 library.personas.append(persona)

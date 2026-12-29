@@ -526,7 +526,8 @@ enum AICustomize {
         // 人设引擎短版核心与主聊天共用同一套；关键记忆条随 injectionText 进入。
         if PersonaEngine.isEnabled { parts.append(PersonaEngine.core) }
         if let injection = library.injectionText(query: query, sessions: sessions,
-                                                 currentSessionID: currentSessionID),
+                                                 currentSessionID: currentSessionID,
+                                                 includeWorldBooks: false),
            !injection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append(injection)
         }
@@ -542,6 +543,8 @@ struct MiniPhoneWeChatMessage: Codable, Identifiable, Equatable, Sendable {
     var fromMe: Bool
     var text: String
     var createdAt = Date.now
+    var voiceFileName: String? = nil
+    var voiceDuration: Double? = nil
 }
 
 /// 假微信每个联系人的对话记录，按「appID|联系人名」存本机。
@@ -593,6 +596,18 @@ final class MiniPhoneWeChatStore {
         conversations[key(appID: appID, contact: contact)] = Array(list.suffix(200))
     }
 
+    /// 旧版按人设名存，迁到人设 ID 键（改名不丢、同名不串）。
+    func migrate(appID: UUID, from old: String, to new: String) {
+        let oldKey = key(appID: appID, contact: old), newKey = key(appID: appID, contact: new)
+        guard oldKey != newKey, conversations[newKey] == nil, let value = conversations[oldKey] else { return }
+        conversations[newKey] = value
+        conversations.removeValue(forKey: oldKey)
+    }
+    func update(appID: UUID, contact: String, message: MiniPhoneWeChatMessage) {
+        let k = key(appID: appID, contact: contact)
+        guard var list = conversations[k], let i = list.firstIndex(where: { $0.id == message.id }) else { return }
+        list[i] = message; conversations[k] = list
+    }
     func lastPreview(appID: UUID, contact: String, fallback: String) -> String {
         conversations[key(appID: appID, contact: contact)]?.last?.text ?? fallback
     }

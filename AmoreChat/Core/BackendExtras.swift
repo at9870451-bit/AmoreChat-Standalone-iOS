@@ -111,8 +111,16 @@ enum ProactiveFrequency: String, Codable, CaseIterable, Identifiable, Sendable {
 
 enum BackendExtrasError: LocalizedError {
     case unavailable(String)
+    case http(Int)
     var errorDescription: String? {
-        switch self { case .unavailable(let message): message }
+        switch self {
+        case .unavailable(let message): message
+        case .http(let status): "接口暂未上线或不可用（HTTP \(status)）。"
+        }
+    }
+    var isNotImplemented: Bool {
+        if case .http(let s) = self { return [404, 405, 501].contains(s) }
+        return false
     }
 }
 
@@ -164,7 +172,12 @@ enum BackendExtrasClient {
                     return audio
                 }
                 lastError = BackendExtrasError.unavailable("语音接口返回了无法识别的内容。")
-            } catch { lastError = error }
+                lastError = error
+            } catch {
+                // 只有接口不存在才试备用路径；网络/5xx 不重发防重复计费。
+                if let e = error as? BackendExtrasError, !e.isNotImplemented { throw e }
+                lastError = error
+            }
         }
         throw BackendExtrasError.unavailable(
             "语音合成暂不可用（接口未上线或当前模型不支持音色）：\(lastError?.localizedDescription ?? "请稍后重试")")
@@ -176,9 +189,14 @@ enum BackendExtrasClient {
         let clean = String(prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
         guard !clean.isEmpty else { throw BackendExtrasError.unavailable("没有可生成图片的描述。") }
         for path in ["/api/v1/images/generations", "/api/v1/images"] {
-            guard let json = try? await requestJSON(path: path, method: "POST",
-                                                    body: ["prompt": clean], token: token,
-                                                    timeout: 90) else { continue }
+            let json: Any
+            do {
+                json = try await requestJSON(path: path, method: "POST",
+                                             body: ["prompt": clean], token: token, timeout: 90)
+            } catch {
+                if let e = error as? BackendExtrasError, e.isNotImplemented { continue }
+                throw error
+            }
             if let url = imageURL(fromJSON: json) { return url }
             if let base64 = imageBase64(fromJSON: json),
                let data = Data(base64Encoded: base64), !data.isEmpty {
@@ -332,7 +350,18 @@ enum BackendExtrasClient {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         request = await BackendCDNVerification.shared.apply(to: request)
-        return try await perform(request, expectedHost: url.host)
+        do {
+            return try await perform(request, expectedHost: url.host)
+        } catch {
+            // 只读 GET 换线重试一次；POST 不重发防重复计费。
+            guard method == "GET", let next = BackendConfig.rotateOrigin(),
+                  var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw error }
+            components.scheme = next.scheme; components.host = next.host; components.port = next.port
+            guard let swapped = components.url else { throw error }
+            var retry = request; retry.url = swapped
+            retry = await BackendCDNVerification.shared.apply(to: retry)
+            return try await perform(retry, expectedHost: swapped.host)
+        }
     }
 
     private static func download(_ url: URL) async throws -> (Data, String) {
@@ -361,7 +390,7 @@ enum BackendExtrasClient {
             throw BackendExtrasError.unavailable("服务器返回了无法识别的内容。")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw BackendExtrasError.unavailable("接口暂未上线或不可用（HTTP \(http.statusCode)）。")
+            throw BackendExtrasError.http(http.statusCode)
         }
         guard data.count <= 32 * 1024 * 1024 else {
             throw BackendExtrasError.unavailable("服务器响应过大，已停止处理。")

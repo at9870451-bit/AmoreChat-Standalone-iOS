@@ -6,6 +6,8 @@ import WebKit
 struct MemoryGraphView: View {
     let personaName: String
     let sessions: [ChatSession]
+    var personaID: UUID? = nil
+    var memoryEnabled = false
     @State private var shareURL: URL?
     @State private var graph = MemoryGraph()
     @State private var html = ""
@@ -17,7 +19,7 @@ struct MemoryGraphView: View {
                 ProgressView("正在织记忆网…")
             } else if graph.isEmpty {
                 ContentUnavailableView("记忆网还空着", systemImage: "point.3.connected.trianglepath.dotted",
-                                       description: Text("多聊几句，承诺、喜好、称呼这些会被记成节点织进网里。"))
+                                       description: Text(memoryEnabled ? "多聊几句，承诺、喜好、称呼这些会被记成节点织进网里。" : "该人设未开启长期记忆，记忆网不读取任何会话。"))
             } else {
                 MemoryGraphWebView(html: html)
                     .ignoresSafeArea(edges: .bottom)
@@ -36,9 +38,12 @@ struct MemoryGraphView: View {
         }
         .task {
             // 只建一次图；写临时 HTML 供分享，用户主动点分享才发出去。
-            graph = MemoryGraphBuilder.build(
-                personaName: personaName, sessions: sessions,
-                ledger: PersonaEngine.refreshLedger(sessions: sessions))
+            if memoryEnabled, let personaID {
+                let own = sessions.filter { $0.personaID == personaID }
+                graph = MemoryGraphBuilder.build(
+                    personaName: personaName, sessions: own,
+                    ledger: PersonaEngine.refreshLedger(sessions: own, personaID: personaID))
+            } else { graph = MemoryGraph() }
             html = MemoryGraphBuilder.html(
                 graph: graph, title: personaName.isEmpty ? "TA" : personaName)
             loaded = true

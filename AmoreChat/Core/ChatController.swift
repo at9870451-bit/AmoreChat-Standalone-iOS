@@ -10,7 +10,7 @@ import CryptoKit
             guard !restoringComposer else { return }
             localEditRevision &+= 1
             if currentID == nil, !draft.isEmpty {
-                let session = ChatSession(draft: draft)
+                let session = ChatSession(draft: draft, personaID: ContextLibraryStore.shared.library.selectedPersonaID)
                 sessions.insert(session, at: 0)
                 currentID = session.id
                 persist(debounceMilliseconds: 900)
@@ -28,7 +28,7 @@ import CryptoKit
             guard !restoringComposer else { return }
             localEditRevision &+= 1
             if currentID == nil, !attachments.isEmpty {
-                let session = ChatSession(draftAttachments: attachments)
+                let session = ChatSession(draftAttachments: attachments, personaID: ContextLibraryStore.shared.library.selectedPersonaID)
                 sessions.insert(session, at: 0)
                 currentID = session.id
                 persist(debounceMilliseconds: 900)
@@ -56,16 +56,34 @@ import CryptoKit
     /// Busy/readiness only; row views already own a stable message and need no history search.
     var messageActionsAvailable: Bool { canStartMessageAction }
     private var canStartMessageAction: Bool {
-        backendReady && !isGenerating && !isLoading && !isImporting && !isAttachingFile
+        backendReady && !isGenerating && structuredInFlight == 0 && !isLoading && !isImporting && !isAttachingFile
     }
     private(set) var completedReplyText: String?
+    /// 本条主聊天回复是否以独立行 [[锁手机]] 决定锁（标记已从正文剥离）。
+    private(set) var completedReplyLockDecided = false
     /// 与 completedReplyText 同一条回复的形态快照（生成开始时定死）。
     private(set) var completedReplyVoicePlanned: Bool?
     /// 与 completedReplyText 同一条回复的 id，TTS 按 id 挂载/标记，换会话不串条。
     private(set) var completedReplyMessageID: UUID?
-    /// AI 语音开关当前值（默认开）；只在新回复创建时读一次作形态快照。
+    private(set) var completedReplyPersona: PersonaProfile?
+    private(set) var completedReplySessionID: UUID?
+    private(set) var completedReplyIsAutonomous = false
+    /// 结构化请求在途数：与主聊天互斥，防自主/查手机/假微信与主聊天并发双调双计费。
+    private(set) var structuredInFlight = 0
+    private var accountGeneration = 0
+    /// AI 语音输出是否允许：全局开关（默认开）与当前人设「主动语音」都开才回语音条；
+    /// 人设里关了主动语音，该人设只回文字（此前只看全局开关，人设关了仍输出语音）。
+    /// 未选人设时只看全局开关。只在新回复创建时读一次作形态快照。
     static var voiceReplySettingEnabled: Bool {
-        UserDefaults.standard.object(forKey: "amore.voiceReply.enabled") as? Bool ?? true
+        let global = UserDefaults.standard.object(forKey: "amore.voiceReply.enabled") as? Bool ?? true
+        guard let persona = ContextLibraryStore.shared.library.selectedPersona else { return global }
+        guard persona.proactiveVoiceEnabled else { return false }
+        // 频率真生效：全局开+每条=每条；其余按人设频率计数触发（全局关也可按频率）。
+        if global && persona.voiceFrequency == .always { return true }
+        let key = "amore.proactive.count.\(persona.id.uuidString).voice"
+        let next = UserDefaults.standard.integer(forKey: key) + 1
+        UserDefaults.standard.set(next, forKey: key)
+        return persona.voiceFrequency.shouldTrigger(replyCount: next)
     }
     private(set) var isImporting = false
     private(set) var isAttachingFile = false
@@ -293,6 +311,7 @@ import CryptoKit
         let next = authorization?.identity
         guard previous != next else { return }
         cancelContextSummary()
+        accountGeneration &+= 1
         summarySourceRevision &+= 1
         serverChatAuthorization = authorization
         serverAccessToken = nil
@@ -309,6 +328,7 @@ import CryptoKit
     func setServerAccessToken(_ token: String?) {
         guard serverAccessToken != token else { return }
         cancelContextSummary()
+        accountGeneration &+= 1
         summarySourceRevision &+= 1
         // A logout/account/token transition must invalidate both summary and answer
         // immediately, even if the old backend ignores cooperative cancellation.
@@ -410,7 +430,7 @@ import CryptoKit
         cancelContextSummary()
         syncComposer()
         localEditRevision &+= 1
-        let session = ChatSession(title: title, marketPrompt: marketPrompt)
+        let session = ChatSession(title: title, marketPrompt: marketPrompt, personaID: ContextLibraryStore.shared.library.selectedPersonaID)
         sessions.insert(session, at: 0)
         currentID = session.id
         restoreComposer(from: session)
@@ -421,19 +441,38 @@ import CryptoKit
 
     /// 会话自主聊天：把 AI 主动发的一条追加到当前会话（无会话则新建）。
     @discardableResult
-    func appendAutonomousChatMessage(_ text: String) -> Bool {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    func appendAutonomousChatMessage(_ text: String, persona: PersonaProfile? = nil) -> Bool {
+        let clean = AppLockMarker.strip(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !clean.isEmpty, !isGenerating else { return false }
-        if currentID == nil || currentSessionIndex == nil {
-            let session = ChatSession(title: "新对话")
-            sessions.insert(session, at: 0)
-            currentID = session.id
+        let owner = persona ?? ContextLibraryStore.shared.library.selectedPersona
+        // 落到该人设自己的会话，不串进当前其他人设会话。
+        var targetID = currentID
+        if let owner, let cur = currentSessionIndex,
+           let ownerID = sessions[cur].personaID, ownerID != owner.id {
+            targetID = sessions.first(where: { $0.personaID == owner.id })?.id
         }
-        guard let index = currentSessionIndex else { return false }
-        sessions[index].messages.append(ChatMessage(role: .assistant, content: clean))
+        if targetID == nil || sessions.firstIndex(where: { $0.id == targetID }) == nil {
+            let session = ChatSession(title: "新对话", personaID: owner?.id)
+            sessions.insert(session, at: 0)
+            if currentID == nil { currentID = session.id }
+            targetID = session.id
+        }
+        guard let targetID, let index = sessions.firstIndex(where: { $0.id == targetID }) else { return false }
+        if sessions[index].personaID == nil { sessions[index].personaID = owner?.id }
+        let planned = Self.voiceReplySettingEnabled
+        let message = ChatMessage(role: .assistant, content: clean, voiceReplyPlanned: planned)
+        sessions[index].messages.append(message)
         sessions[index].updatedAt = .now
         transcriptRevision &+= 1
         persist()
+        // 自主/查手机回复也走语音+通知（App 侧按 autonomous 标记只处理这两项）。
+        completedReplyPersona = owner
+        completedReplySessionID = sessions[index].id
+        completedReplyMessageID = message.id
+        completedReplyVoicePlanned = planned
+        completedReplyLockDecided = false
+        completedReplyIsAutonomous = true
+        completedReplyText = clean
         return true
     }
 
@@ -672,16 +711,17 @@ import CryptoKit
             .messages.suffix(6).map(\.content).joined(separator: "\n") ?? ""
         let q = [query ?? "", recent].filter { !$0.isEmpty }.joined(separator: "\n")
         return ContextLibraryStore.shared.library.injectionText(
-            query: q, sessions: sessions, currentSessionID: currentID)
+            query: q, sessions: sessions, currentSessionID: currentID,
+            includeAppLock: true)
     }
 
     /// 主动图片生成成功后把图片作为一条助手消息落进当前会话（Markdown 图片渲染）。
-    func appendProactiveImage(url: String) {
-        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+    func appendProactiveImage(url: String, sessionID: UUID? = nil) {
+        guard let id = sessionID ?? currentID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let message = ChatMessage(role: .assistant, content: "![主动图片](\(url))", voiceReplyPlanned: false)
         sessions[index].messages.append(message)
         sessions[index].updatedAt = .now
-        transcriptRevision &+= 1
+        if currentID == id { transcriptRevision &+= 1 }
         persist()
     }
 
@@ -690,7 +730,7 @@ import CryptoKit
     /// 触发消息不落聊天记录；未配置模型或请求失败时本地兜底文案直接作助手回复。
     /// 草稿与附件不动。生成中/导入中直接忽略（连点冷却在挂件侧）。
     func sendPixelPoke() {
-        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        guard !isImporting, !isLoading, !isGenerating, structuredInFlight == 0, !isAttachingFile else { errorText = "当前模型正忙（自主/小手机生成中），请稍后再发。"; return }
         // 累计戳次：越戳越熟，文案/触发词都带上。
         let total = UserDefaults.standard.integer(forKey: "pixelPokeTotal") + 1
         UserDefaults.standard.set(total, forKey: "pixelPokeTotal")
@@ -707,7 +747,7 @@ import CryptoKit
                                   contextPrompt: currentContextPrompt(query: trigger),
                                   maxTokens: 80)
         if currentID == nil {
-            let session = ChatSession()
+            let session = ChatSession(personaID: ContextLibraryStore.shared.library.selectedPersonaID)
             sessions.insert(session, at: 0)
             currentID = session.id
         }
@@ -752,13 +792,13 @@ import CryptoKit
     }
 
     func send() {
-        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        guard !isImporting, !isLoading, !isGenerating, structuredInFlight == 0, !isAttachingFile else { errorText = "当前模型正忙（自主/小手机生成中），请稍后再发。"; return }
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let options = currentChatOptions(query: text)
         if currentID == nil {
-            let session = ChatSession()
+            let session = ChatSession(personaID: ContextLibraryStore.shared.library.selectedPersonaID)
             sessions.insert(session, at: 0)
             currentID = session.id
         }
@@ -786,7 +826,7 @@ import CryptoKit
     /// 发送语音条：先转文字作消息内容（AI 按文字回复），语音条本体随消息展示；
     /// 转文字失败仍发语音条，内容用占位说明，气泡下方可再点转文字重试。
     func sendVoice(clip: VoiceClip, transcript: String?) {
-        guard !isImporting, !isLoading, !isGenerating, !isAttachingFile else { return }
+        guard !isImporting, !isLoading, !isGenerating, structuredInFlight == 0, !isAttachingFile else { errorText = "当前模型正忙（自主/小手机生成中），请稍后再发。"; return }
         guard backendReady else { errorText = BackendUnavailable().localizedDescription; return }
         var clip = clip
         let text = transcript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -794,7 +834,7 @@ import CryptoKit
         let content = text.isEmpty ? "（发来一条语音，转文字失败，请结合语境回应）" : text
         let options = currentChatOptions(query: content)
         if currentID == nil {
-            let session = ChatSession()
+            let session = ChatSession(personaID: ContextLibraryStore.shared.library.selectedPersonaID)
             sessions.insert(session, at: 0)
             currentID = session.id
         }
@@ -839,6 +879,15 @@ import CryptoKit
         sessions[index].messages[msgIndex].voiceReplyPlanned = false
         transcriptRevision &+= 1
         persist()
+    }
+
+    func markVoiceAsText(messageID: UUID) {
+        for i in sessions.indices {
+            guard let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }),
+                  sessions[i].messages[j].voice == nil else { continue }
+            sessions[i].messages[j].voiceReplyPlanned = false
+            transcriptRevision &+= 1; persist(); return
+        }
     }
 
     /// 按消息 id 挂语音条（TTS 期间用户换会话/发新消息也不串条、不丢失）。
@@ -913,14 +962,32 @@ import CryptoKit
     func miniAppReply(history: [ChatMessage]) async throws -> String {
         guard backendReady else { throw BackendUnavailable() }
         guard !history.isEmpty else { return "" }
+        try await acquireModelGate()
+        defer { structuredInFlight -= 1 }
         let requestBackend = backend
         let options = ChatOptions(deepThinking: false, webSearch: false)
         let stream = try await requestBackend.stream(messages: history, options: options)
         var answer = ""
         for try await chunk in stream {
+            try Task.checkCancellation()
             if case .text(let delta) = chunk { answer += delta }
         }
-        return answer
+        return AppLockMarker.strip(answer)
+    }
+
+    /// 模型互斥门：主聊天/结构化请求同时只跑一个，其余排队等（上限约 3 分钟），
+    /// 防自主与主聊天并发双调双计费；账号切换使在途结构化请求作废。
+    private func acquireModelGate() async throws {
+        for _ in 0..<900 {
+            try Task.checkCancellation()
+            if !isGenerating && structuredInFlight == 0 {
+                structuredInFlight += 1
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw NSError(domain: "AmoreChat.ModelGate", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "当前模型正忙，请稍后再试。"])
     }
 
     /// AI 改小手机 / AI 改主题的一次性结构化请求：走现有当前模型通道
@@ -929,11 +996,9 @@ import CryptoKit
     func structuredReply(systemPrompt: String, userPrompt: String,
                          maxTokens: Int = 1536) async throws -> String {
         guard backendReady else { throw BackendUnavailable() }
-        guard !isGenerating else {
-            throw NSError(domain: "AmoreChat.AICustomize", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "当前模型正在回复聊天，请等它回完再试。",
-            ])
-        }
+        try await acquireModelGate()
+        defer { structuredInFlight -= 1 }
+        let generation = accountGeneration
         let requestBackend = backend
         let options = ChatOptions(deepThinking: false, webSearch: false,
                                   systemInstructionOverride: systemPrompt,
@@ -942,9 +1007,12 @@ import CryptoKit
         let stream = try await requestBackend.stream(messages: history, options: options)
         var answer = ""
         for try await chunk in stream {
+            try Task.checkCancellation()
+            guard generation == accountGeneration else { throw CancellationError() }
             if case .text(let delta) = chunk { answer += delta }
         }
-        return answer
+        guard generation == accountGeneration else { throw CancellationError() }
+        return AppLockMarker.strip(answer)
     }
 
     func canContinueResponse(_ replyID: UUID) -> Bool {
@@ -965,8 +1033,9 @@ import CryptoKit
             history.append(ChatMessage(role: .user, content: "请接着上一条未完成的回复继续，只补充后续内容，不要重复已输出的部分。"))
         }
         reply.status = .streaming
-        if reply.voiceReplyPlanned == nil {
-            reply.voiceReplyPlanned = reply.voice != nil
+        if reply.voice == nil {
+            // 续写按当前人设语音设置重定形态，旧文本回复也能转语音条。
+            reply.voiceReplyPlanned = Self.voiceReplySettingEnabled
         }
         reply.failureReason = nil
         reply.injectedSkills = nil // A continuation is a new request; old receipts cannot vouch for it.
@@ -1014,7 +1083,7 @@ import CryptoKit
                                 voiceReplyPlanned: Self.voiceReplySettingEnabled)
         let suffix = " · 重新执行"
         let branchTitle = String(source.title.prefix(80 - suffix.count)) + suffix
-        let branch = ChatSession(title: branchTitle, messages: history + [reply], marketPrompt: source.marketPrompt)
+        let branch = ChatSession(title: branchTitle, messages: history + [reply], marketPrompt: source.marketPrompt, personaID: source.personaID)
         sessions.insert(branch, at: 0)
         sessions.sort(by: order)
         currentID = branch.id
@@ -1077,7 +1146,7 @@ import CryptoKit
             title: String(original.title.prefix(80 - branchSuffix.count)) + branchSuffix,
             createdAt: original.createdAt, updatedAt: .now, isPinned: false,
             draft: original.draft, draftAttachments: original.draftAttachments,
-            messages: original.messages, marketPrompt: original.marketPrompt)
+            messages: original.messages, marketPrompt: original.marketPrompt, personaID: original.personaID)
         priorBranch.contextCompaction = original.contextCompaction
         invalidateContextSummary()
 
@@ -1200,8 +1269,15 @@ import CryptoKit
         cancelContextSummary()
         isGenerating = true
         completedReplyText = nil
+        completedReplyLockDecided = false
         completedReplyMessageID = nil
         completedReplyVoicePlanned = nil
+        completedReplyPersona = ContextLibraryStore.shared.library.selectedPersona
+        completedReplySessionID = id
+        completedReplyIsAutonomous = false
+        if let i = sessions.firstIndex(where: { $0.id == id }), sessions[i].personaID == nil {
+            sessions[i].personaID = completedReplyPersona?.id
+        }
         streamedReply = reply
         replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id,
                                         initialAnswer: reply.content, initialSources: reply.sources ?? [],
@@ -1290,7 +1366,8 @@ import CryptoKit
                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 completedReplyVoicePlanned = reply.voiceReplyPlanned
                 completedReplyMessageID = reply.id
-                completedReplyText = answer
+                completedReplyLockDecided = AppLockMarker.decided(answer)
+                completedReplyText = AppLockMarker.strip(answer)
             }
             replyFlushTask?.cancel(); replyFlushTask = nil
             streamCheckpointTask?.cancel(); streamCheckpointTask = nil
@@ -1584,6 +1661,7 @@ import CryptoKit
         isGenerating = false
         isCompactingContext = false
         completedReplyText = nil
+        completedReplyLockDecided = false
         completedReplyMessageID = nil
         completedReplyVoicePlanned = nil
         // Invalidate first so delayed cancellation cannot overwrite a retry.
@@ -1637,7 +1715,7 @@ import CryptoKit
         guard let buffer = replyBuffer, buffer.hasPending else { return }
         let delta = buffer.takePending(now: ProcessInfo.processInfo.systemUptime)
         mutateReply(buffer.replyID, in: buffer.sessionID) { value in
-            value.content += delta.content
+            value.content = AppLockMarker.stripStreaming(value.content + delta.content)
             if let reasoning = delta.reasoning {
                 value.reasoning = (value.reasoning ?? "") + reasoning
             }

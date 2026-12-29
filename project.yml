@@ -27,8 +27,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.5.86"
-        CURRENT_PROJECT_VERSION: "99"
+        MARKETING_VERSION: "0.5.94"
+        CURRENT_PROJECT_VERSION: "107"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
     info:
@@ -44,6 +44,34 @@ targets:
           - app.amorechat.standalone.refresh
           - app.amorechat.standalone.processing
         NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.amorechat.standalone
+            CFBundleURLSchemes:
+              - amorechat
+        LSApplicationQueriesSchemes:
+          - weixin
+          - mqq
+          - alipays
+          - taobao
+          - snssdk1128
+          - xhsdiscover
+          - bilibili
+          - sinaweibo
+          - zhihu
+          - pinduoduo
+          - openApp.jdMobile
+          - imeituan
+          - eleme
+          - iosamap
+          - baidumap
+          - qqmusic
+          - orpheus
+          - tg
+          - whatsapp
+          - twitter
+          - youtube
+          - googlechrome
+          - googlegmail
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
@@ -60,8 +88,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.widgets
-        MARKETING_VERSION: "0.5.86"
-        CURRENT_PROJECT_VERSION: "99"
+        MARKETING_VERSION: "0.5.94"
+        CURRENT_PROJECT_VERSION: "107"
         CODE_SIGNING_ALLOWED: NO
         SKIP_INSTALL: YES
     info:

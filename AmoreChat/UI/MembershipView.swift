@@ -137,7 +137,6 @@ struct MembershipView: View {
                 guard let raw = order.payUrl, let url = URL(string: raw) else {
                     throw MarketError.server("支付链接无效。")
                 }
-                AppReturnService.shared.allowExit(for: 180)
                 await UIApplication.shared.open(url)
                 notice = "已打开支付页；完成后会自动刷新。"
                 startPolling(order.orderNo)

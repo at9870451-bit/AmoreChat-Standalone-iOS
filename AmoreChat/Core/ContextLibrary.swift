@@ -83,9 +83,9 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     var chatAutonomousMode: Bool? = nil
     /// 会话自主聊天频率（分钟），可选 15/30/60/180/360，默认 60。
     var chatAutonomousIntervalMinutes: Double? = nil
-    /// 锁其他 App：离开 AmoreChat 时通知提醒回来（iOS 不能强制拉回）。默认关。
+    /// 给 AI 锁手机权利：开关只授权，不立即锁；AI 自己决定锁时才在 AmoreChat 内出锁卡。默认关。
     var appLockMode: Bool? = nil
-    /// 锁手机白名单：勾选能打开的 App 的 Bundle ID，其余打开弹回。旧存档缺键默认空。
+    /// 旧白名单字段仅保留存档兼容（iOS 锁不了其他 App，不再读写）。
     var appLockWhitelistIDs: [String]? = nil
 
     var autonomousEnabled: Bool {
@@ -114,10 +114,6 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     var appLockEnabled: Bool {
         get { appLockMode ?? false }
         set { appLockMode = newValue }
-    }
-    var appLockWhitelist: [String] {
-        get { appLockWhitelistIDs ?? [] }
-        set { appLockWhitelistIDs = newValue.isEmpty ? nil : newValue }
     }
 
     var proactiveVoiceEnabled: Bool {
@@ -153,8 +149,11 @@ struct ContextLibrary: Codable, Equatable, Sendable {
         return personas.first { $0.id == id }
     }
 
+    /// includeAppLock 只主聊天传 true；自主/小手机/结构化请求不注入锁权利，
+    /// 避免标记漏进日记/假微信/卡片文案。
     func injectionText(query: String, sessions: [ChatSession], currentSessionID: UUID?,
-                       now: Date = .now) -> String? {
+                       now: Date = .now, includeAppLock: Bool = false,
+                       includeWorldBooks: Bool = true) -> String? {
         var parts: [String] = []
         if let p = selectedPersona {
             var block = ""
@@ -179,12 +178,18 @@ struct ContextLibrary: Codable, Equatable, Sendable {
                 parts.append("【当前时间】\n\(formatter.string(from: now))")
             }
             if p.memoryEnabled, p.recallPast, p.memoryCount > 0 {
-                let memory = recall(query: query, sessions: sessions, current: currentSessionID,
+                let memory = recall(query: query, sessions: sessions.filter { $0.personaID == p.id }, current: currentSessionID,
                                     count: min(max(p.memoryCount, 1), 50))
                 if !memory.isEmpty {
                     parts.append("【长期记忆（来自本机过去对话）】\n" + memory.joined(separator: "\n\n"))
                 }
             }
+        }
+        // 锁手机权利：开关只是授权，锁不锁由 AI 自己决定；决定锁才写标记触发锁卡。
+        if includeAppLock, let p = selectedPersona, p.appLockEnabled {
+            parts.append("【锁手机权利】\n主人已把锁手机的权利交给你，但这不等于现在就锁。"
+                + "只有你按人设和当下情况自己决定要锁时，才在回复末尾单独一行写 [[锁手机]]；"
+                + "不想锁就不要写，也不要每条都锁。锁只在 AmoreChat 内生效，锁不了其他 App。")
         }
         // 主动图片走提示词注入：让支持图片的模型按频率在回复里附图；
         // 不支持时客户端回复后另行请求图片接口（见 App 主动输出处理）。
@@ -202,13 +207,15 @@ struct ContextLibrary: Codable, Equatable, Sendable {
         }
         // 人设引擎关键记忆条（上限 20，本地规则提取维护）；核心短版已在
         // 内置系统提示词里，这里只带关键条不重复。
-        if let ledger = PersonaEngine.injection(sessions: sessions, includeCore: false) {
-            parts.append(ledger)
-        }
-        // 记忆网：相关子图随内置提示词发送，模型按节点关系回忆旧事。
-        if PersonaEngine.isEnabled || (selectedPersona?.memoryEnabled ?? false) {
+        // 记忆只归当前人设且其开关开着才注入；没选/关了/旧会话一律不带，防串人设串账号。
+        if let p = selectedPersona, p.memoryEnabled {
+            let own = sessions.filter { $0.personaID == p.id }
+            if let ledger = PersonaEngine.injection(sessions: own, personaID: p.id, includeCore: false) {
+                parts.append(ledger)
+            }
             let graph = MemoryGraphBuilder.build(
-                personaName: selectedPersona?.name ?? "", sessions: sessions)
+                personaName: p.name, sessions: own,
+                ledger: PersonaEngine.refreshLedger(sessions: own, personaID: p.id))
             if let graphText = MemoryGraphBuilder.promptText(graph: graph, query: query) {
                 parts.append(graphText)
             }
@@ -216,7 +223,7 @@ struct ContextLibrary: Codable, Equatable, Sendable {
         // 世界书百分百注入：启用的书全部进入，不按本数/条数截断、不丢启用条目；
         // 有条目的书注入全部常驻条目 + 关键词命中条目（常驻在前、命中数多在前
         // 做相关性排序），无条目的书全文常驻。
-        for book in worldBooks where book.enabled {
+        for book in worldBooks where includeWorldBooks && book.enabled {
             let name = book.name.trimmed.isEmpty ? "世界书" : "世界书：\(book.name.trimmed)"
             let desc = book.description.trimmed.isEmpty ? "" : "简介：\(book.description.trimmed)\n"
             if let entries = book.entries, !entries.isEmpty {

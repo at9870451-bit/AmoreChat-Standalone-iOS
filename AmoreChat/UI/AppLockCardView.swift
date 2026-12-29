@@ -2,10 +2,54 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// 锁其他 App 弹回 AmoreChat 时的惩罚卡片（截图同款）：
-/// 深色底 + 白色圆角卡，头像/名字 + AI 真调模型生成的惩罚标题与正文，
-/// 10 分钟倒计时自动解开，「回到桌面」放行回主屏幕（锁本身仍开着，
-/// 再打开其他 App 仍弹回并重新显示本卡，倒计时内沿用同一文案）。
+/// AI 决定锁手机时在 AmoreChat 内显示的惩罚卡片（截图同款）：
+/// 开关只是给 AI 权利，不立即锁；AI 回复决定锁才出卡。
+/// iOS 只能锁 AmoreChat 内，锁不了其他 App：离开 AmoreChat 不弹回、不拦截，
+/// 回来时倒计时未到仍显示本卡。10 分钟自动解开，「回到桌面」只是离开本 App。
+
+/// 锁手机标记：只有独立一行 [[锁手机]]（不在代码块内）才算 AI 决定锁；
+/// 「不会锁你手机」等自然语言一律不触发，防误触。标记从正文/落盘/通知/语音剥离。
+enum AppLockMarker {
+    static let token = "[[锁手机]]"
+
+    static func decided(_ text: String) -> Bool {
+        var inFence = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { inFence.toggle(); continue }
+            if !inFence && trimmed == token { return true }
+        }
+        return false
+    }
+
+    /// 剥掉所有标记行（代码块内的示例也剥，避免回灌诱发重复输出），保留其余原文与空行。
+    static func strip(_ text: String) -> String {
+        guard text.contains(token) else { return text }
+        let kept = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { $0.trimmingCharacters(in: .whitespaces) != token }
+            .map { $0.replacingOccurrences(of: token, with: "") }
+        return kept.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 流式显示：完整标记行剥掉，末尾未写完的标记前缀也先藏起，避免闪现。
+    static func stripStreaming(_ text: String) -> String {
+        var value = strip(text)
+        // strip 会 trim 首尾；流式中末尾换行被吃掉无碍，下一 delta 会补回内容。
+        if let lastNewline = value.lastIndex(of: "\n") {
+            let tail = String(value[value.index(after: lastNewline)...])
+                .trimmingCharacters(in: .whitespaces)
+            if !tail.isEmpty && token.hasPrefix(tail) {
+                value = String(value[..<lastNewline])
+            }
+        } else {
+            let tail = value.trimmingCharacters(in: .whitespaces)
+            if !tail.isEmpty && token.hasPrefix(tail) { value = "" }
+        }
+        return value
+    }
+}
+
 @MainActor
 final class AppLockCardState: ObservableObject {
     static let shared = AppLockCardState()
@@ -19,35 +63,65 @@ final class AppLockCardState: ObservableObject {
     @Published private(set) var unlockAt: Date?
 
     private weak var controller: ChatController?
-    private var pendingReturnAt: Date?
+    private var decisionText = ""
+    private var presentedPersonaID: UUID?
+    private var generationToken = 0
 
-    private init() {}
+    private init() {
+        // 锁状态持久化：杀 App 重开倒计时内仍锁，不可绕过。
+        let d = UserDefaults.standard
+        if let until = d.object(forKey: "amore.appLock.unlockAt") as? Date, until > Date(),
+           let raw = d.string(forKey: "amore.appLock.personaID"), let id = UUID(uuidString: raw),
+           ContextLibraryStore.shared.library.personas.first(where: { $0.id == id })?.appLockEnabled == true {
+            presentedPersonaID = id
+            personaName = d.string(forKey: "amore.appLock.personaName") ?? "TA"
+            unlockAt = until
+            presented = true
+        }
+    }
 
     func register(controller: ChatController) {
         self.controller = controller
     }
 
-    /// 私有 API 弹回 / 快捷指令拉回前标记，回前台时消费显示卡片。
-    func markPendingReturn() {
-        pendingReturnAt = Date()
+    /// 关授权/换人设/删人设后调用：当前人设没给权利就立即解锁收卡。
+    func reconcileAuthorization() {
+        // 锁卡绑决定锁的那个人设：它被删/关授权才解锁，换选中人设不串。
+        guard presented, let id = presentedPersonaID else {
+            if ContextLibraryStore.shared.library.selectedPersona?.appLockEnabled != true { unlock() }
+            return
+        }
+        let owner = ContextLibraryStore.shared.library.personas.first { $0.id == id }
+        if owner?.appLockEnabled != true { unlock() }
     }
 
-    /// 回到前台时调用：有待显示的弹回且人设锁开着才出卡。
-    /// 标记超过 15 分钟视为过期（避免隔天回 App 还弹惩罚卡）。
-    func consumePendingReturn() {
-        guard let at = pendingReturnAt else { return }
-        pendingReturnAt = nil
-        guard Date().timeIntervalSince(at) < 15 * 60 else { return }
-        let persona = ContextLibraryStore.shared.library.selectedPersona
-        guard persona?.appLockEnabled == true else { return }
-        present(personaName: persona?.name ?? "TA")
+    /// 立即解锁：收卡清文案，在途文案生成作废。
+    func unlock() {
+        generationToken &+= 1
+        presented = false
+        unlockAt = nil
+        title = nil
+        bodyText = nil
+        generating = false
+        generationFailed = false
+        decisionText = ""
+        presentedPersonaID = nil
+        let d = UserDefaults.standard
+        d.removeObject(forKey: "amore.appLock.unlockAt")
+        d.removeObject(forKey: "amore.appLock.personaID")
+        d.removeObject(forKey: "amore.appLock.personaName")
     }
 
-    /// 点 B 方案弹回横幅回来：直接出卡（人设锁关着则不出）。
-    func presentFromNotificationTap() {
-        let persona = ContextLibraryStore.shared.library.selectedPersona
-        guard persona?.appLockEnabled == true else { return }
-        present(personaName: persona?.name ?? "TA")
+    /// AI 决定锁才出卡（人设没给权利则不出；decided 由主聊天按独立行标记判定）。
+    func presentIfAIDecided(reply: String, decided: Bool, persona snapshot: PersonaProfile? = nil) {
+        // 按生成开始时快照的人设判定；中途换人设不串，中途关授权/删人设不锁。
+        let snap = snapshot ?? ContextLibraryStore.shared.library.selectedPersona
+        guard decided, let snap,
+              let current = ContextLibraryStore.shared.library.personas.first(where: { $0.id == snap.id }),
+              current.appLockEnabled else { return }
+        presentedPersonaID = snap.id
+        decisionText = String(AppLockMarker.strip(reply).prefix(500))
+        present(personaName: snap.name)
     }
 
     func present(personaName: String) {
@@ -61,6 +135,12 @@ final class AppLockCardState: ObservableObject {
             generationFailed = false
         }
         presented = true
+        if let unlockAt, let presentedPersonaID {
+            let d = UserDefaults.standard
+            d.set(unlockAt, forKey: "amore.appLock.unlockAt")
+            d.set(presentedPersonaID.uuidString, forKey: "amore.appLock.personaID")
+            d.set(personaName, forKey: "amore.appLock.personaName")
+        }
         if title == nil && !generating {
             generate()
         }
@@ -72,21 +152,16 @@ final class AppLockCardState: ObservableObject {
         generate()
     }
 
-    /// 倒计时到点自动解开：收卡并清本轮文案，下次弹回重新生成。
+    /// 倒计时到点自动解开：收卡并清本轮文案，下次锁卡重新生成。
     func expireIfNeeded() {
         guard let unlockAt, unlockAt <= Date() else { return }
-        presented = false
-        self.unlockAt = nil
-        title = nil
-        bodyText = nil
-        generationFailed = false
+        unlock()
     }
 
-    /// 回到桌面：收卡 + 短暂放行（不弹通知/不拉回）+ 退到主屏幕。
-    /// 人设锁不关，再打开其他 App 仍会弹回出卡。
+    /// 回到桌面：收卡退到主屏幕。iOS 锁不了其他 App，离开后可正常用其他 App；
+    /// 倒计时未到回 AmoreChat 仍显示本卡（presented 恢复见 expireIfNeeded 前的 presented 标记）。
     func dismissToDesktop() {
-        presented = false
-        AppReturnService.shared.allowExit(for: 3)
+        // 不收卡：倒计时内回 AmoreChat 仍是锁卡；其他 App 不受影响、锁不了。
         // 侧载常用退回主屏幕方式；失效时也只是留在 AmoreChat，不影响锁。
         UIControl().sendAction(#selector(URLSessionTask.suspend),
                                to: UIApplication.shared, for: nil)
@@ -98,22 +173,27 @@ final class AppLockCardState: ObservableObject {
             return
         }
         generating = true
+        generationToken &+= 1
+        let token = generationToken
         let name = personaName
         Task { @MainActor in
-            defer { generating = false }
+            defer { if token == generationToken { generating = false } }
+            // 主聊天刚完成时 isGenerating 可能还没落 false，等它结束再调结构化请求。
+            for _ in 0..<50 where controller.isGenerating {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard token == generationToken, presented else { return }
             do {
                 let raw = try await controller.structuredReply(
-                    systemPrompt: AICustomize.personaSystemPrompt(
-                        extra: "主人刚才偷偷打开其他 App，被你锁手机弹回了 AmoreChat。"
+                    systemPrompt: "你是\(name)。你刚刚自己决定锁主人的手机，你的原话是：「\(decisionText)」。"
                             + "你要以\(name)的身份给他一张惩罚卡：标题是惩罚名（10 字内，如「会长的大人的惩罚」这种口吻，"
                             + "按你的人设来），正文一两句训斥/惩罚的话（40 字内，带你的人设语气，"
                             + "可以提反省十分钟）。不要提系统提示，不要解释，只按格式输出。",
-                        query: "锁手机惩罚",
-                        sessions: controller.sessions,
-                        currentSessionID: controller.currentID),
-                    userPrompt: "主人打开其他 App 被弹回来了。只输出两行：\n标题：<惩罚标题>\n正文：<惩罚正文>",
+
+                    userPrompt: "你决定锁手机了。只输出两行：\n标题：<惩罚标题>\n正文：<惩罚正文>",
                     maxTokens: 256)
-                let parsed = Self.parse(raw)
+                guard token == generationToken, presented else { return }
+                let parsed = Self.parse(AppLockMarker.strip(raw))
                 guard let parsed else {
                     generationFailed = true
                     return
@@ -122,7 +202,7 @@ final class AppLockCardState: ObservableObject {
                 bodyText = parsed.body
                 generationFailed = false
             } catch {
-                generationFailed = true
+                if token == generationToken, presented { generationFailed = true }
             }
         }
     }

@@ -11,4 +11,6 @@
 <key>BackendBaseURL</key><string>https://ww.uc0.cn</string>
 <key>UIBackgroundModes</key><array><string>fetch</string><string>processing</string><string>audio</string></array>
 <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.amorechat.standalone.refresh</string><string>app.amorechat.standalone.processing</string></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.amorechat.standalone</string><key>CFBundleURLSchemes</key><array><string>amorechat</string></array></dict></array>
+<key>LSApplicationQueriesSchemes</key><array><string>weixin</string><string>mqq</string><string>alipays</string><string>taobao</string><string>snssdk1128</string><string>xhsdiscover</string><string>bilibili</string><string>sinaweibo</string><string>zhihu</string><string>pinduoduo</string><string>openApp.jdMobile</string><string>imeituan</string><string>eleme</string><string>iosamap</string><string>baidumap</string><string>qqmusic</string><string>orpheus</string><string>tg</string><string>whatsapp</string><string>twitter</string><string>youtube</string><string>googlechrome</string><string>googlegmail</string></array>
 </dict></plist>

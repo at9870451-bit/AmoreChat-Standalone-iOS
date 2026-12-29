@@ -76,6 +76,7 @@ final class ThemeManager {
     private var baseConfig: ThemeConfig = .default
     var config: ThemeConfig {
         get {
+            if previewing { return baseConfig }
             guard let id = ContextLibraryStore.shared.library.selectedPersonaID?.uuidString,
                   let doc = localState.personaApplied?[id] else { return baseConfig }
             // AmorePink.isActive 等每帧多次读 config；persona 主题只解码+验图一次，
@@ -370,7 +371,14 @@ final class ThemeManager {
         await refreshGallery()
     }
 
+    /// 全局主题应用/预览要看得见：清掉当前人设专属主题覆盖（其他人设不动）。
+    private func clearSelectedPersonaThemeOverride() {
+        guard let id = ContextLibraryStore.shared.library.selectedPersonaID?.uuidString,
+              localState.personaApplied?[id] != nil else { return }
+        var next = localState; next.personaApplied?.removeValue(forKey: id); localState = next
+    }
     private func assign(_ value: ThemeConfig, _ document: ThemeJSONValue, id: Int64? = nil, name: String? = nil) {
+        clearSelectedPersonaThemeOverride()
         config = value.resolvingOperit(); sourceDocument = document; previewing = false
         appliedThemeId = id ?? value.themeId
         appliedThemeName = value.themeCategory == Self.defaultThemeCode
@@ -381,6 +389,7 @@ final class ThemeManager {
     /// 重置回默认主题「蜜桃云朵 · 粉蓝梦境」并持久化为已选主题，重启后仍是
     /// 蜜桃云朵；草稿与 persona 主题不动。旧版 opt-out 标记一并清掉。
     private func applyDefaultPresentation() {
+        clearSelectedPersonaThemeOverride()
         UserDefaults.standard.removeObject(forKey: "standalone.theme.pinkDefaultOptOut")
         previewing = false; automatic = false; localOnly = true
         if let (pink, pinkDoc) = preset(Self.defaultThemeID) {
@@ -397,6 +406,7 @@ final class ThemeManager {
     /// 其他主题不受影响；主题中心里重新应用或恢复默认即可换回。
     func useNativeAppearance() {
         guard baseConfig.themeCategory == Self.defaultThemeCode else { return }
+        clearSelectedPersonaThemeOverride()
         previewing = false; automatic = false; localOnly = true; revision &+= 1
         config = .default; sourceDocument = nil
         appliedThemeId = nil; appliedThemeName = nil
@@ -504,6 +514,7 @@ final class ThemeManager {
         do { try store.save(next, account: accountID) }
         catch { report(error); return false }
         localState = next
+        clearSelectedPersonaThemeOverride()
         revision &+= 1; automatic = false; localOnly = true
         config = value.resolvingOperit(); sourceDocument = safe; previewing = false
         appliedThemeId = value.themeId; appliedThemeName = value.themeName; lastError = nil

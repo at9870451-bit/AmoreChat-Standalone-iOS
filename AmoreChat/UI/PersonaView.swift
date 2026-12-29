@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct PersonaView: View {
     /// 本机会话（记忆网建图用）；默认空兼容旧调用。
@@ -43,13 +42,13 @@ struct PersonaView: View {
                                 if library.selectedPersonaID == persona.id { library.selectedPersonaID = nil }
                                 library.personas.removeAll { $0.id == persona.id }
                                 store.replace(library)
-                                syncAppReturn()
+                                AppLockCardState.shared.reconcileAuthorization()
                             } label: { Label("删除", systemImage: "trash") }
                             Button {
                                 var library = store.library
                                 library.selectedPersonaID = library.selectedPersonaID == persona.id ? nil : persona.id
                                 store.replace(library)
-                                syncAppReturn()
+                                AppLockCardState.shared.reconcileAuthorization()
                             } label: { Label("启用", systemImage: "checkmark") }.tint(AmoreThemed.isActive ? AmoreThemed.primary : .blue)
                         }
                     }
@@ -75,76 +74,42 @@ struct PersonaView: View {
     private func upsert(_ persona: PersonaProfile) {
         var library = store.library
         if let index = library.personas.firstIndex(where: { $0.id == persona.id }) {
-            library.personas[index] = persona
+            var merged = persona
+            // 编辑期间自主/朋友圈新写的日记动态不能被打开时的旧快照冲掉：按 id 并集、新者胜。
+            var byID: [UUID: PhoneDiaryEntry] = [:]
+            for e in (persona.phoneEntries ?? []) + (library.personas[index].phoneEntries ?? []) {
+                if let old = byID[e.id], old.updatedAt >= e.updatedAt { continue }
+                byID[e.id] = e
+            }
+            merged.phoneEntries = byID.values.sorted { $0.createdAt > $1.createdAt }.prefix(60).map { $0 }
+            library.personas[index] = merged
         } else {
             library.personas.append(persona)
             library.selectedPersonaID = persona.id
         }
         store.replace(library)
-        syncAppReturn()
+        AppLockCardState.shared.reconcileAuthorization()
     }
 
-    private func syncAppReturn() {
-        let persona = store.library.selectedPersona
-        AppReturnService.shared.syncWithPersonaLock(enabled: persona?.appLockEnabled ?? false,
-                                                    whitelist: persona?.appLockWhitelist ?? [])
-        AppReturnNotifyService.shared.syncWithPersonaLock(
-            enabled: persona?.appLockEnabled ?? false,
-            whitelist: persona?.appLockWhitelist ?? [],
-            personaName: persona?.name ?? "TA",
-            privateBounceAvailable: AppReturnService.shared.running
-                && !AppReturnService.shared.permissionProbeFailed)
-    }
 }
 
 private struct PersonaEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var value: PersonaProfile
+    @State private var engineEnabled = PersonaEngine.isEnabled
     @State private var tab = 0
     @State private var showingJSON = false
     @State private var importError = ""
     @State private var voices: [VoiceOption] = VoiceOption.localDefaults
     @State private var voiceNotice = ""
     @State private var voiceLoading = false
-    @State private var appLockStepsCopied = false
-    @State private var customWhitelistID = ""
-    @ObservedObject private var appReturn = AppReturnService.shared
-    @ObservedObject private var appReturnNotify = AppReturnNotifyService.shared
-
-    /// 锁其他 App 的快捷指令自动化步骤（显示与复制共用一份）。
-    static let appLockShortcutSteps = """
-    1. 打开「快捷指令」→ 底部「自动化」→ 右上角 + →「App」
-    2. 选「已打开」，点「选取」勾选要锁的其他 App（不要勾 AmoreChat），完成
-    3. 选「立即运行」，关掉「运行时通知」，下一步
-    4. 点「新建空白自动化」→「添加操作」→ 搜索「回到 AmoreChat」选它（或搜「打开 App」选 AmoreChat）
-    5. 完成。之后打开被勾选的 App 会自动回到 AmoreChat
-    """
-    static let whitelistApps: [(name: String, id: String)] = [
-        ("微信", "com.tencent.xin"), ("QQ", "com.tencent.mqq"), ("支付宝", "com.alipay.iphoneclient"),
-        ("淘宝", "com.taobao.taobao4iphone"), ("抖音", "com.ss.iphone.ugc.Aweme"),
-        ("小红书", "com.xingin.discover"), ("哔哩哔哩", "tv.danmaku.bilianime"),
-        ("微博", "com.sina.weibo"), ("知乎", "com.zhihu.ios"), ("拼多多", "com.xunmeng.pinduoduo"),
-        ("京东", "com.360buy.jdmobile"), ("美团", "com.meituan.imeituan"), ("饿了么", "me.ele.ios.eleme"),
-        ("高德地图", "com.autonavi.amap"), ("百度地图", "com.baidu.map"), ("滴滴", "com.xiaojukeji.didi"),
-        ("QQ音乐", "com.tencent.QQMusic"), ("网易云音乐", "com.netease.cloudmusic"),
-        ("Telegram", "ph.telegra.Telegraph"), ("WhatsApp", "net.whatsapp.WhatsApp"),
-        ("X", "com.atebits.Tweetie2"), ("YouTube", "com.google.ios.youtube"),
-        ("Chrome", "com.google.chrome.ios"), ("Gmail", "com.google.Gmail"),
-        ("Safari", "com.apple.mobilesafari"), ("照片", "com.apple.mobileslideshow"),
-        ("相机", "com.apple.camera"), ("设置", "com.apple.Preferences"),
-        ("电话", "com.apple.mobilephone"), ("信息", "com.apple.MobileSMS"),
-        ("邮件", "com.apple.mobilemail"), ("地图", "com.apple.Maps"), ("音乐", "com.apple.Music"),
-        ("时钟", "com.apple.mobiletimer"), ("备忘录", "com.apple.mobilenotes"),
-        ("快捷指令", "com.apple.shortcuts"), ("App Store", "com.apple.AppStore"),
-        ("文件", "com.apple.DocumentsApp"), ("日历", "com.apple.mobilecal"),
-        ("天气", "com.apple.weather"), ("钱包", "com.apple.Passbook"), ("健康", "com.apple.Health"),
-    ]
     let sessions: [ChatSession]
     let onSave: (PersonaProfile) -> Void
 
     init(initial: PersonaProfile, sessions: [ChatSession] = [],
          onSave: @escaping (PersonaProfile) -> Void) {
         _value = State(initialValue: initial)
+        _engineEnabled = State(initialValue: PersonaEngine.isEnabled)
         self.sessions = sessions
         self.onSave = onSave
     }
@@ -188,6 +153,7 @@ private struct PersonaEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
+                        PersonaEngine.isEnabled = engineEnabled
                         if value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             value.name = "未命名人设"
                         }
@@ -265,13 +231,11 @@ private struct PersonaEditor: View {
                     ForEach(ProactiveFrequency.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented)
             }
-            Text("开启后聊天回复会按频率自动播放语音 / 附带图片；模型或接口不支持时中文提示并保留文字回复。")
+            Text("主动语音关闭后，该人设只回文字：不回语音条、也不自动朗读（手动点朗读仍可用），不受设置里「AI 每条回复回语音条」影响。开启后按频率自动播放语音；主动图片同理。模型或接口不支持时中文提示并保留文字回复。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         Section("人设引擎") {
-            Toggle("活人感 + 记忆引擎", isOn: Binding(
-                get: { PersonaEngine.isEnabled },
-                set: { PersonaEngine.isEnabled = $0 }))
+            Toggle("活人感 + 记忆引擎", isOn: $engineEnabled)
                 .accessibilityIdentifier("persona.engine.toggle")
             Text("默认开启。开启后用压缩短版核心（口语半截话、句长不均、具体动作、记仇记恩翻旧账）替换旧内置人设提示词，每轮只带关键记忆条（本地提取承诺/欠债/恩怨/称呼/选择，上限 20 条）+ 最近 12 条历史，省 token、响应更快，流式不变；世界书启用条目不丢弃、按相关性排序注入。假微信、笔记与自主模式共用同一引擎。关闭后恢复旧内置提示词与全历史。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -301,7 +265,7 @@ private struct PersonaEditor: View {
                 }
                 .accessibilityIdentifier("persona.autonomous.chat.interval")
             }
-            Text("会话自主聊天开启后，TA 会按频率在当前会话主动发一条消息（真调当前模型，可能消耗额度；你正在聊天生成时不打断，App 打开时检查，错过不补刷）。")
+            Text("会话自主聊天开启后，TA 会按频率在当前会话主动发一条消息（真调当前模型，可能消耗额度；你正在聊天生成时不打断，错过不补刷）。只有当前选中人设会运行；会话自主聊天只在 App 打开时检查，后台只跑小手机自主。")
                 .font(.caption).foregroundStyle(.secondary)
             Text("开启后主人离线没对话时，人设也会按间隔循环调用当前模型，真写笔记 / 日记 / 假微信消息 / 动态存进小手机（带人设上下文与最近聊天记忆，不重复）。App 打开时定时循环并补跑错过的轮次（最多补 3 轮防刷额度）；iOS 后台由系统调度不保证准时：已加后台刷新+后台处理双任务尽力真调当前模型（服务器模型/自有 API 都可），请在设置 → 后台 App 刷新确认开启；错过的轮次打开 App 时补跑。生成失败会中文提示可重试，不会用模板冒充。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -310,77 +274,27 @@ private struct PersonaEditor: View {
     }
 
     @ViewBuilder private var appLockSection: some View {
-        Section("锁其他 App") {
-            Toggle("锁其他 App", isOn: $value.appLockEnabled)
+        Section("锁手机") {
+            Toggle("给 AI 锁手机权利", isOn: $value.appLockEnabled)
                 .accessibilityIdentifier("persona.appLock.toggle")
+            Text("打开只是把权利给 AI，不会马上锁。锁不锁由 AI 按人设和当下情况自己决定，"
+                + "AI 决定锁时才在 AmoreChat 内出锁卡（10 分钟自动解开）。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("苹果限制：只能锁 AmoreChat 内，其他 App 锁不了。打开其他 App 不会被弹回、不会被拦截；"
+                + "倒计时内回到 AmoreChat 仍显示锁卡。")
+                .font(.caption).foregroundStyle(.secondary)
             if value.appLockEnabled {
-                Text("能打开的 App（勾选白名单，不勾的打开就弹回 AmoreChat；一个都不勾=除 AmoreChat 外全锁）：")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(Self.whitelistApps, id: \.id) { app in
-                    Toggle(app.name, isOn: Binding(
-                        get: { value.appLockWhitelist.contains(app.id) },
-                        set: { on in
-                            if on { if !value.appLockWhitelist.contains(app.id) { value.appLockWhitelist.append(app.id) } }
-                            else { value.appLockWhitelist.removeAll { $0 == app.id } }
-                        }))
-                }
-                ForEach(value.appLockWhitelist.filter { id in !Self.whitelistApps.contains { $0.id == id } }, id: \.self) { id in
-                    HStack { Text(id).font(.caption); Spacer()
-                        Button("移除") { value.appLockWhitelist.removeAll { $0 == id } } }
-                }
-                HStack {
-                    TextField("自定义 Bundle ID，如 com.tencent.xin", text: $customWhitelistID)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button("添加") {
-                        let id = customWhitelistID.trimmingCharacters(in: .whitespaces)
-                        if !id.isEmpty && !value.appLockWhitelist.contains(id) { value.appLockWhitelist.append(id) }
-                        customWhitelistID = ""
-                    }
-                }
-                Text("白名单靠私有 API 识别前台 App 才生效（需全能签注入权限）；没注入时 B 方案通知弹回兜底（免权限，切到其他 App 约 1 秒弹通知点横幅回来，但通知分不清打开了哪个 App，打开白名单 App 也会弹），快捷指令兜底只能按你建自动化时勾选的 App 锁，白名单不自动同步过去。私有弹回可用且勾了白名单时 B 方案自动关，避免误报。")
+                Text("已授权。保存并启用该人设后，AI 想锁时会在回复里决定并出卡；不想锁就不会锁。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if value.appLockEnabled {
-                Text("保存并启用该人设后生效：打开其他 App 约 1 秒自动弹回 AmoreChat（回主屏幕不弹，息屏不弹）。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if appReturnNotify.isEnabled {
-                    Text("B 方案通知弹回已启用（免权限，无需导入 entitlements）：切到其他 App 约 1 秒弹通知，点横幅回到 AmoreChat；签名勾「时间敏感通知」可穿透专注模式。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if appReturn.running && !appReturn.permissionProbeFailed {
-                    Text("弹回服务运行中。")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if appReturn.running && appReturn.permissionProbeFailed {
-                    Text("私有权限可能未生效：请用全能签签名时导入 docs/app-return-signing/app-return-entitlements.plist（三个 launchapplications 键）后重装；或用下面快捷指令兜底。")
-                        .font(.caption).foregroundStyle(.orange)
-                } else {
-                    Text("尚未运行：保存并启用该人设后启动。签名需全能签注入私有权限（见 docs/app-return-signing/README.md），普通签名不弹回，可用下面快捷指令兜底。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Text("快捷指令兜底（没注入权限时）：按下面步骤建一次自动化（只能你手动建，App 不能代建）：")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(Self.appLockShortcutSteps)
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("打开快捷指令") {
-                    // 建自动化期间临时放行，别被弹回打断。
-                    AppReturnService.shared.allowExit(for: 300)
-                    if let url = URL(string: "shortcuts://") {
-                        UIApplication.shared.open(url) { ok in
-                            if !ok, let settings = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(settings)
-                            }
-                        }
-                    }
-                }
-                .accessibilityIdentifier("persona.appLock.openShortcuts")
-                Button(appLockStepsCopied ? "已复制步骤" : "复制步骤") {
-                    UIPasteboard.general.string = Self.appLockShortcutSteps
-                    appLockStepsCopied = true
-                }
-                .accessibilityIdentifier("persona.appLock.copySteps")
-                Text("不想锁了：关掉上面开关并保存即停弹回（B 方案通知一并停）；快捷指令自动化在快捷指令 → 自动化里删掉或关「立即运行」。B 方案通知需已授权通知。")
-                    .font(.caption).foregroundStyle(.secondary)
+            NavigationLink {
+                OtherAppPresenceView()
+            } label: {
+                Label("检测其他应用", systemImage: "app.badge.checkmark")
             }
+            .accessibilityIdentifier("persona.otherApps.open")
+            Text("苹果限制：读不到其他应用的后台进程/是否在线。点进去可看已安装检测，并用快捷指令自动化回传打开了哪个应用。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -423,7 +337,7 @@ private struct PersonaEditor: View {
         }
         Section("记忆网") {
             NavigationLink {
-                MemoryGraphView(personaName: value.name, sessions: sessions)
+                MemoryGraphView(personaName: value.name, sessions: sessions, personaID: value.id, memoryEnabled: value.memoryEnabled)
             } label: {
                 Label("打开记忆网图", systemImage: "point.3.connected.trianglepath.dotted")
             }

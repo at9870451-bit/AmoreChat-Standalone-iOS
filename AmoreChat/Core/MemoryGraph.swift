@@ -60,7 +60,7 @@ enum MemoryGraphBuilder {
             guard seen.insert(key).inserted else { return }
             memories.append(String(text.prefix(90)))
         }
-        for item in ledger ?? PersonaEngine.storedLedger() { addMemory(item) }
+        for item in ledger ?? [] { addMemory(item) }
         var topicCounts: [String: Int] = [:]
         var scannedTexts: [String] = []
         for session in sessions.prefix(12) {

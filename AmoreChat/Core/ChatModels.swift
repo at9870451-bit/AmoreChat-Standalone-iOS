@@ -211,19 +211,21 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
     /// User-installed persona/worldbook text. Sent as a separate system context;
     /// never mixed into transcript messages or the public market upload.
     var marketPrompt: String? = nil
+    /// 会话所属人设（记忆隔离）；旧存档 nil 不归任何人设，不跨人设注入。
+    var personaID: UUID? = nil
 
     init(id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now,
          updatedAt: Date = .now, isPinned: Bool = false, draft: String = "",
          draftAttachments: [ChatAttachment] = [], messages: [ChatMessage] = [],
-         marketPrompt: String? = nil) {
+         marketPrompt: String? = nil, personaID: UUID? = nil) {
         self.id = id; self.title = title; self.createdAt = createdAt
         self.updatedAt = updatedAt; self.isPinned = isPinned; self.draft = draft
         self.draftAttachments = draftAttachments; self.messages = messages
-        self.marketPrompt = marketPrompt
+        self.marketPrompt = marketPrompt; self.personaID = personaID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt, summaryAttemptedUserID
+        case id, title, createdAt, updatedAt, isPinned, draft, draftAttachments, messages, contextCompaction, marketPrompt, summaryAttemptedUserID, personaID
     }
 
     init(from decoder: Decoder) throws {
@@ -240,6 +242,7 @@ struct ChatSession: Codable, Identifiable, Sendable, Equatable {
         contextCompaction = try? values.decodeIfPresent(ContextCompactionState.self, forKey: .contextCompaction)
         summaryAttemptedUserID = try? values.decodeIfPresent(UUID.self, forKey: .summaryAttemptedUserID)
         marketPrompt = try? values.decodeIfPresent(String.self, forKey: .marketPrompt)
+        personaID = try? values.decodeIfPresent(UUID.self, forKey: .personaID)
     }
 }
 

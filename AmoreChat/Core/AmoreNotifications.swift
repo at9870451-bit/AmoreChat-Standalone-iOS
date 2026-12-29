@@ -89,6 +89,22 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
         startOrUpdateActivity(personaName: personaName, title: title, message: body)
     }
 
+    /// 只更新已有的 Live Activity（灵动岛/锁屏显示最近打开的应用），不新建、不发通知。
+    func updateActivityOnly(title: String, message: String) {
+        #if canImport(ActivityKit)
+        guard enabled else { return }
+        let state = AmoreActivityAttributes.ContentState(
+            title: String(title.prefix(40)),
+            message: String(message.prefix(90)),
+            updatedAt: .now)
+        let content = ActivityContent(state: state,
+                                      staleDate: Date.now.addingTimeInterval(8 * 3600))
+        for running in Activity<AmoreActivityAttributes>.activities {
+            Task { await running.update(content) }
+        }
+        #endif
+    }
+
     private func startOrUpdateActivity(personaName: String, title: String, message: String) {
         #if canImport(ActivityKit)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -108,6 +124,16 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
         #endif
     }
 
+    // B 版探针横幅被点：记下点击时刻供推断结算（点横幅回来）。
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        if response.notification.request.identifier == AppInferenceStore.probeIdentifier {
+            await AppInferenceStore.shared.noteProbeTapped()
+        }
+    }
+
     // 前台也弹横幅（通知模式开启时）。
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -116,14 +142,6 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
         [.banner, .sound, .list]
     }
 
-    // 点 B 方案弹回横幅回来：出惩罚卡片（人设锁开着才出）。
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        guard response.notification.request.identifier == "appReturn.notify.bounce" else { return }
-        await MainActor.run { AppLockCardState.shared.presentFromNotificationTap() }
-    }
 }
 
 /// AI 想检查小手机的同意门：弹窗同意才放行，拒绝/超时不给看。

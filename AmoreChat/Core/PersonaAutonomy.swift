@@ -179,7 +179,7 @@ final class PersonaAutonomyEngine {
         // 不报错、不退避 15 分钟——此前首次检查必失败，用户看到「AI 不能用」。
         guard !generating, !controller.isGenerating, controller.backendReady,
               let persona, persona.autonomousEnabled || persona.chatAutonomousEnabled else { return }
-        if persona.chatAutonomousEnabled {
+        if persona.chatAutonomousEnabled && !(force && persona.autonomousEnabled) {
             await checkChatAutonomous(controller: controller, persona: persona, force: force)
             guard persona.autonomousEnabled, !controller.isGenerating else { return }
         }
@@ -267,16 +267,15 @@ final class PersonaAutonomyEngine {
                   let current = ContextLibraryStore.shared.library.personas.first(where: { $0.id == persona.id }),
                   current.chatAutonomousEnabled else { return }
             let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-            if controller.appendAutonomousChatMessage(text) {
+            if controller.appendAutonomousChatMessage(text, persona: persona) {
                 lastChatAt = .now
                 AmoreNotifications.shared.notify(
                     title: "\(displayName(persona)) 给你发了消息", body: text,
                     personaName: displayName(persona))
             }
         } catch {
-            // 失败不打扰、不退避提示；下个频率再试（lastChatAt 不推进则每分钟重试，
-            // 故失败也记时间，避免连环消耗额度）。
-            lastChatAt = .now
+            // 失败 15 分钟后重试，不等满整个频率，也不每分钟连环耗额度。
+            lastChatAt = Date.now.addingTimeInterval(15 * 60 - interval)
         }
     }
 
@@ -415,7 +414,7 @@ final class PersonaAutonomyEngine {
         case .wechat:
             let app = ensureApp(type: "wechat", name: "微信", icon: "message.fill")
             MiniPhoneWeChatStore.shared.append(
-                appID: app.id, contact: name,
+                appID: app.id, contact: persona.id.uuidString,
                 message: MiniPhoneWeChatMessage(fromMe: false, text: body))
         }
         recentSummary = recentSummary + ["\(kind.title)：\(title.isEmpty ? String(body.prefix(24)) : title)"]

@@ -463,7 +463,7 @@ private struct MessageRow: View, Equatable {
                         .accessibilityLabel("分享附件：\(item.name)")
                         .accessibilityIdentifier("message.attachment")
                 }
-                if !isUser, operit?.bool("show_web_sources") != false, !(voiceForm && message.voice == nil), let sources = message.sources, !sources.isEmpty {
+                if !isUser, operit?.bool("show_web_sources") != false, let sources = message.sources, !sources.isEmpty {
                     WebSourcesChip(sources: sources)
                 }
                 if !isUser, message.versionCount > 1, message.status != .streaming {

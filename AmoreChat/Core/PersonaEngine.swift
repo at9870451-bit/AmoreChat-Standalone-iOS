@@ -5,7 +5,7 @@ import Foundation
 /// 不塞全文，省 token、快响应；流式输出不变。
 enum PersonaEngine {
     private static let enabledKey = "amore.personaEngine.enabled"
-    private static let ledgerKey = "amore.personaEngine.ledger.v1"
+    private static func ledgerKey(personaID: UUID) -> String { "amore.personaEngine.ledger.v2.\(personaID.uuidString)" }
     static let ledgerLimit = 40
     /// 引擎开启时每轮只带最近这么多条历史（关键旧事靠记忆条补）。
     static let recentHistoryLimit = 12
@@ -31,7 +31,8 @@ enum PersonaEngine {
     /// 从本机对话里规则提取关键条：承诺/欠债/恩怨/称呼/选择。
     /// 新条优先、去重、截断到上限，写入本地；返回当前关键条。
     @discardableResult
-    static func refreshLedger(sessions: [ChatSession]) -> [String] {
+    static func refreshLedger(sessions: [ChatSession], personaID: UUID) -> [String] {
+        let sessions = sessions.filter { $0.personaID == personaID }
         var found: [String] = []
         var seen = Set<String>()
         for session in sessions.reversed() {
@@ -48,16 +49,16 @@ enum PersonaEngine {
             if found.count >= ledgerLimit { break }
         }
         // 新提取为空时保留旧账，不清零。
-        let ledger = found.isEmpty ? storedLedger() : found
-        if ledger != storedLedger(),
+        let ledger = found.isEmpty ? storedLedger(personaID: personaID) : found
+        if ledger != storedLedger(personaID: personaID),
            let data = try? JSONEncoder().encode(ledger) {
-            UserDefaults.standard.set(data, forKey: ledgerKey)
+            UserDefaults.standard.set(data, forKey: ledgerKey(personaID: personaID))
         }
         return ledger
     }
 
-    static func storedLedger() -> [String] {
-        guard let data = UserDefaults.standard.data(forKey: ledgerKey),
+    static func storedLedger(personaID: UUID) -> [String] {
+        guard let data = UserDefaults.standard.data(forKey: ledgerKey(personaID: personaID)),
               let value = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
         return Array(value.prefix(ledgerLimit))
@@ -65,10 +66,10 @@ enum PersonaEngine {
 
     /// 注入文本：短版核心 + 关键条。引擎关闭时返回 nil。
     /// 主聊天 system 已含核心时传 includeCore=false，只带关键条防重复。
-    static func injection(sessions: [ChatSession], includeCore: Bool = true) -> String? {
+    static func injection(sessions: [ChatSession], personaID: UUID, includeCore: Bool = true) -> String? {
         guard isEnabled else { return nil }
         var parts = includeCore ? [core] : []
-        let ledger = refreshLedger(sessions: sessions)
+        let ledger = refreshLedger(sessions: sessions, personaID: personaID)
         if !ledger.isEmpty {
             parts.append("【关键记忆条（记仇记恩，翻旧账带细节）】\n"
                 + ledger.prefix(24).map { "- \($0)" }.joined(separator: "\n"))

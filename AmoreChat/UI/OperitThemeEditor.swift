@@ -178,9 +178,7 @@ import UniformTypeIdentifiers
         case .gallery: gallery = true
         case .json: json = true
         case .target(let id):
-            var library = ContextLibraryStore.shared.library
-            library.selectedPersonaID = UUID(uuidString: id)
-            ContextLibraryStore.shared.replace(library)
+            // 只切主题编辑目标，不切当前人设（避免连带自主/语音/锁手机换人）。
             load(id)
         }
     }

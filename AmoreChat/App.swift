@@ -87,6 +87,18 @@ struct BackendGateView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             auth.setForegroundActive(phase == .active)
+            // 离开记录：只能知道离开了多久，不知道去了哪个 App（iOS 限制）。
+            if phase == .background {
+                AppOpenReportStore.shared.markAway()
+                AppInferenceStore.shared.captureAway()
+            } else if phase == .active {
+                AppOpenReportStore.shared.settleAway()
+                AppInferenceStore.shared.settleReturn()
+            }
+        }
+        .onOpenURL { url in
+            // 快捷指令备选回传：amorechat://app-opened?name=微信（会拉起本 App）。
+            AppOpenReportStore.shared.handle(url: url)
         }
         .task(id: auth.user?.id) {
             await localProfile.selectAccount(auth.isSignedIn ? auth.user?.id : nil)
@@ -264,7 +276,7 @@ struct RootView: View {
                     if visitedMarket {
                         // 隐藏时冻结：流式/输入/抽屉引起的 Root 重算不连带市场页 body；
                         // 切回时 key 变化刷新一次，内部观察仍可自行更新。
-                        Frozen(key: "market|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .market)|\(selectedTab == .market ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                        Frozen(key: "market|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .market)|\(selectedTab == .market ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                             MarketView(controller: controller, embedded: true,
                                        onOpenChat: { selectTab(.chat) })
                                 .amoreThemedSheet()
@@ -282,7 +294,7 @@ struct RootView: View {
                     if visitedPhone {
                         // 小手机页同市场/设置：隐藏时冻结，锁屏时钟靠 TimelineView 自行走字，
                         // 人设/本地数据变化靠 @Observable 自行刷新。
-                        Frozen(key: "phone|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .phone)|\(selectedTab == .phone ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                        Frozen(key: "phone|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .phone)|\(selectedTab == .phone ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                             PhoneSpaceView(onOpenPersona: { personaOpen = true })
                                 .amoreThemedSheet()
                                 .padding(.top, topInset)
@@ -297,7 +309,7 @@ struct RootView: View {
                             .accessibilityHidden(selectedTab != .phone)
                     }
                     if visitedSettings {
-                        Frozen(key: "settings|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .settings)|\(selectedTab == .settings ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)") {
+                        Frozen(key: "settings|\(ThemeManager.shared.activeCategory ?? "-")|\(selectedTab == .settings)|\(selectedTab == .settings ? topInset + tabBarReserve + rawBottomInset : 0)|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                             NavigationStack {
                                 SettingsView(controller: controller, embedded: true)
                             }
@@ -360,7 +372,7 @@ struct RootView: View {
     private var styledBase: some View {
         styledCanvas
         .overlay(alignment: .top) {
-            Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)") {
+            Frozen(key: "sysbar|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                 OperitSystemBar(values: ThemeManager.shared.config.operit)
             }
             .equatable()
@@ -459,7 +471,7 @@ struct RootView: View {
         }
         .onAppear {
             lockCard.register(controller: controller)
-            syncAppReturnWithPersona()
+            lockCard.reconcileAuthorization()
             speech.onCompletion = { [weak controller, weak speech] text in
                 guard let controller, !text.isEmpty else { return }
                 if !controller.draft.isEmpty { controller.draft += " " }
@@ -476,17 +488,13 @@ struct RootView: View {
             if phase == .inactive {
                 controller.prepareForBackground()
             } else if phase == .background {
-                syncAppReturnWithPersona()
-                // 锁其他 App（人设开启）：私有 API 弹回为主，B 方案通知弹回兜底
-                // （AppReturnNotifyService 切后台约 1 秒弹横幅，点横幅回 AmoreChat）。
                 controller.prepareForBackground()
                 cancelSpeech(); reader.stop()
                 autonomy.stopForegroundLoop()
                 BackgroundRefreshCoordinator.shared.schedule()
                 Task { await controller.flushLocalState() }
             } else if phase == .active {
-                syncAppReturnWithPersona()
-                lockCard.consumePendingReturn()
+                lockCard.reconcileAuthorization()
                 if !controller.isGenerating && !backend.isTestMode {
                     Task { await backend.refreshUser() }
                 }
@@ -495,10 +503,22 @@ struct RootView: View {
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
             if let reply { handleCompletedReply(reply, voicePlanned: controller.completedReplyVoicePlanned,
-                                                messageID: controller.completedReplyMessageID) }
+                                                messageID: controller.completedReplyMessageID,
+                                                lockDecided: controller.completedReplyLockDecided,
+                                                persona: controller.completedReplyPersona,
+                                                sessionID: controller.completedReplySessionID,
+                                                autonomous: controller.completedReplyIsAutonomous) }
         }
         .onChange(of: personaOpen) { _, open in
-            if !open { syncAppReturnWithPersona() }
+            if !open { lockCard.reconcileAuthorization() }
+        }
+        .onChange(of: lockCard.presented) { _, presented in
+            // 锁卡盖不住 sheet：出卡时关掉所有 sheet/搜索，锁才真锁住 AmoreChat 内。
+            if presented {
+                personaOpen = false; worldBookOpen = false; settingsOpen = false
+                modelSettingsOpen = false; historySearchOpen = false
+                if phoneGate.pendingPersonaName != nil { phoneGate.resolve(approved: false) }
+            }
         }
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
@@ -542,7 +562,7 @@ struct RootView: View {
             }
         }
         .overlay {
-            // 锁其他 App 弹回：惩罚卡片（AI 真写文案+10 分钟倒计时）。
+            // AI 决定锁手机：惩罚卡片（AI 真写文案+10 分钟倒计时，只锁 AmoreChat 内）。
             if lockCard.presented {
                 AppLockCardView(state: lockCard)
             }
@@ -579,20 +599,6 @@ struct RootView: View {
         styledSheets
     }
 
-    /// 人设「锁其他 App」是唯一开关：启用人设开了才弹回，关/换人设/删人设即停。
-    private func syncAppReturnWithPersona() {
-        let persona = ContextLibraryStore.shared.library.selectedPersona
-        AppReturnService.shared.syncWithPersonaLock(enabled: persona?.appLockEnabled ?? false,
-                                                    whitelist: persona?.appLockWhitelist ?? [])
-        // B 方案（免权限通知弹回）与人设锁同步：私有权限未生效/无白名单时兜底。
-        AppReturnNotifyService.shared.syncWithPersonaLock(
-            enabled: persona?.appLockEnabled ?? false,
-            whitelist: persona?.appLockWhitelist ?? [],
-            personaName: persona?.name ?? "TA",
-            privateBounceAvailable: AppReturnService.shared.running
-                && !AppReturnService.shared.permissionProbeFailed)
-    }
-
     private func dismissAnnouncement() {
         guard let first = announcements.first else { return }
         AnnouncementReadStore.markRead(first.id)
@@ -600,46 +606,60 @@ struct RootView: View {
     }
 
     /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
-    private func handleCompletedReply(_ reply: String, voicePlanned: Bool?, messageID: UUID? = nil) {
+    private func handleCompletedReply(_ reply: String, voicePlanned: Bool?, messageID: UUID? = nil, lockDecided: Bool = false,
+                                      persona snapshot: PersonaProfile? = nil, sessionID: UUID? = nil,
+                                      autonomous: Bool = false) {
+        // 生成开始时的人设快照：中途换人设，语音/音色/锁/图片仍按原人设。
+        let persona = snapshot ?? ContextLibraryStore.shared.library.selectedPersona
+        let personaName = persona?.name ?? "TA"
+        if !autonomous {
+            lockCard.presentIfAIDecided(reply: reply, decided: lockDecided, persona: persona)
+        }
+        // 回复只有锁标记时正文已剥空：只出锁卡，不发空通知/语音。
+        guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // 通知模式：回复完成发本地通知 + 灵动岛（后台也发）。
-        let personaName = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
         AmoreNotifications.shared.notify(title: "\(personaName) 回复了你",
                                          body: reply, personaName: personaName)
-        // AI 想看小手机：弹窗（不给逐次缩小）→ 同意后全屏拿走翻记录，见 PhoneTakeoverView。
-        if PhoneAccessGate.wantsPhoneAccess(reply) {
+        if !autonomous && !lockCard.presented && PhoneAccessGate.wantsPhoneAccess(reply) {
             Task { @MainActor in _ = await phoneGate.request(personaName: personaName) }
         }
-        let persona = ContextLibraryStore.shared.library.selectedPersona
-        // 形态只认生成开始时的快照：中途改开关不影响本条。
+        // 人设关了主动语音就不输出语音：生成中途关掉也拦下本条（改回文本形态），
+        // 不合成语音条、也不走本地自动朗读；手动点朗读不受影响。
+        let personaVoiceAllowed = persona.flatMap { snap in
+            ContextLibraryStore.shared.library.personas.first { $0.id == snap.id }?.proactiveVoiceEnabled
+        } ?? (persona == nil)
         // 代码/小手机/图片内容必须以文本呈现，不转语音。
         let richContent = reply.contains("```") || reply.contains("~~~") || reply.contains("![")
-        let useVoice = voicePlanned == true && !richContent
-        if voicePlanned == true && richContent { controller.markLatestReplyAsText() }
+        let useVoice = voicePlanned == true && personaVoiceAllowed && !richContent
+        if voicePlanned == true && (richContent || !personaVoiceAllowed) {
+            if let messageID { controller.markVoiceAsText(messageID: messageID) }
+            else { controller.markLatestReplyAsText() }
+        }
         var spokeProactively = false
         if useVoice {
             spokeProactively = true
             speakWithPersonaVoice(reply, persona: persona ?? PersonaProfile(name: personaName),
-                                  fallbackToLocal: false, messageID: messageID)
+                                  fallbackToLocal: false, messageID: messageID, sessionID: sessionID)
         }
-        if let persona {
+        if let persona, !autonomous, persona.proactiveImageEnabled, !reply.contains("![") {
             let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
-            if persona.proactiveImageEnabled,
-               persona.imageFrequency.shouldTrigger(replyCount: imageCount),
-               !reply.contains("![") {
+            if persona.imageFrequency.shouldTrigger(replyCount: imageCount) {
                 let token = backend.currentAccessToken
+                let targetSession = sessionID ?? controller.currentID
                 Task { @MainActor in
                     do {
                         let url = try await BackendExtrasClient.generateImage(
                             prompt: String(reply.prefix(500)), token: token)
-                        controller.appendProactiveImage(url: url)
+                        guard backend.currentAccessToken == token else { return }
+                        controller.appendProactiveImage(url: url, sessionID: targetSession)
                     } catch {
                         extrasNotice = error.localizedDescription
                     }
                 }
             }
         }
-        // 文本形态只朗读（若未静音），绝不挂语音条；语音形态不走本地朗读。
-        if !spokeProactively, !readerMuted, !settingsOpen, !modelSettingsOpen,
+        // 文本形态只朗读（若未静音且人设未关主动语音），绝不挂语音条；语音形态不走本地朗读。
+        if !spokeProactively, personaVoiceAllowed, !readerMuted, !settingsOpen, !modelSettingsOpen,
            !speech.isStarting, !speech.isRecording, !speech.isFinishing {
             reader.read(reply, voiceID: readerVoiceID)
         }
@@ -655,7 +675,7 @@ struct RootView: View {
     /// 按人设音色 TTS 播放；失败中文提示并可降级本地朗读，不崩溃。
     private func speakWithPersonaVoice(_ text: String, persona: PersonaProfile,
                                        fallbackToLocal: Bool, attachToReply: Bool = true,
-                                       messageID: UUID? = nil) {
+                                       messageID: UUID? = nil, sessionID: UUID? = nil) {
         let token = backend.currentAccessToken
         Task { @MainActor in
             do {
@@ -663,19 +683,10 @@ struct RootView: View {
                 // 合成成功直接播放一次，失败降级本地朗读。
                 // 等 TTS 真正生成好再一次性挂语音条；期间界面只显示思考/输入中。
                 // 合成失败自动重试，不把语音回复翻成文本。
-                var data: Data?
-                var lastError: Error?
-                for attempt in 0..<3 {
-                    do {
-                        data = try await BackendExtrasClient.synthesizeSpeech(
-                            text: text, voice: persona.selectedVoice, token: token)
-                        break
-                    } catch {
-                        lastError = error
-                        if attempt < 2 { try? await Task.sleep(for: .seconds(1.5)) }
-                    }
-                }
-                guard let data else { throw lastError ?? BackendExtrasError.unavailable("语音合成失败，请重新生成。") }
+                // 不自动重试：响应丢失时重试可能重复计费，失败给重新生成入口。
+                let data = try await BackendExtrasClient.synthesizeSpeech(
+                    text: text, voice: persona.selectedVoice, token: token)
+                guard backend.currentAccessToken == token else { return }
                 let fileName = try VoiceMessageStore.save(data: data)
                 let duration = VoiceMessageStore.duration(
                     of: VoiceMessageStore.directory.appendingPathComponent(fileName))
@@ -688,11 +699,13 @@ struct RootView: View {
                     ?? controller.attachVoiceToLatestReply(
                     clip: VoiceClip(fileName: fileName, duration: max(1, duration),
                                     transcript: text)) {
-                    // 自动播放走气泡播放器，波纹与播放状态同步、播完复位。
+                    // 只在原会话且未锁卡时自动播放；换会话只挂条不串播。
+                    if sessionID == nil || controller.currentID == sessionID, !lockCard.presented {
                     try VoiceClipPlayer.shared.toggle(
                         messageID: messageID,
                         clip: VoiceClip(fileName: fileName, duration: max(1, duration),
                                         transcript: text))
+                    }
                 }
             } catch {
                 if attachToReply {
@@ -729,7 +742,7 @@ struct RootView: View {
         return ZStack(alignment: .topLeading) {
             // 抽屉常驻聊天卡下方（关时被整卡盖住），首次打开不重建列表。
             // 底 inset 只留 home indicator：tab 栏随聊天卡移走/淡出。
-            Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
+            Frozen(key: "sidebar|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")|\(topInset)|\(rawBottomInset)|\(sidebarWidth)|\(fullHeight)") {
                 SidebarView(controller: controller,
                             topSafeAreaInset: topInset,
                             bottomSafeAreaInset: rawBottomInset,
@@ -771,7 +784,7 @@ struct RootView: View {
                     ProgressView("正在读取会话…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Frozen(key: "transcript|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
+                    Frozen(key: "transcript|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")|\(forceBottomSignal)|\(historyJump?.requestID.uuidString ?? "-")|\(exposed || settingsOpen || modelSettingsOpen || historySearchOpen)|\(readerVoiceID)") {
                         TranscriptView(controller: controller,
                                        onReadAloud: { text in
                             guard !speech.isStarting && !speech.isRecording && !speech.isFinishing else { return }
@@ -794,7 +807,7 @@ struct RootView: View {
                     }
                     .equatable()
                 }
-                Frozen(key: "composer|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
+                Frozen(key: "composer|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")|\(speech.isStarting || speech.isRecording || speech.isFinishing)|\(speech.transcript)|\(speech.isFinishing)|\(speech.requestingPermission)|\(keyboardDismissSignal)|\(bottomInset)|\(language)") {
                     ComposerView(controller: controller, onVoiceModeEntered: prepareSpeech,
                                  onInputFocus: { forceBottomSignal &+= 1 },
                                  onSpeechStart: beginSpeech, onSpeechStop: finishSpeech,
@@ -811,7 +824,7 @@ struct RootView: View {
             .padding(.top, topInset)
             .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
-                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)") {
+                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                     ZStack {
                         ThemeCanvas()
                         ThemeAmbientOverlay()
@@ -991,7 +1004,7 @@ struct RootView: View {
     }
 
     private var header: some View {
-        Frozen(key: "header|\(ThemeManager.shared.activeCategory ?? "-")|\(readerMuted)|\(ThemeManager.shared.configVersion)") {
+        Frozen(key: "header|\(ThemeManager.shared.activeCategory ?? "-")|\(readerMuted)|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
         ChatHeaderView(controller: controller, reader: reader, readerMuted: $readerMuted,
                        onSidebar: { setSidebar(!drawer.isOpen) },
                        onModels: { modelSettingsOpen = true },

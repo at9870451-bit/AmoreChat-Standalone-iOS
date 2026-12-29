@@ -92,11 +92,12 @@ struct OpenAICompatibleBackend: ChatBackend {
                         // 自动换域名重试（最多 2 次）；已开始输出的 interrupted 不重试防重复。
                         var attemptRequest = outbound
                         var attempt = 0
+                        let emitted = EmittedBox()
                         while true {
                             do {
                                 try await Self.receive(request: attemptRequest, session: transport,
                                                        acceptsSkillReceipts: acceptsSkillReceipts,
-                                                       requiresStop: options.summaryInstruction != nil, continuation: continuation)
+                                                       requiresStop: options.summaryInstruction != nil, continuation: continuation, onEmit: { emitted.value = true })
                                 break
                             } catch {
                                 let lineFailure: Bool
@@ -109,7 +110,7 @@ struct OpenAICompatibleBackend: ChatBackend {
                                     default: lineFailure = false
                                     }
                                 } else { lineFailure = false }
-                                guard acceptsSkillReceipts, lineFailure, attempt < 2,
+                                guard acceptsSkillReceipts, lineFailure, attempt < 2, !emitted.value,
                                       bodyFile == nil, !Task.isCancelled,
                                       let next = BackendConfig.rotateOrigin(),
                                       var components = attemptRequest.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) })
@@ -374,7 +375,8 @@ struct OpenAICompatibleBackend: ChatBackend {
     }
 
     private static func receive(request: URLRequest, session: URLSession, acceptsSkillReceipts: Bool,
-                                requiresStop: Bool, continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) async throws {
+                                requiresStop: Bool, continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation,
+                                onEmit: @escaping @Sendable () -> Void = {}) async throws {
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
         // stop/[DONE] may precede a connection that the service keeps open.
@@ -414,11 +416,11 @@ struct OpenAICompatibleBackend: ChatBackend {
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { throw AdapterError.invalidResponse }
             var state = CompletionState()
-            try emit(json: json, payloadKey: "message", status: http.statusCode, state: &state, to: continuation)
+            try emit(json: json, payloadKey: "message", status: http.statusCode, state: &state, to: continuation, onEmit: onEmit)
             guard state.didStop else { throw AdapterError.interrupted }
             guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
             if acceptsSkillReceipts, let receipts = SkillInjectionReceipt.parse(json["amore_skills"]) {
-                continuation.yield(.skills(receipts))
+                onEmit(); continuation.yield(.skills(receipts))
             }
             return
         }
@@ -434,7 +436,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             guard byteCount <= 16 * 1_024 * 1_024 else { throw AdapterError.invalidResponse }
             if let data = try parser.accept(byte) {
                 try consume(data: data, status: http.statusCode, acceptsSkillReceipts: acceptsSkillReceipts,
-                            state: &state, to: continuation)
+                            state: &state, to: continuation, onEmit: onEmit)
                 if state.didStop || state.didReceiveDone {
                     guard !requiresStop || state.didStop else { throw AdapterError.interrupted }
                     guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
@@ -448,13 +450,14 @@ struct OpenAICompatibleBackend: ChatBackend {
         // transport failure propagates without claiming successful completion.
         if let data = try parser.finish() {
             try consume(data: data, status: http.statusCode, acceptsSkillReceipts: acceptsSkillReceipts,
-                        state: &state, to: continuation)
+                        state: &state, to: continuation, onEmit: onEmit)
         }
         guard state.didStop || state.didReceiveDone else { throw AdapterError.interrupted }
         guard !requiresStop || state.didStop else { throw AdapterError.interrupted }
         guard state.didReceiveOutput else { throw AdapterError.invalidResponse }
     }
 
+    private final class EmittedBox: @unchecked Sendable { var value = false }
     private struct CompletionState {
         var didReceiveChoice = false
         var didReceiveOutput = false
@@ -464,7 +467,8 @@ struct OpenAICompatibleBackend: ChatBackend {
 
     private static func consume(data: String, status: Int, acceptsSkillReceipts: Bool,
                                 state: inout CompletionState,
-                                to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) throws {
+                                to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation,
+                                onEmit: @escaping @Sendable () -> Void = {}) throws {
         if data == "[DONE]" {
             guard state.didReceiveChoice, state.didReceiveOutput else { throw AdapterError.invalidResponse }
             state.didReceiveDone = true
@@ -478,11 +482,11 @@ struct OpenAICompatibleBackend: ChatBackend {
            json["error"] == nil, json["code"] == nil, WebSourceParser.sources(in: json).isEmpty {
             return
         }
-        try emit(json: json, payloadKey: "delta", status: status, state: &state, to: continuation)
+        try emit(json: json, payloadKey: "delta", status: status, state: &state, to: continuation, onEmit: onEmit)
         // Must run before receive() returns on finish_reason in this same SSE frame.
         if acceptsSkillReceipts, state.didStop, state.didReceiveOutput,
            let receipts = SkillInjectionReceipt.parse(json["amore_skills"]) {
-            continuation.yield(.skills(receipts))
+            onEmit(); continuation.yield(.skills(receipts))
         }
     }
 
@@ -514,7 +518,8 @@ struct OpenAICompatibleBackend: ChatBackend {
 
     private static func emit(json: [String: Any], payloadKey: String, status: Int,
                              state: inout CompletionState,
-                             to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation) throws {
+                             to continuation: AsyncThrowingStream<BackendChunk, Error>.Continuation,
+                             onEmit: @escaping @Sendable () -> Void = {}) throws {
         // Check errors before any content, including HTTP 200 error envelopes.
         if json["error"] != nil || json["code"] != nil { throw responseError(json: json, status: status) }
         guard let choices = json["choices"] as? [[String: Any]] else {
@@ -523,7 +528,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             let sources = WebSourceParser.sources(in: json)
             guard payloadKey == "delta", json["choices"] == nil, !sources.isEmpty
             else { throw AdapterError.invalidResponse }
-            continuation.yield(.sources(sources))
+            onEmit(); continuation.yield(.sources(sources))
             return
         }
         if choices.isEmpty {
@@ -531,7 +536,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             guard payloadKey == "delta", state.didReceiveChoice,
                   json["usage"] is [String: Any] else { throw AdapterError.invalidResponse }
             let sources = WebSourceParser.sources(in: json)
-            if !sources.isEmpty { continuation.yield(.sources(sources)) }
+            if !sources.isEmpty { onEmit(); continuation.yield(.sources(sources)) }
             return
         }
         let primary = choices.filter { ($0["index"] as? Int ?? 0) == 0 }
@@ -552,11 +557,11 @@ struct OpenAICompatibleBackend: ChatBackend {
             if let value = (payload["reasoning_content"] as? String) ?? (payload["reasoning"] as? String),
                !value.isEmpty {
                 if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { state.didReceiveOutput = true }
-                continuation.yield(.reasoning(value))
+                onEmit(); continuation.yield(.reasoning(value))
             }
             if let value = payload["content"] as? String, !value.isEmpty {
                 if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { state.didReceiveOutput = true }
-                continuation.yield(.text(value))
+                onEmit(); continuation.yield(.text(value))
             }
             // Yield the final delta/message first, even if that same choice is
             // truncated, filtered, or requests an unsupported tool.
@@ -573,7 +578,7 @@ struct OpenAICompatibleBackend: ChatBackend {
             // A source (even a nonempty one) is not answer/reasoning output and must
             // never make an otherwise empty response or premature [DONE] succeed.
             let sources = WebSourceParser.sources(in: json)
-            if !sources.isEmpty { continuation.yield(.sources(sources)) }
+            if !sources.isEmpty { onEmit(); continuation.yield(.sources(sources)) }
             if let reason = choice["finish_reason"] as? String {
                 // Only Chat Completions terminal values; no unverified vendor aliases.
                 switch reason.lowercased() {
