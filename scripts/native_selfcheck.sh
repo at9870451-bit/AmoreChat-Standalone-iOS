@@ -28,6 +28,7 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/DeepSeekImport.swift"
   "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift"
   "$ROOT/AmoreChat/Core/ChatModels.swift"
+  "$ROOT/AmoreChat/Core/VoiceMessage.swift"
   "$ROOT/AmoreChat/Core/WebSource.swift"
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
   "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
