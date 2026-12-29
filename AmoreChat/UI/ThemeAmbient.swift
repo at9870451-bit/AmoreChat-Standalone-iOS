@@ -14,19 +14,21 @@ struct ThemeAmbientOverlay: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AmoreAmbientSettings.enabledKey) private var particlesEnabled = true
     var preview: ThemeConfig.Animations? = nil
+    /// 非聊天 tab 时停粒子（四页保活隐藏页不跑 20fps，SwiftUI TimelineView paused 思路）。
+    var active: Bool = true
     private var effect: ThemeConfig.Animations? { preview ?? ThemeManager.shared.animations }
 
     /// 内置贴纸主题的轻量动态背景：只在聊天页（preview 为空）跑，
     /// 主题编辑预览不串入当前主题粒子。20fps、18 粒，Canvas 一次绘制。
     private var amorePalette: AmoreThemePalette? {
-        guard preview == nil, particlesEnabled, !reduceMotion, scenePhase == .active else { return nil }
+        guard active, preview == nil, particlesEnabled, !reduceMotion, scenePhase == .active else { return nil }
         return AmoreThemed.palette
     }
 
     /// AI 自定义主题的粒子（snow/fireworks 走 animations，其余走这里）：
     /// 颜色取主题图标 tint，形态按 AIThemeRuntime.particle。
     private var aiParticle: (kind: AmoreParticleKind, color: Color)? {
-        guard preview == nil, particlesEnabled, !reduceMotion, scenePhase == .active,
+        guard active, preview == nil, particlesEnabled, !reduceMotion, scenePhase == .active,
               AmoreThemed.palette == nil,
               let particle = AIThemeRuntime.particle else { return nil }
         let kind: AmoreParticleKind
@@ -43,10 +45,10 @@ struct ThemeAmbientOverlay: View {
     }
 
     private var snowEnabled: Bool {
-        !reduceMotion && scenePhase == .active && (effect?.snow?.enabled ?? false)
+        active && !reduceMotion && scenePhase == .active && (effect?.snow?.enabled ?? false)
     }
     private var fireworksEnabled: Bool {
-        !reduceMotion && scenePhase == .active && (effect?.fireworks?.enabled ?? false)
+        active && !reduceMotion && scenePhase == .active && (effect?.fireworks?.enabled ?? false)
     }
 
     var body: some View {

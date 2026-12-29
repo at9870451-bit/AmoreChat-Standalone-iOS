@@ -215,7 +215,7 @@ final class PersonaAutonomyEngine {
                 let message = "自主模式生成失败：\(error.localizedDescription) 点小条可重试。"
                 setError(message)
                 setNotice(message, isError: true)
-                nextRetryAt = Date.now.addingTimeInterval(15 * 60)
+                nextRetryAt = Date.now.addingTimeInterval(min(15 * 60, max(60, interval / 2)))
                 return
             }
         }
@@ -269,13 +269,20 @@ final class PersonaAutonomyEngine {
             let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
             if controller.appendAutonomousChatMessage(text, persona: persona) {
                 lastChatAt = .now
+                setError(nil)
                 AmoreNotifications.shared.notify(
                     title: "\(displayName(persona)) 给你发了消息", body: text,
                     personaName: displayName(persona))
+            } else {
+                // 空回复/正忙没落进会话：退避重试，不每分钟连环调模型。
+                lastChatAt = Date.now.addingTimeInterval(min(15 * 60, max(60, interval / 2)) - interval)
             }
         } catch {
-            // 失败 15 分钟后重试，不等满整个频率，也不每分钟连环耗额度。
-            lastChatAt = Date.now.addingTimeInterval(15 * 60 - interval)
+            // 失败不再静默：小条明确报错可重试，退避后自动再试。
+            let message = "AI 主动发消息失败：\(error.localizedDescription) 点小条可重试。"
+            setError(message)
+            setNotice(message, isError: true)
+            lastChatAt = Date.now.addingTimeInterval(min(15 * 60, max(60, interval / 2)) - interval)
         }
     }
 

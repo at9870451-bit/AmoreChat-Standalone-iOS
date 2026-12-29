@@ -41,19 +41,6 @@ struct MiniPhoneApp: Codable, Identifiable, Equatable, Sendable {
     var createdAt = Date.now
 }
 
-/// 模型输出的草稿（无 id/时间，解析后转 MiniPhoneApp）。
-private struct MiniPhoneAppDraft: Decodable {
-    var name: String?
-    var icon: String?
-    var type: String?
-    var content: MiniPhoneAppContent?
-    var layout: String?
-}
-
-private struct MiniPhoneAppsPayload: Decodable {
-    var apps: [MiniPhoneAppDraft]
-}
-
 @MainActor
 @Observable
 final class MiniPhoneAppStore {
@@ -289,8 +276,21 @@ enum AICustomize {
     """
 
     /// 从模型回复里抽出第一个完整 JSON 对象（容忍代码块/前后缀废话与额外大括号）。
+    /// 模型 JSON 常见跑偏修复（同安卓）：代码围栏、尾逗号、中文引号。
+    static func repairedJSONText(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "```json", with: " ")
+            .replacingOccurrences(of: "```", with: " ")
+        text = text.replacingOccurrences(of: "“", with: "\"")
+            .replacingOccurrences(of: "”", with: "\"")
+        if let regex = try? NSRegularExpression(pattern: ",\\s*([}\\]])") {
+            text = regex.stringByReplacingMatches(
+                in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        }
+        return text
+    }
+
     static func extractJSON(_ raw: String) throws -> Data {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = repairedJSONText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw AICustomizeError.emptyReply }
         let scalars = Array(trimmed)
         var start = 0
@@ -340,28 +340,145 @@ enum AICustomize {
         "wechat", "weather", "date", "note", "music", "wallet", "task", "list", "generic",
     ]
 
+    // 容错解析（同安卓 parseAiPhoneApps）：{"apps":[...]}、顶层 [...]、单个 app 对象、
+    // {"data":{"apps":[...]}}、字段别名 title/label、content 是字符串、items 是对象数组、
+    // 数字写成数字类型等都不再整批失败。此前 iOS 用严格 Decodable，同一模型安卓能建微信、苹果报 JSON 不行。
+    private static func stringValue(_ value: Any?) -> String? {
+        switch value {
+        case let text as String:
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        case let number as NSNumber:
+            return number.stringValue
+        default:
+            return nil
+        }
+    }
+
+    private static func stringList(_ value: Any?) -> [String]? {
+        switch value {
+        case let list as [Any]:
+            let items = list.compactMap { item -> String? in
+                if let text = stringValue(item) { return text }
+                if let dict = item as? [String: Any] {
+                    // items 写成 [{title,subtitle,time}] 时拼成一行展示。
+                    let parts = ["title", "name", "subtitle", "time", "body", "text"]
+                        .compactMap { stringValue(dict[$0]) }
+                    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+                }
+                return nil
+            }
+            return items.isEmpty ? nil : items
+        case let text as String:
+            let items = text.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return items.isEmpty ? nil : items
+        default:
+            return nil
+        }
+    }
+
+    private static func appFromObject(_ dict: [String: Any]) -> MiniPhoneApp? {
+        let contentDict = dict["content"] as? [String: Any] ?? [:]
+        guard let name = stringValue(dict["name"]) ?? stringValue(dict["title"])
+                ?? stringValue(dict["label"]) ?? stringValue(contentDict["title"]) else { return nil }
+        var content = MiniPhoneAppContent()
+        content.title = stringValue(contentDict["title"]) ?? stringValue(dict["title"]) ?? name
+        content.body = stringValue(contentDict["body"]) ?? stringValue(dict["body"])
+            ?? stringValue(dict["content"])
+        content.items = stringList(contentDict["items"]) ?? stringList(dict["items"])
+        content.city = stringValue(contentDict["city"]) ?? stringValue(dict["city"])
+        content.temperature = stringValue(contentDict["temperature"])
+            ?? stringValue(contentDict["temp"]) ?? stringValue(dict["temperature"])
+        content.condition = stringValue(contentDict["condition"]) ?? stringValue(dict["condition"])
+        content.dateText = stringValue(contentDict["dateText"]) ?? stringValue(contentDict["date"])
+            ?? stringValue(dict["dateText"])
+        let rawType = (stringValue(dict["type"]) ?? "").lowercased()
+        let type: String
+        switch rawType {
+        case "wechat", "chat": type = "wechat"
+        case "weather": type = "weather"
+        case "date", "calendar": type = "date"
+        case "note", "notes": type = "note"
+        case "music", "wallet", "task", "list", "generic": type = rawType
+        default:
+            if name.contains("微信") || name.contains("聊天") { type = "wechat" }
+            else if name.contains("天气") { type = "weather" }
+            else if name.contains("日历") || name.contains("日期") { type = "date" }
+            else if name.contains("笔记") || name.contains("备忘") { type = "note" }
+            else if name.contains("音乐") { type = "music" }
+            else if name.contains("钱包") { type = "wallet" }
+            else { type = "generic" }
+        }
+        if type == "wechat" { content.messages = [] } // 不存假联系人/假记录
+        let layout = stringValue(dict["layout"]) == "widget" ? "widget" : "grid"
+        return MiniPhoneApp(
+            name: String(name.prefix(8)),
+            icon: validSymbol(stringValue(dict["icon"])) ?? defaultIcon(for: type),
+            type: type, content: content, layout: layout)
+    }
+
     static func parseMiniPhoneApps(_ raw: String) throws -> [MiniPhoneApp] {
-        let data = try extractJSON(raw)
-        guard let payload = try? JSONDecoder().decode(MiniPhoneAppsPayload.self, from: data) else {
-            throw AICustomizeError.invalidJSON
+        let cleaned = repairedJSONText(raw)
+        guard !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AICustomizeError.emptyReply
         }
-        let apps = payload.apps.compactMap { draft -> MiniPhoneApp? in
-            let name = (draft.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return nil }
-            let type = knownTypes.contains(draft.type ?? "") ? draft.type! : "generic"
-            let layout = ["grid", "widget"].contains(draft.layout ?? "")
-                ? draft.layout! : "grid"
-            var content = draft.content ?? MiniPhoneAppContent()
-            if type == "wechat" { content.messages = [] } // 不存假联系人/假记录
-            return MiniPhoneApp(
-                name: String(name.prefix(8)),
-                icon: validSymbol(draft.icon) ?? defaultIcon(for: type),
-                type: type,
-                content: content,
-                layout: layout)
+        var objects: [[String: Any]] = []
+        var arrays: [[Any]] = []
+        if let data = try? extractJSON(cleaned),
+           let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            objects.append(root)
+            for key in ["apps", "app", "data", "list", "items"] {
+                if let list = root[key] as? [Any] { arrays.append(list) }
+                if let nested = root[key] as? [String: Any] {
+                    objects.append(nested)
+                    if let list = nested["apps"] as? [Any] { arrays.append(list) }
+                }
+            }
         }
-        guard !apps.isEmpty else { throw AICustomizeError.noApps }
-        return apps
+        // 顶层数组 [...]：抠第一个完整数组试解析。
+        if let start = cleaned.firstIndex(of: "[") {
+            var depth = 0, inString = false, escaped = false
+            var index = start
+            while index < cleaned.endIndex {
+                let c = cleaned[index]
+                if inString {
+                    if escaped { escaped = false }
+                    else if c == "\\" { escaped = true }
+                    else if c == "\"" { inString = false }
+                } else if c == "\"" { inString = true }
+                else if c == "[" { depth += 1 }
+                else if c == "]" {
+                    depth -= 1
+                    if depth == 0 {
+                        let slice = String(cleaned[start...index])
+                        if let list = (try? JSONSerialization.jsonObject(
+                            with: Data(slice.utf8))) as? [Any] {
+                            arrays.append(list)
+                        }
+                        break
+                    }
+                }
+                index = cleaned.index(after: index)
+            }
+        }
+        var apps: [MiniPhoneApp] = []
+        for list in arrays {
+            for item in list.prefix(4) {
+                guard let dict = item as? [String: Any],
+                      let app = appFromObject(dict),
+                      !apps.contains(where: { $0.name == app.name }) else { continue }
+                apps.append(app)
+            }
+            if !apps.isEmpty { break }
+        }
+        if apps.isEmpty {
+            for dict in objects {
+                if let app = appFromObject(dict) { apps = [app]; break }
+            }
+        }
+        guard !apps.isEmpty else { throw AICustomizeError.invalidJSON }
+        return Array(apps.prefix(4))
     }
 
     /// SF Symbols 名校验：只收小写字母/数字/点，且系统里真有这个符号。

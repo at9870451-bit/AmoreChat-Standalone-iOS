@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 @main
@@ -419,6 +420,12 @@ struct RootView: View {
         }
     }
 
+    private var autonomySignature: String {
+        guard let persona = ContextLibraryStore.shared.library.selectedPersona else { return "none" }
+        return "\(persona.id.uuidString)|\(persona.autonomousEnabled)|\(persona.autonomousInterval)"
+            + "|\(persona.chatAutonomousEnabled)|\(persona.chatAutonomousInterval)"
+    }
+
     private var styledOverlays: some View {
         styledBase
         .task(id: scenePhase) {
@@ -450,6 +457,11 @@ struct RootView: View {
         }
         .onChange(of: backend.sessionRevision) { _, _ in
             controller.setServerChatAuthorization(backend.chatAuthorization)
+        }
+        .onChange(of: autonomySignature) { _, _ in
+            // 人设保存/启用/改频率后立即检查，不等下一分钟循环（此前开了要等、像不能主动发）。
+            guard scenePhase == .active, !backend.isTestMode else { return }
+            Task { await autonomy.checkAndGenerate(controller: controller) }
         }
         .onChange(of: controller.isGenerating) { wasGenerating, isGenerating in
             if wasGenerating && !isGenerating && !backend.isTestMode && scenePhase == .active {
@@ -824,10 +836,10 @@ struct RootView: View {
             .padding(.top, topInset)
             .frame(width: size.width, height: fullHeight, alignment: .top)
             .background {
-                Frozen(key: "chatbg|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
+                Frozen(key: "chatbg|\(selectedTab == .chat)|\(ThemeManager.shared.activeCategory ?? "-")|\(ThemeManager.shared.configVersion)|\(ContextLibraryStore.shared.library.selectedPersonaID?.uuidString ?? "-")") {
                     ZStack {
                         ThemeCanvas()
-                        ThemeAmbientOverlay()
+                        ThemeAmbientOverlay(active: selectedTab == .chat)
                     }
                 }
                 .equatable()
@@ -885,6 +897,11 @@ struct RootView: View {
     private var tabBarReserve: CGFloat { keyboardVisible ? 0 : 68 }
 
     private func selectTab(_ tab: RootTab) {
+        // 切 tab 先关其他窗口（sheet/fullScreenCover/导航 push），再跳到目标 tab，
+        // 不让市场/人设等窗口盖在新 tab 上（视频同款问题）。
+        personaOpen = false; worldBookOpen = false; settingsOpen = false
+        modelSettingsOpen = false; historySearchOpen = false
+        Self.dismissPresentedWindows()
         if tab == .market { visitedMarket = true }
         if tab == .phone { visitedPhone = true }
         if tab == .settings { visitedSettings = true }
@@ -901,6 +918,25 @@ struct RootView: View {
         if tab == .chat || tab == .phone {
             Task { await autonomy.checkAndGenerate(controller: controller) }
         }
+    }
+
+    private static func dismissPresentedWindows() {
+        guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene.windows.first?.rootViewController else { return }
+        if root.presentedViewController != nil {
+            root.dismiss(animated: true)
+        }
+        func popNav(_ vc: UIViewController) {
+            if let nav = vc as? UINavigationController, nav.viewControllers.count > 1 {
+                nav.popToRootViewController(animated: false)
+            }
+            vc.children.forEach(popNav)
+        }
+        popNav(root)
     }
 
     /// 底栏形状与主题解耦：任何主题都是完整胶囊不溢出，主题只决定颜色/虚线/发光。

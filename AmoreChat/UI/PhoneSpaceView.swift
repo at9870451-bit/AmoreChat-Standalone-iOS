@@ -258,30 +258,39 @@ struct PhoneSpaceView: View {
             do {
                 let reply = try await controller.structuredReply(
                     systemPrompt: AICustomize.personaSystemPrompt(
-                        extra: "主人想打开你的小手机看看。你按自己的性格、隐私感和与主人的关系真心决定同意还是拒绝，不要无条件同意。只输出一行：同意：<一句话理由> 或 拒绝：<一句话理由>，不要输出其他内容。",
+                        extra: """
+                        【事实】你在 AmoreChat 里确实有自己的小手机，里面有你的日记、动态、仿微信、笔记等内容，                        主人现在申请打开看你的小手机。禁止回答「我没有小手机」「不存在需要同意的理由」之类否认小手机存在的话，                        也不要跳出人设谈系统/模型。你按自己的性格、隐私感和与主人的关系真心决定同意还是拒绝，不要无条件同意，                        也可以嘴硬、害羞、提条件，但结论必须明确。
+                        输出格式严格两部分：第一行只写「同意」或「拒绝」；第二行起用你自己的口吻第一人称说理由（1-3句，像真人说话）。
+                        """,
                         query: "打开小手机申请", sessions: controller.sessions,
                         currentSessionID: controller.currentID),
-                    userPrompt: "主人申请打开你的小手机，你同意吗？只输出一行：同意：理由 或 拒绝：理由。",
-                    maxTokens: 200)
-                let line = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                    userPrompt: "主人申请打开你的小手机，你同意吗？第一行只写同意或拒绝，第二行起说你的真实理由。",
+                    maxTokens: 400)
+                let raw = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                 // 申请期间切了人设，同意不算数。
                 guard libraryStore.library.selectedPersonaID == askedID else {
-                    notice = "人设已切换，刚才的同意不算数，请重新申请。"
+                    notice = "人设已切换，刚才的回复不算数，请重新申请。"
                     return
                 }
-                if line.hasPrefix("同意") {
+                // 容错判定：认首行/全文明确结论，「不同意/不答应」算拒绝；
+                // 展示 AI 原话全文，不用模板话术冒充 TA 的回答。
+                let firstLine = raw.components(separatedBy: .newlines).first ?? ""
+                let refused = raw.contains("不同意") || raw.contains("不答应")
+                    || firstLine.contains("拒绝") || firstLine.contains("不给看")
+                let agreed = !refused && (firstLine.contains("同意") || firstLine.contains("答应")
+                    || firstLine.contains("可以看") || firstLine.contains("给你看"))
+                if agreed {
                     consentedPersonaID = askedID
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                         owner = .ta
                         unlocked = false
                         dragOffset = 0
                     }
-                    notice = "\(personaName) 同意了：\(line.dropFirst(2).trimmingCharacters(in: CharacterSet(charactersIn: "：: ")))"
+                    notice = "\(personaName)：\(raw)"
+                } else if refused {
+                    notice = "\(personaName)：\(raw)"
                 } else {
-                    let reason = line.hasPrefix("拒绝")
-                        ? String(line.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "：: "))
-                        : line
-                    notice = "\(personaName) 拒绝了：\(reason.isEmpty ? "现在不想给你看。" : reason)"
+                    notice = "\(personaName)：\(raw.isEmpty ? "（没有回复）" : raw)\n（没听清 TA 同意还是拒绝，先不打开，再申请一次试试。）"
                 }
             } catch {
                 notice = "问 \(personaName) 失败（\(error.localizedDescription)），没有得到同意，先不打开 TA 的小手机。"
@@ -294,7 +303,7 @@ struct PhoneSpaceView: View {
     private var lockContent: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 64)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.everyMinute) { context in
                 VStack(spacing: 4) {
                     Text(Self.dateText(context.date))
                         .font(.system(size: 17, weight: .medium))
@@ -536,7 +545,7 @@ struct PhoneSpaceView: View {
     /// 时钟小组件 + 像素小人小组件（连戳三下互动，与输入栏挂件同一套触发）。
     private var clockWidget: some View {
         HStack(spacing: 14) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Self.timeText(context.date))
                         .font(.system(size: 40, weight: .semibold, design: .rounded))

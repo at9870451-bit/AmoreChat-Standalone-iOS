@@ -1,4 +1,49 @@
 import AppIntents
+import Foundation
+
+/// 锁定期回前台判定（纯函数，可单测）：只有 AI 已决定锁且倒计时未到才返回。
+/// 开关只是给 AI 权利、没在锁定期时一律不返回，不把「授权」变成「打开就锁」。
+enum AppLockReturnGate {
+    static func shouldReturn(unlockAt: Date?, now: Date = Date()) -> Bool {
+        guard let unlockAt else { return false }
+        return unlockAt > now
+    }
+}
+
+/// 快捷指令动作「锁定期回到 AmoreChat」：灵动岛虚拟点击的系统内替代。
+///
+/// 为什么不能虚拟点击灵动岛/浏览器：灵动岛 Live Activity 由系统渲染，
+/// App 在后台被挂起、读不到当前前台是哪个 App，iOS 也没有给第三方 App
+/// 合成触摸（虚拟点击）的公开 API，Widget 扩展更不能在后台轮询或点击。
+/// 能走通的只有系统自己的触发器：用户建「App 已打开」自动化，
+/// 打开其他 App 时系统唤醒本动作；本动作先在后台判断是否处于 AI 决定
+/// 的锁定期，是才请求系统把 AmoreChat 带回前台（ForegroundContinuableIntent），
+/// 不是锁定期则什么都不做、不打断用户。
+/// 注意：系统可能先弹确认才回前台（由 iOS 决定），不是无声虚拟点击，
+/// 需真机验证自动化立即运行时是否直接回、还是要先点确认。
+struct ReturnIfLockedIntent: ForegroundContinuableIntent {
+    static var title: LocalizedStringResource = "锁定期回到 AmoreChat"
+    static var description = IntentDescription(
+        "配合「App 已打开」自动化：处于 AI 决定的锁定期时回到 AmoreChat，没在锁时不打断。")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "应用名（可选）")
+    var appName: String?
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let name = (appName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty {
+            AppOpenReportStore.shared.recordOpened(appName: name, source: "锁定期自动化")
+        }
+        // presented 由持久化锁状态恢复（含人设仍授权校验）；再按 unlockAt 判未过期。
+        let state = AppLockCardState.shared
+        if state.presented, AppLockReturnGate.shouldReturn(unlockAt: state.unlockAt) {
+            throw needsToContinueInForegroundError()
+        }
+        return .result()
+    }
+}
 
 /// 快捷指令动作「回到 AmoreChat」：只打开本 App，不锁其他 App（iOS 锁不了）。
 struct OpenAmoreChatIntent: AppIntent {

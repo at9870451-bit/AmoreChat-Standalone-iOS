@@ -183,8 +183,10 @@ enum MemoryGraphBuilder {
         return text.count > 1_600 ? String(text.prefix(1_600)) : text
     }
 
-    /// 自包含 HTML 记忆网图：力导向布局、拖节点、点节点看详情、搜索高亮、
-    /// 导出 PNG。数据内嵌 JSON，离线可开，可分享发出去。
+    /// 自包含 HTML 记忆关系图（案件关系图风格）：深色底、彩色圆节点内白字、
+    /// 弧线箭头、边上黑底关系标签、左侧图例。力导向布局、拖节点、
+    /// 点节点看详情（选中时只亮相连边）、搜索高亮、导出 PNG。
+    /// 数据内嵌 JSON，离线可开，可分享发出去。
     static func html(graph: MemoryGraph, title: String) -> String {
         let data = (try? JSONEncoder().encode(graph)) ?? Data("{}".utf8)
         let json = (String(data: data, encoding: .utf8) ?? "{}")
@@ -196,55 +198,101 @@ enum MemoryGraphBuilder {
         return """
         <!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-        <title>\(safeTitle) · 记忆网</title>
+        <title>\(safeTitle) · 记忆关系图</title>
         <style>
-        body{margin:0;font-family:-apple-system,'PingFang SC',sans-serif;background:#fff7fa;color:#3a2b33;overflow:hidden}
-        header{position:fixed;top:0;left:0;right:0;padding:10px 12px;display:flex;gap:8px;align-items:center;background:rgba(255,247,250,.92);z-index:2}
-        header b{font-size:16px;white-space:nowrap} input{flex:1;min-width:0;padding:7px 10px;border:1px solid #f3c6d8;border-radius:999px;font-size:14px}
-        button{padding:7px 12px;border:0;border-radius:999px;background:#ff7aa8;color:#fff;font-size:14px;white-space:nowrap}
-        #tip{position:fixed;left:12px;right:12px;bottom:12px;background:#fff;border:1px solid #f3c6d8;border-radius:14px;padding:10px 12px;font-size:14px;display:none;z-index:2;box-shadow:0 4px 18px rgba(255,122,168,.18)}
-        #legend{position:fixed;top:52px;left:12px;font-size:12px;color:#8a6b78;z-index:2}
+        body{margin:0;font-family:-apple-system,'PingFang SC',sans-serif;background:#232b36;color:#f2f5f9;overflow:hidden}
+        header{position:fixed;top:0;left:0;right:0;padding:10px 12px 8px;z-index:3;background:linear-gradient(rgba(35,43,54,.96),rgba(35,43,54,.72) 78%,transparent)}
+        header h1{margin:0 0 8px;text-align:center;font-size:17px;font-weight:600;letter-spacing:.06em}
+        header .row{display:flex;gap:8px;align-items:center}
+        input{flex:1;min-width:0;padding:7px 12px;border:1px solid rgba(255,255,255,.22);border-radius:999px;font-size:14px;background:rgba(255,255,255,.08);color:#fff;outline:none}
+        input::placeholder{color:rgba(255,255,255,.45)}
+        button{padding:7px 12px;border:0;border-radius:999px;background:#1e88ff;color:#fff;font-size:14px;white-space:nowrap}
+        #tip{position:fixed;left:12px;right:12px;bottom:12px;background:rgba(16,20,27,.94);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.55;display:none;z-index:3;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+        #legend{position:fixed;left:14px;top:50%;transform:translateY(-50%);z-index:2;font-size:12px;color:rgba(255,255,255,.85);line-height:2;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+        .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0}
+        #hint{position:fixed;right:12px;bottom:12px;font-size:11px;color:rgba(255,255,255,.45);z-index:2}
         canvas{display:block;touch-action:none}
         </style></head><body>
-        <header><b>\(safeTitle) · 记忆网</b><input id="q" placeholder="搜记忆/主题"><button id="png">导出图片</button></header>
-        <div id="legend">粉=人设 蓝=我 紫=记忆 橙=主题 · 拖动节点 · 点节点看详情</div>
-        <canvas id="c"></canvas><div id="tip"></div>
+        <header><h1>\(safeTitle) · 记忆关系图</h1><div class="row"><input id="q" placeholder="搜记忆/主题"><button id="png">导出图片</button></div></header>
+        <div id="legend">
+        <div><span class="dot" style="background:#ff9800"></span>人设</div>
+        <div><span class="dot" style="background:#1e88ff"></span>我</div>
+        <div><span class="dot" style="background:#c04df9"></span>记忆</div>
+        <div><span class="dot" style="background:#22c55e"></span>主题</div>
+        </div>
+        <canvas id="c"></canvas><div id="tip"></div><div id="hint">拖动节点 · 点节点看详情</div>
         <script>
         const G=\(json);
-        const colors={persona:'#ff7aa8',user:'#5aa7ff',memory:'#9b7bff',topic:'#ffb020'};
+        const palette=['#ff9800','#1e88ff','#22c55e','#c04df9','#ff3b30','#38bdf8','#f5c518','#fb7185'];
+        function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h}
+        function colorFor(n){if(n.kind==='persona')return'#ff9800';if(n.kind==='user')return'#1e88ff';
+          if(n.kind==='topic')return'#22c55e';return palette[hash(n.id)%palette.length]}
         const cv=document.getElementById('c'),ctx=cv.getContext('2d'),tip=document.getElementById('tip');
         let W=0,H=0;function resize(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px'}resize();addEventListener('resize',resize);
-        const nodes=G.nodes.map((n,i)=>({...n,x:innerWidth/2+Math.cos(i*2.4)*(60+i*7),y:innerHeight/2+Math.sin(i*2.4)*(60+i*7),vx:0,vy:0,r:9+n.weight*1.6}));
+        const nodes=G.nodes.map((n,i)=>({...n,x:innerWidth/2+Math.cos(i*2.4)*(70+i*9),y:innerHeight/2+24+Math.sin(i*2.4)*(70+i*9),vx:0,vy:0,
+          r:n.kind==='persona'||n.kind==='user'?36:n.kind==='topic'?25+Math.min(n.weight,9):29,color:colorFor(n)}));
         const byId=Object.fromEntries(nodes.map(n=>[n.id,n]));
         const edges=G.edges.filter(e=>byId[e.source]&&byId[e.target]);
-        let drag=null,query='';
+        let drag=null,sel=null,query='';
         document.getElementById('q').addEventListener('input',e=>{query=e.target.value.trim()});
-        function pos(e){const t=e.touches?e.touches[0]:e;return{x:t.clientX,y:t.clientY}}
-        function pick(p){return nodes.find(n=>Math.hypot(n.x-p.x,n.y-p.y)<n.r+8)}
-        cv.addEventListener('pointerdown',e=>{drag=pick(pos(e));if(drag){tip.style.display='block';tip.textContent=drag.label+'：'+drag.detail}});
+        function pos(e){return{x:e.clientX,y:e.clientY}}
+        function pick(p){let best=null,bd=1e18;for(const n of nodes){const d=(n.x-p.x)**2+(n.y-p.y)**2;if(d<bd){bd=d;best=n}}
+          return best&&bd<Math.pow(best.r+10,2)?best:null}
+        cv.addEventListener('pointerdown',e=>{drag=pick(pos(e));sel=drag?drag.id:null;
+          if(drag){tip.style.display='block';tip.textContent=drag.label+'：'+drag.detail}else tip.style.display='none'});
         addEventListener('pointermove',e=>{if(drag){const p=pos(e);drag.x=p.x;drag.y=p.y;drag.vx=drag.vy=0}});
         addEventListener('pointerup',()=>drag=null);
         document.getElementById('png').onclick=()=>{const a=document.createElement('a');a.download='memory-graph.png';a.href=cv.toDataURL('image/png');a.click()};
+        function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+        function wrapInside(label,r){const per=4,max=per*3;let s=label.replace(/\\s+/g,'');
+          if(s.length>max)s=s.slice(0,max-1)+'…';const lines=[];
+          for(let i=0;i<s.length;i+=per)lines.push(s.slice(i,i+per));return lines}
+        function drawEdge(e){
+          const a=byId[e.source],b=byId[e.target];
+          const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+          const bend=Math.min(52,d*0.2)*((hash(e.source+'|'+e.target)%2)?1:-1);
+          const cx=(a.x+b.x)/2-uy*bend,cy=(a.y+b.y)/2+ux*bend;
+          const sx=a.x+ux*a.r,sy=a.y+uy*a.r,ex=b.x-ux*(b.r+3),ey=b.y-uy*(b.r+3);
+          const hot=!sel||e.source===sel||e.target===sel;
+          ctx.globalAlpha=hot?1:0.14;
+          ctx.strokeStyle='rgba(205,216,228,.62)';ctx.lineWidth=Math.min(0.9+e.weight*0.28,2);
+          ctx.beginPath();ctx.moveTo(sx,sy);ctx.quadraticCurveTo(cx,cy,ex,ey);ctx.stroke();
+          const ang=Math.atan2(ey-cy,ex-cx),ah=9;
+          ctx.fillStyle='rgba(225,233,242,.9)';ctx.beginPath();ctx.moveTo(ex,ey);
+          ctx.lineTo(ex-ah*Math.cos(ang-0.42),ey-ah*Math.sin(ang-0.42));
+          ctx.lineTo(ex-ah*Math.cos(ang+0.42),ey-ah*Math.sin(ang+0.42));ctx.closePath();ctx.fill();
+          if(e.label&&(hot||edges.length<=70)){
+            const mx=0.25*sx+0.5*cx+0.25*ex,my=0.25*sy+0.5*cy+0.25*ey;
+            let ta=Math.atan2(ey-sy,ex-sx);if(ta>Math.PI/2)ta-=Math.PI;if(ta<-Math.PI/2)ta+=Math.PI;
+            ctx.save();ctx.translate(mx,my);ctx.rotate(ta);
+            ctx.font='10px sans-serif';const tw=ctx.measureText(e.label).width;
+            ctx.fillStyle='rgba(8,10,14,.8)';rr(-tw/2-5,-8,tw+10,16,3);ctx.fill();
+            ctx.fillStyle='rgba(255,255,255,.92)';ctx.textAlign='center';ctx.textBaseline='middle';
+            ctx.fillText(e.label,0,0.5);ctx.restore();}
+          ctx.globalAlpha=1;}
         function tick(){
           for(const n of nodes){if(n===drag)continue;
-            let fx=(innerWidth/2-n.x)*0.002,fy=(innerHeight/2-n.y)*0.002;
-            for(const m of nodes){if(m===n)continue;const dx=n.x-m.x,dy=n.y-m.y,d2=dx*dx+dy*dy+40;fx+=dx/d2*260;fy+=dy/d2*260}
+            let fx=(innerWidth/2-n.x)*0.0016,fy=(innerHeight/2+24-n.y)*0.0016;
+            for(const m of nodes){if(m===n)continue;const dx=n.x-m.x,dy=n.y-m.y,d2=dx*dx+dy*dy+60;fx+=dx/d2*640;fy+=dy/d2*640}
             n.vx=(n.vx+fx)*0.82;n.vy=(n.vy+fy)*0.82;n.x+=n.vx;n.y+=n.vy;
-            n.x=Math.max(30,Math.min(innerWidth-30,n.x));n.y=Math.max(80,Math.min(innerHeight-30,n.y));}
-          for(const e of edges){const a=byId[e.source],b=byId[e.target];const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,f=(d-130)*0.004;
+            n.x=Math.max(42,Math.min(innerWidth-42,n.x));n.y=Math.max(112,Math.min(innerHeight-42,n.y));}
+          for(const e of edges){const a=byId[e.source],b=byId[e.target];const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,f=(d-168)*0.0035;
             if(a!==drag){a.x+=dx/d*f;a.y+=dy/d*f} if(b!==drag){b.x-=dx/d*f;b.y-=dy/d*f}}
           ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-          ctx.fillStyle='#fff7fa';ctx.fillRect(0,0,innerWidth,innerHeight);
-          ctx.font='11px sans-serif';
-          for(const e of edges){const a=byId[e.source],b=byId[e.target];
-            ctx.strokeStyle='rgba(180,130,155,.45)';ctx.lineWidth=Math.min(e.weight,4);
-            ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
-            ctx.fillStyle='#a07c8d';ctx.fillText(e.label,(a.x+b.x)/2+3,(a.y+b.y)/2-3);}
+          ctx.fillStyle='#232b36';ctx.fillRect(0,0,innerWidth,innerHeight);
+          for(const e of edges)drawEdge(e);
           for(const n of nodes){const hit=!query||n.label.includes(query)||n.detail.includes(query);
-            ctx.globalAlpha=hit?1:0.25;ctx.fillStyle=colors[n.kind]||'#999';
-            ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,7);ctx.fill();
-            ctx.fillStyle='#3a2b33';ctx.font=(n.kind==='memory'?'11px':'13px')+' sans-serif';
-            ctx.textAlign='center';ctx.fillText(n.label,n.x,n.y+n.r+14);ctx.globalAlpha=1;}
+            const dim=(query&&!hit)||(sel&&n.id!==sel&&!edges.some(e=>(e.source===sel&&e.target===n.id)||(e.target===sel&&e.source===n.id)));
+            ctx.globalAlpha=dim?0.22:1;
+            ctx.save();ctx.shadowColor=n.color;ctx.shadowBlur=18;
+            ctx.fillStyle=n.color;ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,7);ctx.fill();ctx.restore();
+            if(n.id===sel){ctx.lineWidth=2;ctx.strokeStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.arc(n.x,n.y,n.r+3,0,7);ctx.stroke()}
+            const lines=wrapInside(n.label,n.r);
+            ctx.fillStyle='#fff';ctx.font='600 '+(n.r>=34?13:11.5)+'px sans-serif';
+            ctx.textAlign='center';ctx.textBaseline='middle';
+            ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=3;
+            lines.forEach((line,i)=>ctx.fillText(line,n.x,n.y+(i-(lines.length-1)/2)*14));
+            ctx.shadowBlur=0;ctx.globalAlpha=1;}
           requestAnimationFrame(tick);}
         tick();
         </script></body></html>

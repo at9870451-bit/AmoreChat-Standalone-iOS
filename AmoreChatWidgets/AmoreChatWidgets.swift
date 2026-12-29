@@ -20,6 +20,9 @@ struct AmoreLiveActivity: Widget {
                 Spacer(minLength: 0)
             }
             .padding()
+            // 手动点锁屏卡片直达 AmoreChat。注意：这是用户真点击的入口，
+            // App 不能自己虚拟点击灵动岛（系统渲染、无合成触摸 API、后台挂起）。
+            .widgetURL(URL(string: "amorechat://open"))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -30,6 +33,8 @@ struct AmoreLiveActivity: Widget {
                         Text(context.state.title).font(.headline).lineLimit(1)
                         Text(context.state.message).font(.caption).lineLimit(2)
                     }
+                    // 展开态手动点击直达；紧凑/最小态点灵动岛系统默认就打开本 App。
+                    .widgetURL(URL(string: "amorechat://open"))
                 }
             } compactLeading: {
                 Image(systemName: "heart.fill").foregroundStyle(.pink)

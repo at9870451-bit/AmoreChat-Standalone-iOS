@@ -77,11 +77,11 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     /// 自主模式：主人离线没对话时人设也能自己写笔记/日记/假微信消息。
     /// 可选字段，旧存档缺键按 nil 解码（默认关）。
     var autonomousMode: Bool? = nil
-    /// 自主生成间隔（小时），可选 1/3/6/12/24，默认 6。
+    /// 自主生成间隔（小时），预设 1/3/6/12/24，也可自定义分钟（5 分钟–7 天），默认 6。
     var autonomousIntervalHours: Double? = nil
     /// 会话自主聊天：按频率在当前会话主动发一条。旧存档缺键默认关。
     var chatAutonomousMode: Bool? = nil
-    /// 会话自主聊天频率（分钟），可选 15/30/60/180/360，默认 60。
+    /// 会话自主聊天频率（分钟），预设 15/30/60/180/360，也可自定义（1 分钟–7 天），默认 60。
     var chatAutonomousIntervalMinutes: Double? = nil
     /// 给 AI 锁手机权利：开关只授权，不立即锁；AI 自己决定锁时才在 AmoreChat 内出锁卡。默认关。
     var appLockMode: Bool? = nil
@@ -94,10 +94,9 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     }
     var autonomousInterval: Double {
         get {
-            let value = autonomousIntervalHours ?? 6
-            return [1, 3, 6, 12, 24].contains(value) ? value : 6
+            return min(max(autonomousIntervalHours ?? 6, 5.0 / 60), 24 * 7)
         }
-        set { autonomousIntervalHours = newValue }
+        set { autonomousIntervalHours = min(max(newValue, 5.0 / 60), 24 * 7) }
     }
 
     var chatAutonomousEnabled: Bool {
@@ -106,10 +105,9 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     }
     var chatAutonomousInterval: Double {
         get {
-            let value = chatAutonomousIntervalMinutes ?? 60
-            return [15, 30, 60, 180, 360].contains(value) ? value : 60
+            return min(max(chatAutonomousIntervalMinutes ?? 60, 1), 60 * 24 * 7)
         }
-        set { chatAutonomousIntervalMinutes = newValue }
+        set { chatAutonomousIntervalMinutes = min(max(newValue, 1), 60 * 24 * 7) }
     }
     var appLockEnabled: Bool {
         get { appLockMode ?? false }

@@ -252,6 +252,13 @@ private struct PersonaEditor: View {
                     Text("每天").tag(24.0)
                 }
                 .accessibilityIdentifier("persona.autonomous.interval")
+                Stepper(value: Binding(
+                    get: { value.autonomousInterval * 60 },
+                    set: { value.autonomousInterval = $0 / 60 }),
+                        in: 5...(60 * 24 * 7), step: 5) {
+                    Text("自定义生成间隔：\(Self.intervalText(minutes: value.autonomousInterval * 60))")
+                }
+                .accessibilityIdentifier("persona.autonomous.interval.custom")
             }
             Toggle("会话自主聊天", isOn: $value.chatAutonomousEnabled)
                 .accessibilityIdentifier("persona.autonomous.chat.toggle")
@@ -264,6 +271,13 @@ private struct PersonaEditor: View {
                     Text("每 6 小时").tag(360.0)
                 }
                 .accessibilityIdentifier("persona.autonomous.chat.interval")
+                Stepper(value: Binding(
+                    get: { value.chatAutonomousInterval },
+                    set: { value.chatAutonomousInterval = $0 }),
+                        in: 1...(60 * 24 * 7), step: 1) {
+                    Text("自定义聊天频率：\(Self.intervalText(minutes: value.chatAutonomousInterval))")
+                }
+                .accessibilityIdentifier("persona.autonomous.chat.interval.custom")
             }
             Text("会话自主聊天开启后，TA 会按频率在当前会话主动发一条消息（真调当前模型，可能消耗额度；你正在聊天生成时不打断，错过不补刷）。只有当前选中人设会运行；会话自主聊天只在 App 打开时检查，后台只跑小手机自主。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -273,6 +287,14 @@ private struct PersonaEditor: View {
         appLockSection
     }
 
+    static func intervalText(minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        if total < 60 { return "每 \(total) 分钟" }
+        if total % (60 * 24) == 0 { return "每 \(total / (60 * 24)) 天" }
+        if total % 60 == 0 { return "每 \(total / 60) 小时" }
+        return "每 \(total / 60) 小时 \(total % 60) 分钟"
+    }
+
     @ViewBuilder private var appLockSection: some View {
         Section("锁手机") {
             Toggle("给 AI 锁手机权利", isOn: $value.appLockEnabled)
@@ -280,7 +302,9 @@ private struct PersonaEditor: View {
             Text("打开只是把权利给 AI，不会马上锁。锁不锁由 AI 按人设和当下情况自己决定，"
                 + "AI 决定锁时才在 AmoreChat 内出锁卡（10 分钟自动解开）。")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("苹果限制：只能锁 AmoreChat 内，其他 App 锁不了。打开其他 App 不会被弹回、不会被拦截；"
+            Text("苹果限制：只能锁 AmoreChat 内，其他 App 锁不了，灵动岛也识别不了前台应用、"
+                + "更不能虚拟点击灵动岛返回。想锁定期打开其他 App 自动回来，点下面「检测其他应用」"
+                + "按步骤建快捷指令自动化（锁定期回到 AmoreChat）；辅助触控只能手动点悬浮球一键回、不能自动替点；没建自动化时打开其他 App 不弹回，"
                 + "倒计时内回到 AmoreChat 仍显示锁卡。")
                 .font(.caption).foregroundStyle(.secondary)
             if value.appLockEnabled {

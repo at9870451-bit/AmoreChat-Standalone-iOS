@@ -27,6 +27,10 @@ struct MemoryGraphView: View {
         }
         .navigationTitle("记忆网")
         .navigationBarTitleDisplayMode(.inline)
+        // 关系图深色底：导航栏同色，避免顶部一条浅色。
+        .toolbarBackground(Color(red: 0.137, green: 0.169, blue: 0.212), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if let shareURL {
@@ -64,6 +68,8 @@ private struct MemoryGraphWebView: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
+        view.backgroundColor = UIColor(red: 0.137, green: 0.169, blue: 0.212, alpha: 1)
+        view.scrollView.backgroundColor = view.backgroundColor
         view.loadHTMLString(html, baseURL: nil)
         return view
     }
