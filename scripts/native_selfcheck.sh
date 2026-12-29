@@ -29,7 +29,7 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/DeepSeekImport.swift"
   "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift"
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift"
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift"
   "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
@@ -66,7 +66,7 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/PersonaEngine.swift" \
   "$ROOT/scripts/native_miniapp_selfcheck.swift" -o "$WORK/native-miniapp-selfcheck"
 "$WORK/native-miniapp-selfcheck" "$WORK"
@@ -92,7 +92,7 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
   "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
@@ -118,7 +118,7 @@ xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" \
   "$ROOT/AmoreChat/Core/BackendCDNVerification.swift" \
   "$ROOT/AmoreChat/Core/ModelNoRedirect.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
@@ -145,7 +145,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/OperitSummarySource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
@@ -171,7 +171,7 @@ xcrun --sdk macosx swiftc -O \
   -parse-as-library -swift-version 5 -sdk "$SDK" \
   -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ChatHTTPFailurePolicy.swift" \
@@ -208,7 +208,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/DeepSeekImport.swift" \
   "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift" \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
-  "$ROOT/AmoreChat/Core/VoiceClipSelfCheck.swift" \
+  "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/WebSource.swift" \
   "$ROOT/AmoreChat/Core/ContextCompactionState.swift" \
   "$ROOT/AmoreChat/Core/ZIPAttachmentText.swift" \
