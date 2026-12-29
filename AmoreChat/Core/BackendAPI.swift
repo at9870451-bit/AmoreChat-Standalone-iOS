@@ -594,9 +594,11 @@ actor BackendClient {
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String,
                                                   body: B?, token: String?, as type: T.Type) async throws -> T {
-        // 线路切换：只读请求与登录/续期在网络失败、网关拦截、5xx 时自动换域名重试
-        // （最多试遍候选域名）；注册/下单等不可重放的写操作不重试。
-        let retryable = method == "GET" || path == "/api/v1/auth/refresh" || path == "/api/v1/auth/login"
+        // 线路切换：只读请求与登录在网络失败、网关拦截、5xx 时自动换域名重试
+        // （最多试遍候选域名）；refresh 是轮换型写操作绝不重放——首发可能已被
+        // 服务端消费只是响应丢失，重放旧 refreshToken 会被判 INVALID_REFRESH
+        // 直接判死账号。注册/下单等不可重放的写操作同样不重试。
+        let retryable = method == "GET" || path == "/api/v1/auth/login"
         let attempts = (retryable && resolvesOrigin) ? min(3, BackendConfig.candidateBaseURLs.count) : 1
         var lastError: Error = BackendError.network
         for attempt in 0..<max(1, attempts) {

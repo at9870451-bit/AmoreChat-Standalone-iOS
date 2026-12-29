@@ -9,6 +9,7 @@ import Observation
 struct TranscriptView: View {
     @Bindable var controller: ChatController
     let onReadAloud: (String) -> Void
+    var onRetryVoice: (UUID, String) -> Void = { _, _ in }
     var onBackgroundTap: () -> Void = {}
     var forceBottomSignal: Int = 0
     var jump: HistoryJump? = nil
@@ -56,7 +57,7 @@ struct TranscriptView: View {
                         ForEach(storedMessages[window]) { message in
                             MessageHost(controller: controller, stored: message,
                                         isLast: latestID == message.id,
-                                        onReadAloud: onReadAloud,
+                                        onReadAloud: onReadAloud, onRetryVoice: onRetryVoice,
                                         transcriptWidth: max(180, min(780, viewport.size.width - 43)),
                                         onOpenMiniApp: { openedMiniApp = $0 })
                                 .id(message.id)
@@ -291,6 +292,7 @@ private struct MessageHost: View {
     let stored: ChatMessage
     let isLast: Bool
     let onReadAloud: (String) -> Void
+    var onRetryVoice: (UUID, String) -> Void = { _, _ in }
     let transcriptWidth: CGFloat
     let onOpenMiniApp: (MiniAppLaunch) -> Void
 
@@ -316,7 +318,8 @@ private struct MessageHost: View {
                    themeVersion: ThemeManager.shared.configVersion,
                    operit: ThemeManager.shared.config.operit,
                    onOpenMiniApp: onOpenMiniApp,
-                   onVoiceTranscript: { controller.setVoiceTranscript(messageID: message.id, transcript: $0) })
+                   onVoiceTranscript: { controller.setVoiceTranscript(messageID: message.id, transcript: $0) },
+                   onRetryVoice: { onRetryVoice(message.id, message.content) })
             .equatable()
     }
 }
@@ -350,6 +353,7 @@ private struct MessageRow: View, Equatable {
     var operit: OperitThemeValues? = nil
     let onOpenMiniApp: (MiniAppLaunch) -> Void
     var onVoiceTranscript: (String) -> Void = { _ in }
+    var onRetryVoice: () -> Void = {}
     @State private var showDeleteConfirm = false
     @State private var showEdit = false
     @State private var editDraft = ""
@@ -379,13 +383,6 @@ private struct MessageRow: View, Equatable {
         return MiniAppExtractor.extract(from: message.content)
     }
 
-    private var thinkingTitle: Text {
-        if message.status == .failed && message.content.isEmpty { return Text("思考已中断") }
-        if let duration = message.reasoningDuration, duration.isFinite, duration > 0 {
-            return Text("已思考（用时 \(Int(min(86_400, max(1, duration.rounded())))) 秒）")
-        }
-        return Text("已思考")
-    }
 
     var body: some View {
         // miniAppDraft 只算一次（此前 shownContent 与卡片各 extract 一遍全文）。
@@ -395,53 +392,37 @@ private struct MessageRow: View, Equatable {
             systemNotice
         } else {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
-            if let operit {
+            // 名称关掉时不进 VStack，否则零高子视图仍占 spacing 留空位。
+            if let operit, operit.messageShowsName(user: isUser) {
                 OperitMessageHeading(values: operit, user: isUser)
                     .padding(isUser ? .trailing : .leading, avatarLayout.avatarGutter)
             }
             MessageAvatarRow(layout: avatarLayout, columnWidth: transcriptWidth) {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 12) {
-                if MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
-                    MessageThinkingView(message: message, showProcess: operit?.bool("show_thinking_process") != false)
+                // 思考过程：自定义/显示选项可开关，默认关。
+                if MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") == true).visible {
+                    MessageThinkingView(message: message, showProcess: true)
                 }
-                // 形态生成开始定死：语音形态从头到尾只显示语音（生成中占位），
+                // 形态生成开始定死：语音形态等 TTS 生成好再一次性显示语音条，期间只显示输入中点点，
                 // 文本形态只显示文本，不中途互转。旧存档 nil 按有无语音判断。
                 let voiceForm = !isUser && draft == nil && message.status != .failed
                     && (message.voiceReplyPlanned == true
                         || (message.voiceReplyPlanned == nil && message.voice != nil))
                 if let voice = message.voice {
                     VoiceBubbleView(messageID: message.id, clip: voice, isUser: isUser,
-                                    fallbackText: message.content,
+                                    fallbackText: message.content, operit: operit,
                                     onTranscript: onVoiceTranscript)
-                } else if voiceForm {
-                    HStack(spacing: 10) {
-                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 15, weight: .semibold))
-                        HStack(spacing: 3) {
-                            ForEach(0..<12, id: \.self) { i in
-                                Capsule().frame(width: 3, height: [8,14,20,14,8,12,18,10][i % 8]).opacity(0.45)
-                            }
-                        }
-                        Text(message.status == .streaming ? "正在说话…" : "语音生成中…")
-                            .font(.system(size: 14)).foregroundStyle(ChatTheme.muted)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(ChatTheme.text)
-                    .padding(.horizontal, 14)
-                    .frame(width: 220, height: 44, alignment: .leading)
-                    .background(ChatTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .accessibilityIdentifier("message.voice.pending")
                 }
-                if message.voice == nil && !voiceForm && !message.content.isEmpty {
-                    let shownContent = draft != nil
-                        ? MiniAppExtractor.visibleChatText(message.content) : message.content
+                let shownContent = draft != nil
+                    ? MiniAppExtractor.visibleChatText(message.content) : message.content
+                // 可见正文为空（如小手机草稿剥离后无文本）时整块不进 VStack，不留空位。
+                if message.voice == nil && !voiceForm && !shownContent.isEmpty {
                     Group {
                         if isUser {
                             UserMessageBubble(source: message.content,
                                 maximumWidth: min(bodyColumnWidth, transcriptWidth * CGFloat(ThemeProtocol.clamped(userBubble?.maxWidthRatio, 0.35...1, fallback: 0.78))),
                                 bubble: userBubble, operit: operit, themeVersion: themeVersion)
                                 .equatable()
-                        } else if shownContent.isEmpty {
-                            EmptyView()
                         } else {
                             RichTextView(source: shownContent, isStreaming: message.status == .streaming,
                                          assistantBubble: assistantBubble, operit: operit, themeVersion: themeVersion)
@@ -452,12 +433,24 @@ private struct MessageRow: View, Equatable {
                                 }
                         }
                     }
-                } else if message.status == .streaming && !MessageThinkingPresentation(
-                    message: message, showProcess: operit?.bool("show_thinking_process") != false).visible {
+                } else if (message.status == .streaming || (voiceForm && message.voice == nil))
+                    && message.voiceSynthesisFailed != true
+                    && !MessageThinkingPresentation(message: message, showProcess: operit?.bool("show_thinking_process") == true).visible {
                     if operit?.bool("show_chat_floating_dots_animation") != false { ThinkingDots().frame(minHeight: 37, alignment: .leading) }
                     else { Text("正在生成…").font(.footnote).foregroundStyle(ChatTheme.muted).frame(minHeight: 37) }
                 }
-                if let operit { OperitMessageStatistics(message: message, values: operit) }
+                if voiceForm && message.voice == nil && message.voiceSynthesisFailed == true {
+                    Button(action: onRetryVoice) {
+                        Label("语音没发出来，重新生成", systemImage: "arrow.clockwise")
+                            .font(.system(size: 13))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(ChatTheme.muted)
+                    .accessibilityIdentifier("message.voice.retry")
+                }
+                // 统计类显示选项全关时不进 VStack，布局直接收缩不留空位。
+                if let operit, OperitMessageStatistics(message: message, values: operit).isVisible {
+                    OperitMessageStatistics(message: message, values: operit)
+                }
                 if let draft {
                     MiniAppCard(draft: draft) {
                         onOpenMiniApp(MiniAppLaunch(id: message.id.uuidString + "-" + draft.fingerprint,
@@ -470,7 +463,7 @@ private struct MessageRow: View, Equatable {
                         .accessibilityLabel("分享附件：\(item.name)")
                         .accessibilityIdentifier("message.attachment")
                 }
-                if !isUser, let sources = message.sources, !sources.isEmpty {
+                if !isUser, operit?.bool("show_web_sources") != false, !(voiceForm && message.voice == nil), let sources = message.sources, !sources.isEmpty {
                     WebSourcesChip(sources: sources)
                 }
                 if !isUser, message.versionCount > 1, message.status != .streaming {
@@ -745,6 +738,7 @@ private struct VoiceBubbleView: View {
     let clip: VoiceClip
     let isUser: Bool
     let fallbackText: String
+    var operit: OperitThemeValues? = nil
     var onTranscript: (String) -> Void = { _ in }
     @State private var player = VoiceClipPlayer.shared
     @State private var transcript: String?
@@ -761,6 +755,16 @@ private struct VoiceBubbleView: View {
         if !fallbackText.isEmpty { return fallbackText }
         return nil
     }
+    private var side: String { isUser ? "user" : "ai" }
+    private var bubbleColor: Color {
+        ThemeColor.parse(operit?.hex("voice_\(side)_bubble_color"),
+                         fallback: isUser ? ChatTheme.accent : ChatTheme.surface)
+    }
+    private var bubbleTextColor: Color {
+        ThemeColor.parse(operit?.hex("voice_\(side)_text_color"),
+                         fallback: isUser ? Color.white : ChatTheme.text)
+    }
+    private var cornerRadius: CGFloat { CGFloat(operit?.bounded("voice_bubble_corner_radius", 0...24) ?? 12) }
     private var bubbleWidth: CGFloat {
         min(260, max(110, 90 + CGFloat(clip.duration) * 6 + CGFloat((clip.transcript ?? fallbackText).count) * 1.2))
     }
@@ -776,12 +780,12 @@ private struct VoiceBubbleView: View {
                         .monospacedDigit()
                     if !isUser { Spacer(minLength: 0) }
                 }
-                .foregroundStyle(isUser ? Color.white : ChatTheme.text)
+                .foregroundStyle(bubbleTextColor)
                 .padding(.horizontal, 14)
                 .frame(width: bubbleWidth, height: 44)
-                .background(isUser ? ChatTheme.accent : ChatTheme.surface,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(bubbleColor,
+                            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("语音消息 \(clip.secondsLabel)，\(isThis && player.isPlaying ? "暂停" : "播放")")
@@ -795,8 +799,8 @@ private struct VoiceBubbleView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(ChatTheme.text)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(ChatTheme.surface.opacity(0.85),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(bubbleColor.opacity(0.85),
+                                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .frame(maxWidth: 300, alignment: isUser ? .trailing : .leading)
                     .textSelection(.enabled)
             } else if transcribing {

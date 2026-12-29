@@ -79,6 +79,14 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
     var autonomousMode: Bool? = nil
     /// 自主生成间隔（小时），可选 1/3/6/12/24，默认 6。
     var autonomousIntervalHours: Double? = nil
+    /// 会话自主聊天：按频率在当前会话主动发一条。旧存档缺键默认关。
+    var chatAutonomousMode: Bool? = nil
+    /// 会话自主聊天频率（分钟），可选 15/30/60/180/360，默认 60。
+    var chatAutonomousIntervalMinutes: Double? = nil
+    /// 锁其他 App：离开 AmoreChat 时通知提醒回来（iOS 不能强制拉回）。默认关。
+    var appLockMode: Bool? = nil
+    /// 锁手机白名单：勾选能打开的 App 的 Bundle ID，其余打开弹回。旧存档缺键默认空。
+    var appLockWhitelistIDs: [String]? = nil
 
     var autonomousEnabled: Bool {
         get { autonomousMode ?? false }
@@ -90,6 +98,26 @@ struct PersonaProfile: Codable, Identifiable, Equatable, Sendable {
             return [1, 3, 6, 12, 24].contains(value) ? value : 6
         }
         set { autonomousIntervalHours = newValue }
+    }
+
+    var chatAutonomousEnabled: Bool {
+        get { chatAutonomousMode ?? false }
+        set { chatAutonomousMode = newValue }
+    }
+    var chatAutonomousInterval: Double {
+        get {
+            let value = chatAutonomousIntervalMinutes ?? 60
+            return [15, 30, 60, 180, 360].contains(value) ? value : 60
+        }
+        set { chatAutonomousIntervalMinutes = newValue }
+    }
+    var appLockEnabled: Bool {
+        get { appLockMode ?? false }
+        set { appLockMode = newValue }
+    }
+    var appLockWhitelist: [String] {
+        get { appLockWhitelistIDs ?? [] }
+        set { appLockWhitelistIDs = newValue.isEmpty ? nil : newValue }
     }
 
     var proactiveVoiceEnabled: Bool {
@@ -177,6 +205,14 @@ struct ContextLibrary: Codable, Equatable, Sendable {
         if let ledger = PersonaEngine.injection(sessions: sessions, includeCore: false) {
             parts.append(ledger)
         }
+        // 记忆网：相关子图随内置提示词发送，模型按节点关系回忆旧事。
+        if PersonaEngine.isEnabled || (selectedPersona?.memoryEnabled ?? false) {
+            let graph = MemoryGraphBuilder.build(
+                personaName: selectedPersona?.name ?? "", sessions: sessions)
+            if let graphText = MemoryGraphBuilder.promptText(graph: graph, query: query) {
+                parts.append(graphText)
+            }
+        }
         // 世界书百分百注入：启用的书全部进入，不按本数/条数截断、不丢启用条目；
         // 有条目的书注入全部常驻条目 + 关键词命中条目（常驻在前、命中数多在前
         // 做相关性排序），无条目的书全文常驻。
@@ -232,12 +268,19 @@ struct ContextLibrary: Codable, Equatable, Sendable {
     }
 
     private func tokens(_ text: String) -> [String] {
+        // 整词 + 中文二元组一起匹配：中文无空格时整句成词命中率太低，
+        // 二元组让「上次答应的猫粮」能召回含「猫粮/答应」的旧消息。
+        var result: [String] = []
+        var seen = Set<String>()
         let cleaned = text.lowercased().components(separatedBy: CharacterSet.punctuationCharacters
-            .union(.whitespacesAndNewlines)).filter { $0.count >= 2 }.prefix(30)
-        if !cleaned.isEmpty { return cleaned.map { String($0.prefix(24)) } }
-        let chars = Array(text.lowercased())
-        if chars.count <= 2 { return chars.isEmpty ? [] : [String(chars)] }
-        return (0..<(chars.count - 1)).prefix(30).map { String(chars[$0...$0 + 1]) }
+            .union(.whitespacesAndNewlines)).filter { $0.count >= 2 }
+        for word in cleaned where seen.insert(String(word.prefix(24))).inserted {
+            result.append(String(word.prefix(24)))
+        }
+        for topic in MemoryGraphBuilder.topics(in: text) where seen.insert(topic).inserted {
+            result.append(topic)
+        }
+        return Array(result.prefix(40))
     }
 }
 

@@ -14,13 +14,13 @@ struct WebSourcesChip: View {
         let items = safeSources
         if !items.isEmpty {
             Button { showsSources = true } label: {
-                HStack(spacing: 9) {
-                    HStack(spacing: -7) {
+                HStack(spacing: 7) {
+                    HStack(spacing: -6) {
                         ForEach(Array(previewSites.enumerated()), id: \.element) { index, site in
                             Text(String(site.replacingOccurrences(of: "www.", with: "").prefix(1)).uppercased())
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
                                 .foregroundStyle(ChatTheme.text)
-                                .frame(width: 23, height: 23)
+                                .frame(width: 18, height: 18)
                                 .background(siteColor(index), in: Circle())
                                 .overlay { Circle().strokeBorder(ChatTheme.surface, lineWidth: 1.5) }
                                 .zIndex(Double(4 - index))
@@ -28,10 +28,10 @@ struct WebSourcesChip: View {
                         }
                     }
                     Text("\(items.count) 个网页")
-                        .font(.system(size: 14))
+                        .font(.system(size: 12))
                         .foregroundStyle(ChatTheme.muted)
                 }
-                .padding(.horizontal, 13).padding(.vertical, 9)
+                .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(ChatTheme.canvas, in: Capsule())
                 .overlay { Capsule().strokeBorder(ChatTheme.line, lineWidth: 0.7) }
                 .contentShape(Capsule())

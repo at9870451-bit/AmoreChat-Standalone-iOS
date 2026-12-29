@@ -50,6 +50,7 @@ final class PersonaAutonomyEngine {
     }
 
     var isEnabled: Bool { persona?.autonomousEnabled == true }
+    var isChatEnabled: Bool { persona?.chatAutonomousEnabled == true }
 
     private var personaStatePrefix: String {
         let id = persona?.id.uuidString ?? "unselected"
@@ -177,7 +178,11 @@ final class PersonaAutonomyEngine {
         // 模型/鉴权未就绪（冷启动服务器模型还没加载完）时静默等下一分钟循环，
         // 不报错、不退避 15 分钟——此前首次检查必失败，用户看到「AI 不能用」。
         guard !generating, !controller.isGenerating, controller.backendReady,
-              let persona, persona.autonomousEnabled else { return }
+              let persona, persona.autonomousEnabled || persona.chatAutonomousEnabled else { return }
+        if persona.chatAutonomousEnabled {
+            await checkChatAutonomous(controller: controller, persona: persona, force: force)
+            guard persona.autonomousEnabled, !controller.isGenerating else { return }
+        }
         if let nextRetryAt, Date.now < nextRetryAt, !force { return }
         let interval = persona.autonomousInterval * 3600
         let dueRounds: Int
@@ -219,6 +224,59 @@ final class PersonaAutonomyEngine {
             setNotice(dueRounds > 1
                       ? "\(name) 补写了 \(generated.count) 轮：\(generated.joined(separator: "、"))，去小手机看看。"
                       : "\(name) 刚写了一条\(generated[0])，去小手机看看。")
+        }
+    }
+
+    // MARK: - 会话自主聊天
+
+    private var lastChatAt: Date? {
+        get {
+            let value = UserDefaults.standard.double(forKey: personaStatePrefix + "lastChatAt")
+            return value > 0 ? Date(timeIntervalSince1970: value) : nil
+        }
+        set {
+            let key = personaStatePrefix + "lastChatAt"
+            if let newValue { UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
+
+    /// 到频率就在当前会话主动发一条；错过只发一条不补刷，失败静默等下个频率。
+    private func checkChatAutonomous(controller: ChatController,
+                                     persona: PersonaProfile, force: Bool) async {
+        let interval = persona.chatAutonomousInterval * 60
+        if !force, let last = lastChatAt, Date.now.timeIntervalSince(last) < interval { return }
+        generating = true
+        defer { generating = false }
+        let recentChat = controller.storedMessages.suffix(8)
+            .filter { $0.role != .system }
+            .map { "\($0.role == .user ? "主人" : displayName(persona))：\(String($0.content.prefix(120)))" }
+            .joined(separator: "\n")
+        let extra = """
+        你在会话里自主聊天：主人有一阵没说话了，你主动发一条消息找主人聊。
+        最近聊天（延续话题，不要复述原话）：\(recentChat.isEmpty ? "（暂无）" : recentChat)
+        只输出这一条消息本身，20-80字，像真人随手发的，不要解释、不要提自主模式/系统提示。
+        """
+        do {
+            let reply = try await controller.structuredReply(
+                systemPrompt: AICustomize.personaSystemPrompt(
+                    extra: extra, query: recentChat,
+                    sessions: controller.sessions, currentSessionID: controller.currentID),
+                userPrompt: "主动给主人发一条消息。", maxTokens: 300)
+            guard !Task.isCancelled,
+                  let current = ContextLibraryStore.shared.library.personas.first(where: { $0.id == persona.id }),
+                  current.chatAutonomousEnabled else { return }
+            let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            if controller.appendAutonomousChatMessage(text) {
+                lastChatAt = .now
+                AmoreNotifications.shared.notify(
+                    title: "\(displayName(persona)) 给你发了消息", body: text,
+                    personaName: displayName(persona))
+            }
+        } catch {
+            // 失败不打扰、不退避提示；下个频率再试（lastChatAt 不推进则每分钟重试，
+            // 故失败也记时间，避免连环消耗额度）。
+            lastChatAt = .now
         }
     }
 

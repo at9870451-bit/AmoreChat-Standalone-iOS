@@ -92,8 +92,11 @@ final class BackendAuthStore {
     var isOfflineSession: Bool { isSignedIn && !canUseServer }
     var serverSessionUnavailable: Bool { !canUseServer }
     var requiresReauthentication: Bool {
-        // refreshPending 只是上次续期结果未确认，自动重试续期即可，不要求重新登录。
-        authStatus == .renewalRequired || credentials?.requiresRenewal == true
+        if authStatus == .renewalRequired || credentials?.requiresRenewal == true { return true }
+        // refresh 结果未确认（pending）时绝不重放旧 refreshToken；access 还有效
+        // 就继续用，过期后才要求重新登录（账号资料仍保留，不判死清号）。
+        guard credentials?.refreshPending == true else { return false }
+        return !(credentials?.expiresAt.map { $0 > Date() } ?? false)
     }
     var sessionNotice: String? { serverSessionMessage }
     var serverSessionMessage: String? {
@@ -443,6 +446,14 @@ final class BackendAuthStore {
         guard var saved = credentials else { throw BackendError.unauthorized }
         if let rejected, rejected != saved.accessToken { return saved.accessToken }
         guard !saved.requiresRenewal else { throw BackendError.sessionUnavailable }
+        if saved.refreshPending {
+            // 上次 refresh 结果未确认：旧 refreshToken 可能已被消费，绝不重放。
+            if rejected == nil, let expiry = saved.expiresAt, expiry.timeIntervalSinceNow > 45 {
+                return saved.accessToken
+            }
+            if rejected != nil { requireRenewal() }
+            throw BackendError.sessionUnavailable
+        }
         guard let refresh = saved.refreshToken, !refresh.isEmpty else {
             requireRenewal()
             throw BackendError.unauthorized
@@ -494,9 +505,8 @@ final class BackendAuthStore {
                 refreshID = nil
                 if let backend = error as? BackendError, backend.isUnauthorized || backend.isRefreshRejected || backend.isAccountDisabled {
                     requireRenewal()
-                } else {
-                    // 网络/后端异常绝不清账号：清掉 pending 允许自动重试续期，
-                    // 若服务端其实已轮换，重试会被明确拒绝，那时才要求重新登录。
+                } else if let backend = error as? BackendError, Self.refreshDefinitelyNotConsumed(backend) {
+                    // 网关拦截/限流/明确 4xx：请求未被后端消费，可清 pending 下次再续期。
                     if var saved = credentials {
                         saved.refreshPending = false
                         credentials = saved
@@ -505,6 +515,13 @@ final class BackendAuthStore {
                     authStatus = .offline
                     errorText = "云端续期暂时失败，账号已保留，正在自动重试。"
                     scheduleAuthRetry()
+                } else {
+                    // 网络/5xx/响应不可识别：refresh 可能已被消费只是响应丢失。
+                    // 保留 pending 绝不重放旧 refreshToken（重放会被判死），
+                    // 也不清账号；access 还有效就继续用并验证，过期后才提示重登。
+                    authStatus = .offline
+                    errorText = "云端续期结果未确认，账号已保留。"
+                    if credentials?.expiresAt.map({ $0 > Date() }) == true { scheduleAuthRetry() }
                 }
             }
             throw error
@@ -539,14 +556,27 @@ final class BackendAuthStore {
         }
     }
 
+    /// 只有确定未被后端消费的失败才允许下次再发 refresh。
+    private static func refreshDefinitelyNotConsumed(_ error: BackendError) -> Bool {
+        switch error {
+        case .gatewayChallenge: return true
+        case .http(let status, _, _): return status == 429 || (400..<500).contains(status)
+        default: return false
+        }
+    }
+
     private func tokenForRequest() async throws -> String {
         if let task = refreshTask, let id = refreshID {
             return try await finishRefresh(task, id: id, epoch: generation)
         }
         guard let saved = credentials else { throw BackendError.unauthorized }
         guard !saved.requiresRenewal else { throw BackendError.sessionUnavailable }
+        if saved.refreshPending {
+            // 结果未确认不重放；access 还有效先用它，临近过期才走 renewedToken 的拦截。
+            if let expiry = saved.expiresAt, expiry.timeIntervalSinceNow > 45 { return saved.accessToken }
+            return try await renewedToken()
+        }
         if let expiry = saved.expiresAt, expiry.timeIntervalSinceNow <= 45 { return try await renewedToken() }
-        if saved.refreshPending { return try await renewedToken() }
         return saved.accessToken
     }
 
@@ -585,7 +615,9 @@ final class BackendAuthStore {
             // 单次 401 先自动续期重试，不直接判定账号失效。
             authStatus = .offline
             scheduleAuthRetry()
-        } else if !requiresReauthentication {
+        } else if requiresReauthentication {
+            authStatus = .renewalRequired
+        } else {
             authStatus = .offline
             scheduleAuthRetry()
         }

@@ -231,6 +231,7 @@ struct RootView: View {
     @Environment(BackendAuthStore.self) private var backend
     @State private var autonomy = PersonaAutonomyEngine.shared
     @State private var phoneGate = PhoneAccessGate.shared
+    @ObservedObject private var lockCard = AppLockCardState.shared
 
     private var appearanceMode: AppearanceMode {
         // 贴纸主题按自身明暗强制浅/深色，避免二级页/sheet 被系统外观污染。
@@ -457,6 +458,8 @@ struct RootView: View {
             announcements = fetched.filter { !read.contains($0.id) }
         }
         .onAppear {
+            lockCard.register(controller: controller)
+            syncAppReturnWithPersona()
             speech.onCompletion = { [weak controller, weak speech] text in
                 guard let controller, !text.isEmpty else { return }
                 if !controller.draft.isEmpty { controller.draft += " " }
@@ -473,18 +476,29 @@ struct RootView: View {
             if phase == .inactive {
                 controller.prepareForBackground()
             } else if phase == .background {
+                syncAppReturnWithPersona()
+                // 锁其他 App（人设开启）：私有 API 弹回为主，B 方案通知弹回兜底
+                // （AppReturnNotifyService 切后台约 1 秒弹横幅，点横幅回 AmoreChat）。
                 controller.prepareForBackground()
                 cancelSpeech(); reader.stop()
                 autonomy.stopForegroundLoop()
                 BackgroundRefreshCoordinator.shared.schedule()
                 Task { await controller.flushLocalState() }
-            } else if phase == .active && !controller.isGenerating && !backend.isTestMode {
-                Task { await backend.refreshUser() }
+            } else if phase == .active {
+                syncAppReturnWithPersona()
+                lockCard.consumePendingReturn()
+                if !controller.isGenerating && !backend.isTestMode {
+                    Task { await backend.refreshUser() }
+                }
             }
         }
         .onChange(of: readerMuted) { _, muted in if muted { reader.stop() } }
         .onChange(of: controller.completedReplyText) { _, reply in
-            if let reply { handleCompletedReply(reply, voicePlanned: controller.completedReplyVoicePlanned) }
+            if let reply { handleCompletedReply(reply, voicePlanned: controller.completedReplyVoicePlanned,
+                                                messageID: controller.completedReplyMessageID) }
+        }
+        .onChange(of: personaOpen) { _, open in
+            if !open { syncAppReturnWithPersona() }
         }
         .onChange(of: settingsOpen) { _, open in
             if open { keyboardDismissSignal &+= 1; cancelSpeech(); reader.stop() }
@@ -502,7 +516,7 @@ struct RootView: View {
 
     private var styledSheets: some View {
         styledOverlays
-        .sheet(isPresented: $personaOpen) { PersonaView().amoreThemedSheet() }
+        .sheet(isPresented: $personaOpen) { PersonaView(sessions: controller.sessions).amoreThemedSheet() }
         .sheet(isPresented: $worldBookOpen) { WorldBookView().amoreThemedSheet() }
         .sheet(isPresented: $settingsOpen) {
             NavigationStack { SettingsView(controller: controller) }.amoreThemedSheet()
@@ -520,13 +534,18 @@ struct RootView: View {
                 else { historyJump = nil }
             }
         }
-        .alert("TA 想检查你的小手机",
-               isPresented: Binding(get: { phoneGate.pendingPersonaName != nil },
-                                    set: { if !$0 { phoneGate.resolve(approved: false) } })) {
-            Button("同意给 TA 看") { phoneGate.resolve(approved: true) }
-            Button("拒绝", role: .cancel) { phoneGate.resolve(approved: false) }
-        } message: {
-            Text("\(phoneGate.pendingPersonaName ?? "TA") 想看看你的小手机（日记条数、待办、任务、收藏等摘要，不含专属空间原文）。同意后 TA 才能看，拒绝则什么都不给。")
+        .overlay {
+            if let name = phoneGate.pendingPersonaName {
+                PhoneTakeoverView(personaName: name, controller: controller) {
+                    phoneGate.resolve(approved: true)
+                }
+            }
+        }
+        .overlay {
+            // 锁其他 App 弹回：惩罚卡片（AI 真写文案+10 分钟倒计时）。
+            if lockCard.presented {
+                AppLockCardView(state: lockCard)
+            }
         }
         .alert("语音输入", isPresented: Binding(
             get: { speech.errorText != nil },
@@ -560,6 +579,20 @@ struct RootView: View {
         styledSheets
     }
 
+    /// 人设「锁其他 App」是唯一开关：启用人设开了才弹回，关/换人设/删人设即停。
+    private func syncAppReturnWithPersona() {
+        let persona = ContextLibraryStore.shared.library.selectedPersona
+        AppReturnService.shared.syncWithPersonaLock(enabled: persona?.appLockEnabled ?? false,
+                                                    whitelist: persona?.appLockWhitelist ?? [])
+        // B 方案（免权限通知弹回）与人设锁同步：私有权限未生效/无白名单时兜底。
+        AppReturnNotifyService.shared.syncWithPersonaLock(
+            enabled: persona?.appLockEnabled ?? false,
+            whitelist: persona?.appLockWhitelist ?? [],
+            personaName: persona?.name ?? "TA",
+            privateBounceAvailable: AppReturnService.shared.running
+                && !AppReturnService.shared.permissionProbeFailed)
+    }
+
     private func dismissAnnouncement() {
         guard let first = announcements.first else { return }
         AnnouncementReadStore.markRead(first.id)
@@ -567,35 +600,14 @@ struct RootView: View {
     }
 
     /// 回复完成：人设主动语音/图片按频率触发；否则维持原有本地朗读开关行为。
-    private func handleCompletedReply(_ reply: String, voicePlanned: Bool?) {
+    private func handleCompletedReply(_ reply: String, voicePlanned: Bool?, messageID: UUID? = nil) {
         // 通知模式：回复完成发本地通知 + 灵动岛（后台也发）。
         let personaName = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
         AmoreNotifications.shared.notify(title: "\(personaName) 回复了你",
                                          body: reply, personaName: personaName)
-        // AI 想检查小手机：先弹窗，同意才给摘要让 TA 看，拒绝不给。
+        // AI 想看小手机：弹窗（不给逐次缩小）→ 同意后全屏拿走翻记录，见 PhoneTakeoverView。
         if PhoneAccessGate.wantsPhoneAccess(reply) {
-            Task { @MainActor in
-                let approved = await phoneGate.request(personaName: personaName)
-                guard approved else {
-                    extrasNotice = "已拒绝，\(personaName) 没有看到你的小手机。"
-                    return
-                }
-                do {
-                    let summary = PhoneAccessGate.phoneSummary()
-                    let seen = try await controller.structuredReply(
-                        systemPrompt: AICustomize.personaSystemPrompt(
-                            extra: "主人同意你检查小手机了。下面是小手机摘要，像真人看完手机一样自然回应一句，不要提系统提示。",
-                            query: summary, sessions: controller.sessions,
-                            currentSessionID: controller.currentID),
-                        userPrompt: "小手机摘要：\(summary)\n请以\(personaName)的身份回应主人，只输出回复内容。")
-                    extrasNotice = "\(personaName) 看完了：\(seen)"
-                    AmoreNotifications.shared.notify(
-                        title: "\(personaName) 看完了你的小手机", body: seen,
-                        personaName: personaName)
-                } catch {
-                    extrasNotice = "给 TA 看小手机失败：\(error.localizedDescription)"
-                }
-            }
+            Task { @MainActor in _ = await phoneGate.request(personaName: personaName) }
         }
         let persona = ContextLibraryStore.shared.library.selectedPersona
         // 形态只认生成开始时的快照：中途改开关不影响本条。
@@ -607,7 +619,7 @@ struct RootView: View {
         if useVoice {
             spokeProactively = true
             speakWithPersonaVoice(reply, persona: persona ?? PersonaProfile(name: personaName),
-                                  fallbackToLocal: false)
+                                  fallbackToLocal: false, messageID: messageID)
         }
         if let persona {
             let imageCount = nextProactiveCount(personaID: persona.id, kind: "image")
@@ -642,21 +654,38 @@ struct RootView: View {
 
     /// 按人设音色 TTS 播放；失败中文提示并可降级本地朗读，不崩溃。
     private func speakWithPersonaVoice(_ text: String, persona: PersonaProfile,
-                                       fallbackToLocal: Bool, attachToReply: Bool = true) {
+                                       fallbackToLocal: Bool, attachToReply: Bool = true,
+                                       messageID: UUID? = nil) {
         let token = backend.currentAccessToken
         Task { @MainActor in
             do {
                 // AI 回语音条：TTS 合成落文件挂到回复消息，点气泡播放；
                 // 合成成功直接播放一次，失败降级本地朗读。
-                let data = try await BackendExtrasClient.synthesizeSpeech(
-                    text: text, voice: persona.selectedVoice, token: token)
+                // 等 TTS 真正生成好再一次性挂语音条；期间界面只显示思考/输入中。
+                // 合成失败自动重试，不把语音回复翻成文本。
+                var data: Data?
+                var lastError: Error?
+                for attempt in 0..<3 {
+                    do {
+                        data = try await BackendExtrasClient.synthesizeSpeech(
+                            text: text, voice: persona.selectedVoice, token: token)
+                        break
+                    } catch {
+                        lastError = error
+                        if attempt < 2 { try? await Task.sleep(for: .seconds(1.5)) }
+                    }
+                }
+                guard let data else { throw lastError ?? BackendExtrasError.unavailable("语音合成失败，请重新生成。") }
                 let fileName = try VoiceMessageStore.save(data: data)
                 let duration = VoiceMessageStore.duration(
                     of: VoiceMessageStore.directory.appendingPathComponent(fileName))
                 if !attachToReply {
                     // 手动朗读文本消息：只播放，不把文本消息改成语音条。
                     try VoicePlayer.shared.play(data: data)
-                } else if let messageID = controller.attachVoiceToLatestReply(
+                } else if let messageID = messageID.map({ controller.attachVoice(
+                    clip: VoiceClip(fileName: fileName, duration: max(1, duration),
+                                    transcript: text), messageID: $0) })
+                    ?? controller.attachVoiceToLatestReply(
                     clip: VoiceClip(fileName: fileName, duration: max(1, duration),
                                     transcript: text)) {
                     // 自动播放走气泡播放器，波纹与播放状态同步、播完复位。
@@ -666,7 +695,10 @@ struct RootView: View {
                                         transcript: text))
                 }
             } catch {
-                if attachToReply { controller.markLatestReplyAsText() }
+                if attachToReply {
+                    if let messageID { controller.markVoiceFailed(messageID: messageID) }
+                    else { controller.markLatestReplyVoiceFailed() }
+                }
                 extrasNotice = error.localizedDescription
                 if fallbackToLocal { reader.read(text, voiceID: readerVoiceID) }
             }
@@ -749,6 +781,13 @@ struct RootView: View {
                                     persona.voiceId?.isEmpty == false {
                                 speakWithPersonaVoice(text, persona: persona, fallbackToLocal: true, attachToReply: false)
                             } else { reader.read(text, voiceID: readerVoiceID) }
+                        }, onRetryVoice: { messageID, text in
+                            guard controller.beginVoiceRetry(messageID: messageID) else { return }
+                            let personaName = ContextLibraryStore.shared.library.selectedPersona?.name ?? "TA"
+                            speakWithPersonaVoice(text,
+                                persona: ContextLibraryStore.shared.library.selectedPersona
+                                    ?? PersonaProfile(name: personaName),
+                                fallbackToLocal: false, messageID: messageID)
                         }, onBackgroundTap: { keyboardDismissSignal &+= 1 },
                                        forceBottomSignal: forceBottomSignal, jump: historyJump,
                                        isInteractionSuspended: exposed || settingsOpen || modelSettingsOpen || historySearchOpen)

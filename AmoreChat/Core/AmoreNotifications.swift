@@ -115,6 +115,15 @@ final class AmoreNotifications: NSObject, UNUserNotificationCenterDelegate {
     ) async -> UNNotificationPresentationOptions {
         [.banner, .sound, .list]
     }
+
+    // 点 B 方案弹回横幅回来：出惩罚卡片（人设锁开着才出）。
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard response.notification.request.identifier == "appReturn.notify.bounce" else { return }
+        await MainActor.run { AppLockCardState.shared.presentFromNotificationTap() }
+    }
 }
 
 /// AI 想检查小手机的同意门：弹窗同意才放行，拒绝/超时不给看。
@@ -142,7 +151,10 @@ final class PhoneAccessGate {
     static func wantsPhoneAccess(_ text: String) -> Bool {
         let keywords = ["看看你的小手机", "看你的小手机", "检查你的小手机", "查你的小手机",
                         "翻你的小手机", "看看小手机", "检查小手机", "查小手机",
-                        "翻小手机", "让我看看你的手机", "检查你的手机", "查你的手机"]
+                        "翻小手机", "让我看看你的手机", "检查你的手机", "查你的手机",
+                        "查我小手机", "查我的小手机", "看我小手机", "看我的小手机",
+                        "小手机给我看", "手机给我看", "手机给我看看", "把手机给我",
+                        "翻你手机", "查你手机", "看你手机"]
         return keywords.contains { text.contains($0) }
     }
 

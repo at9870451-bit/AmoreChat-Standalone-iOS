@@ -129,6 +129,8 @@ struct ChatMessage: Codable, Identifiable, Sendable, Equatable {
     /// AI 回复形态在生成开始时定死：true=整条语音，false=整条文本，nil=旧存档。
     /// 生成中途改设置不影响本条，避免文本流到一半突然变语音（或反之）。
     var voiceReplyPlanned: Bool? = nil
+    /// TTS 多次重试仍失败：保持语音形态不自动翻文本，界面给重新生成入口。
+    var voiceSynthesisFailed: Bool? = nil
 
     init(id: UUID = UUID(), role: ChatRole, content: String,
          reasoning: String? = nil, thinkingRequested: Bool? = nil,

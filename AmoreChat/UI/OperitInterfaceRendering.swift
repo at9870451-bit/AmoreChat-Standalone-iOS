@@ -4,6 +4,9 @@ import SwiftUI
 import UIKit
 
 extension OperitThemeValues {
+    func messageShowsName(user: Bool) -> Bool {
+        bool(user ? "show_user_name" : "show_role_name")
+    }
     func messageShowsAvatar(user: Bool) -> Bool {
         bool("bubble_show_avatar") && (string("chat_style") == "bubble" ||
             !string(user ? "custom_user_avatar_uri" : "custom_ai_avatar_uri").isEmpty)
@@ -41,7 +44,7 @@ struct OperitMessageHeading: View {
         return library.personas.first(where: { $0.id == library.selectedPersonaID })?.name ?? "AI"
     }
     var body: some View {
-        if values.bool(user ? "show_user_name" : "show_role_name") {
+        if values.messageShowsName(user: user) {
             Text(name).font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
     }
@@ -90,24 +93,42 @@ struct OperitMessageStatistics: View {
         for u in message.content.utf16 { units += (0x4E00...0x9FFF).contains(u) ? 6 : 1 }
         return units / 4
     }
+    @MainActor private var showsModelName: Bool {
+        message.role == .assistant && values.bool("show_model_name") && ModelCatalog.shared.active != nil
+    }
+    @MainActor private var showsModelProvider: Bool {
+        message.role == .assistant && values.bool("show_model_provider") && ModelCatalog.shared.active != nil
+    }
+    @MainActor private var showsTiming: Bool {
+        values.bool("show_message_timing_stats") && message.reasoningDuration?.isFinite == true
+    }
+    @MainActor private var hasInlineStats: Bool {
+        values.bool("show_message_token_stats") || values.bool("show_message_timestamp")
+            || showsTiming || values.bool("show_status_tags")
+    }
+    /// 显示选项全关时为 false，调用方据此不把本视图放进 VStack，
+    /// 避免零高子视图仍占 stack spacing 留空位。
+    @MainActor var isVisible: Bool { showsModelName || showsModelProvider || hasInlineStats }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if message.role == .assistant, values.bool("show_model_name"), let active = ModelCatalog.shared.active {
+            if showsModelName, let active = ModelCatalog.shared.active {
                 Text("当前配置：" + active.label).font(.caption2)
             }
-            if message.role == .assistant, values.bool("show_model_provider"), let active = ModelCatalog.shared.active {
+            if showsModelProvider, let active = ModelCatalog.shared.active {
                 Text("当前提供商：" + active.provider.displayName).font(.caption2)
             }
-            HStack(spacing: 8) {
-                if values.bool("show_message_token_stats") { Text("约 \(tokens) tokens") }
-                if values.bool("show_message_timestamp") { Text(message.createdAt, format: .dateTime.hour().minute()) }
-                if values.bool("show_message_timing_stats"), let duration = message.reasoningDuration, duration.isFinite {
-                    Text("思考 \(Int(max(0, min(86400, duration))))s")
-                }
-                if values.bool("show_status_tags") {
-                    Text(message.status == .complete ? "已完成" : (message.status == .streaming ? "生成中" : "未完成"))
-                }
-            }.font(.caption2)
+            if hasInlineStats {
+                HStack(spacing: 8) {
+                    if values.bool("show_message_token_stats") { Text("约 \(tokens) tokens") }
+                    if values.bool("show_message_timestamp") { Text(message.createdAt, format: .dateTime.hour().minute()) }
+                    if showsTiming, let duration = message.reasoningDuration {
+                        Text("思考 \(Int(max(0, min(86400, duration))))s")
+                    }
+                    if values.bool("show_status_tags") {
+                        Text(message.status == .complete ? "已完成" : (message.status == .streaming ? "生成中" : "未完成"))
+                    }
+                }.font(.caption2)
+            }
         }.foregroundStyle(.secondary)
     }
 }

@@ -189,9 +189,16 @@ struct OpenAICompatibleBackend: ChatBackend {
         if PersonaEngine.isEnabled, options.summaryInstruction == nil,
            options.systemInstructionOverride == nil,
            encoded.count > PersonaEngine.recentHistoryLimit {
-            let sliced = Array(encoded.suffix(PersonaEngine.recentHistoryLimit))
+            // 压缩摘要（历史摘要首条）必须保留，否则自动压缩等于白压；
+            // 摘要 + 最近 (上限-1) 条。
+            let summary = messages.first.flatMap {
+                $0.content.hasPrefix(ContextCompactor.untrustedHistoryHeader) ? encoded.first : nil
+            }
+            let keep = PersonaEngine.recentHistoryLimit - (summary == nil ? 0 : 1)
+            let sliced = Array(encoded.suffix(keep))
             let trimmed = Array(sliced.drop(while: { $0.role == "assistant" }))
-            encoded = trimmed.isEmpty ? sliced : trimmed
+            let recent = trimmed.isEmpty ? sliced : trimmed
+            encoded = summary.map { [$0] + recent } ?? recent
         }
         let mentionsMiniApp = messages.last(where: { $0.role == .user })?
             .content.contains("小手机") ?? false

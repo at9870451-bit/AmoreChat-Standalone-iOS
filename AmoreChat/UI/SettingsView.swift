@@ -13,7 +13,6 @@ struct SettingsView: View {
     @Environment(BackendAuthStore.self) private var backend
     @State private var page: SettingsPage?
     @State private var showVoice = false
-    @AppStorage("standalone.reasoning.autoFold") private var autoFoldReasoning = true
     @AppStorage(AmoreAmbientSettings.enabledKey) private var ambientParticles = true
     @AppStorage(AmoreNotifications.enabledKey) private var notificationsEnabled = true
     @AppStorage("amore.voiceReply.enabled") private var voiceReplyEnabled = true
@@ -363,23 +362,6 @@ struct SettingsView: View {
                     Text(notifications.authorizationDenied
                          ? "通知权限被拒绝：请到系统「设置 > AmoreChat > 通知」开启后再打开。灵动岛只在 iPhone 14 Pro 及以后机型显示，其他机型显示在锁屏；Live Activity 单次最长约 8 小时，系统会自动结束。"
                          : "开启后自主模式新动态、AI 回复完成会发本地通知，并同步到灵动岛/锁屏。灵动岛只在 iPhone 14 Pro 及以后机型显示，其他机型显示在锁屏；Live Activity 单次最长约 8 小时。")
-                        .font(.footnote)
-                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
-                        .padding(.horizontal, 16)
-                    Toggle("思考内容自动折叠", isOn: $autoFoldReasoning)
-                        .tint(AmoreThemed.isActive ? AmoreThemed.tint : .green)
-                        .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 53)
-                        .background(AmoreThemed.isActive ? AmoreThemed.card : ChatTheme.surface, in: Capsule())
-                        .overlay {
-                            if AmoreThemed.isActive {
-                                Capsule().strokeBorder(AmoreThemed.dash,
-                                    style: AmoreThemed.strokeStyle(lineWidth: 1.2))
-                            }
-                        }
-                        .accessibilityIdentifier("settings.reasoning.autoFold")
-                    Text("开启后，思考结束会自动折叠思考内容。")
                         .font(.footnote)
                         .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.muted : ChatTheme.muted)
                         .padding(.horizontal, 16)

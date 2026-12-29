@@ -27,8 +27,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.5.71"
-        CURRENT_PROJECT_VERSION: "84"
+        MARKETING_VERSION: "0.5.86"
+        CURRENT_PROJECT_VERSION: "99"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
     info:
@@ -39,6 +39,7 @@ targets:
         UIBackgroundModes:
           - fetch
           - processing
+          - audio
         BGTaskSchedulerPermittedIdentifiers:
           - app.amorechat.standalone.refresh
           - app.amorechat.standalone.processing
@@ -59,8 +60,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.widgets
-        MARKETING_VERSION: "0.5.71"
-        CURRENT_PROJECT_VERSION: "84"
+        MARKETING_VERSION: "0.5.86"
+        CURRENT_PROJECT_VERSION: "99"
         CODE_SIGNING_ALLOWED: NO
         SKIP_INSTALL: YES
     info:

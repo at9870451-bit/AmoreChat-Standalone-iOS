@@ -66,7 +66,9 @@ final class DeviceAuthSessionPersistence: AuthSessionPersistence {
     func loadCredentials() throws -> AuthSessionCredentials? {
         if let data = try credentialStorage.sessionData() {
             let value = try JSONDecoder().decode(AuthSessionCredentials.self, from: data)
-            guard value.origin == Self.origin else { return nil }
+            // 凭据不绑域名：换线路（候选域名切换/热更新）后仍是同一账号，
+            // 只要求存的是合法 https origin，绝不因当前域名不同就当未登录。
+            guard BackendConfig.sanitizedEndpoint(value.origin) != nil else { return nil }
             return value
         }
         // Keep the old token intact. No unverified JWT claims are used to invent a local identity.
@@ -98,7 +100,8 @@ final class DeviceAuthSessionPersistence: AuthSessionPersistence {
         let values = try snapshotURL.resourceValues(forKeys: [.fileSizeKey])
         guard (values.fileSize ?? Int.max) <= 2_097_152 else { return nil }
         let snapshot = try JSONDecoder().decode(AuthSessionSnapshot.self, from: Data(contentsOf: snapshotURL))
-        return snapshot.origin == Self.origin ? snapshot : nil
+        // 快照同理不绑域名，换线后资料仍恢复（是否授权仍由 /me 验证）。
+        return BackendConfig.sanitizedEndpoint(snapshot.origin) != nil ? snapshot : nil
     }
 
     func saveSnapshot(_ snapshot: AuthSessionSnapshot) throws {

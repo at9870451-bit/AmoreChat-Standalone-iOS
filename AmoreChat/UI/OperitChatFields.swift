@@ -6,7 +6,8 @@ struct OperitChatFields: View {
     @Binding var values: OperitThemeValues
     let onResource: (String, Bool) -> Void
     private let display: [(String, String)] = [
-        ("show_thinking_process", "思考过程"), ("show_model_provider", "模型提供商"),
+        ("show_thinking_process", "思考过程"), ("show_web_sources", "网页来源"),
+        ("show_model_provider", "模型提供商"),
         ("show_model_name", "模型名称"), ("show_role_name", "角色名称"), ("show_user_name", "用户名称"),
         ("show_message_token_stats", "消息 Token 估算"), ("show_message_timing_stats", "消息时间"),
         ("show_message_timestamp", "时间戳"), ("show_status_tags", "状态标签"),
@@ -39,6 +40,13 @@ struct OperitChatFields: View {
                 TextField("自定义聊天标题", text: Binding(get: { values.string("custom_chat_title") }, set: { values.strings["custom_chat_title"] = $0 }))
                     .accessibilityIdentifier("operit.custom_chat_title")
                 Text("全局用户名和头像仍可在侧栏个人资料中独立编辑；局部头像优先。人设选择与主题目标一致。").font(.footnote).foregroundStyle(.secondary)
+            }
+            OperitSection("语音气泡") {
+                color("用户语音气泡颜色", "voice_user_bubble_color")
+                color("用户语音文字颜色", "voice_user_text_color")
+                color("AI 语音气泡颜色", "voice_ai_bubble_color")
+                color("AI 语音文字颜色", "voice_ai_text_color")
+                OperitSlider(title: "语音气泡圆角", key: "voice_bubble_corner_radius", range: 0...24, step: 1, values: $values)
             }
             OperitSection("显示选项") {
                 ForEach(display, id: \.0) { row in OperitToggle(title: row.1, key: row.0, values: $values) }

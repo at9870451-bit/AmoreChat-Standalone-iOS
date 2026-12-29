@@ -61,6 +61,8 @@ import CryptoKit
     private(set) var completedReplyText: String?
     /// 与 completedReplyText 同一条回复的形态快照（生成开始时定死）。
     private(set) var completedReplyVoicePlanned: Bool?
+    /// 与 completedReplyText 同一条回复的 id，TTS 按 id 挂载/标记，换会话不串条。
+    private(set) var completedReplyMessageID: UUID?
     /// AI 语音开关当前值（默认开）；只在新回复创建时读一次作形态快照。
     static var voiceReplySettingEnabled: Bool {
         UserDefaults.standard.object(forKey: "amore.voiceReply.enabled") as? Bool ?? true
@@ -336,7 +338,21 @@ import CryptoKit
         }
         do {
             let restoration = try await archive.loadForDisplay()
-            let stored = restoration.sessions
+            var stored = restoration.sessions
+            // 上次退出时 TTS 还没生成好的语音回复：任务已死，标记失败给重新生成入口，
+            // 不让它永久卡在输入中点点。
+            for i in stored.indices {
+                for j in stored[i].messages.indices
+                where stored[i].messages[j].role == .assistant
+                    && stored[i].messages[j].status == .complete
+                    && stored[i].messages[j].voiceReplyPlanned == true
+                    && stored[i].messages[j].voice == nil
+                    && stored[i].messages[j].voiceSynthesisFailed != true
+                    && !stored[i].messages[j].content.isEmpty {
+                    stored[i].messages[j].voiceSynthesisFailed = true
+                    needsSave = true
+                }
+            }
             let recoveredInterruptedReply = restoration.recoveredInterruptedReply
             // A user may type/create a chat before disk IO returns. Keep those live
             // IDs/drafts and merge older history instead of discarding either side.
@@ -400,6 +416,33 @@ import CryptoKit
         restoreComposer(from: session)
         transcriptRevision &+= 1
         errorText = nil
+        persist()
+    }
+
+    /// 会话自主聊天：把 AI 主动发的一条追加到当前会话（无会话则新建）。
+    @discardableResult
+    func appendAutonomousChatMessage(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !isGenerating else { return false }
+        if currentID == nil || currentSessionIndex == nil {
+            let session = ChatSession(title: "新对话")
+            sessions.insert(session, at: 0)
+            currentID = session.id
+        }
+        guard let index = currentSessionIndex else { return false }
+        sessions[index].messages.append(ChatMessage(role: .assistant, content: clean))
+        sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
+        persist()
+        return true
+    }
+
+    /// 聊天流系统小条（如 TA 删除了某条对话），只展示不发模型。
+    func appendSystemNotice(_ text: String) {
+        guard let index = currentSessionIndex else { return }
+        sessions[index].messages.append(ChatMessage(role: .system, content: text))
+        sessions[index].updatedAt = .now
+        transcriptRevision &+= 1
         persist()
     }
 
@@ -781,6 +824,7 @@ import CryptoKit
               sessions[index].messages[msgIndex].voiceReplyPlanned == true
         else { return nil }
         sessions[index].messages[msgIndex].voice = clip
+        sessions[index].messages[msgIndex].voiceSynthesisFailed = nil
         transcriptRevision &+= 1
         persist()
         return sessions[index].messages[msgIndex].id
@@ -797,7 +841,62 @@ import CryptoKit
         persist()
     }
 
-    /// 转文字结果写回消息，气泡下方常驻显示。
+    /// 按消息 id 挂语音条（TTS 期间用户换会话/发新消息也不串条、不丢失）。
+    @discardableResult
+    func attachVoice(clip: VoiceClip, messageID: UUID) -> UUID? {
+        for i in sessions.indices {
+            guard let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }),
+                  sessions[i].messages[j].voiceReplyPlanned == true else { continue }
+            sessions[i].messages[j].voice = clip
+            sessions[i].messages[j].voiceSynthesisFailed = nil
+            transcriptRevision &+= 1
+            persist()
+            return messageID
+        }
+        return nil
+    }
+
+    /// 按消息 id 标记语音合成失败，界面给重新生成入口。
+    func markVoiceFailed(messageID: UUID) {
+        for i in sessions.indices {
+            guard let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }),
+                  sessions[i].messages[j].voice == nil,
+                  sessions[i].messages[j].voiceReplyPlanned == true else { continue }
+            sessions[i].messages[j].voiceSynthesisFailed = true
+            transcriptRevision &+= 1
+            persist()
+            return
+        }
+    }
+
+    /// 点「重新生成」只重合成这一条语音：清失败标记回到等待点点，防重复点击。
+    func beginVoiceRetry(messageID: UUID) -> Bool {
+        for i in sessions.indices {
+            guard let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }),
+                  sessions[i].messages[j].voice == nil,
+                  sessions[i].messages[j].voiceReplyPlanned == true,
+                  sessions[i].messages[j].voiceSynthesisFailed == true else { continue }
+            sessions[i].messages[j].voiceSynthesisFailed = nil
+            transcriptRevision &+= 1
+            persist()
+            return true
+        }
+        return false
+    }
+
+    /// TTS 重试仍失败：不翻成文本（语音就是语音），只标记失败等用户重新生成。
+    func markLatestReplyVoiceFailed() {
+        guard let id = currentID, let index = sessions.firstIndex(where: { $0.id == id }),
+              let msgIndex = sessions[index].messages.lastIndex(where: { $0.role == .assistant }),
+              sessions[index].messages[msgIndex].voice == nil,
+              sessions[index].messages[msgIndex].voiceReplyPlanned == true
+        else { return }
+        sessions[index].messages[msgIndex].voiceSynthesisFailed = true
+        transcriptRevision &+= 1
+        persist()
+    }
+
+    /// 转文字结果写回消息，仅长按转文字后显示。
     func setVoiceTranscript(messageID: UUID, transcript: String) {
         for i in sessions.indices {
             if let j = sessions[i].messages.firstIndex(where: { $0.id == messageID }) {
@@ -1101,6 +1200,7 @@ import CryptoKit
         cancelContextSummary()
         isGenerating = true
         completedReplyText = nil
+        completedReplyMessageID = nil
         completedReplyVoicePlanned = nil
         streamedReply = reply
         replyBuffer = ReplyStreamBuffer(sessionID: id, replyID: reply.id,
@@ -1189,6 +1289,7 @@ import CryptoKit
             if status == .complete, let answer = replyBuffer?.answer,
                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 completedReplyVoicePlanned = reply.voiceReplyPlanned
+                completedReplyMessageID = reply.id
                 completedReplyText = answer
             }
             replyFlushTask?.cancel(); replyFlushTask = nil
@@ -1375,9 +1476,70 @@ import CryptoKit
         guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID) else { throw CancellationError() }
         // Retry, regenerate, edit/reexecute and continuation only reuse an existing cache.
         if allowAutomaticSummary {
+            // 抵达文本上限前（>=容量85%）先等压缩完成再发本轮，避免整段历史
+            // 直接撞模型上下文上限报错；未到上限仍后台摘要、下轮使用。
+            let nearLimit = config.enableSummary
+                && Double(ContextCompactor.estimatedTokens(in: prepared))
+                    >= Double(config.normalized.capacity) * 0.85
+            if nearLimit, let compacted = try await compactBeforeSend(
+                history: history, session: session, config: config) {
+                guard responseIsCurrent(identity, sessionID: sessionID, replyID: replyID)
+                else { throw CancellationError() }
+                return compacted
+            }
             launchContextSummary(history: history, session: session, manual: false)
         }
         return prepared
+    }
+
+    /// 上限前同步压缩：摘要成功才替换本轮请求历史并落盘缓存；
+    /// 失败/无可压缩返回 nil，主回复照常发原文，不堵聊天、不重复计费重试。
+    private func compactBeforeSend(history: [ChatMessage], session: ChatSession,
+                                   config: OperitSummaryConfig) async throws -> [ChatMessage]? {
+        guard summaryTask == nil,
+              let latestUserID = history.last(where: { $0.role == .user })?.id,
+              session.summaryAttemptedUserID != latestUserID,
+              let transport = makeSummaryBackend(config: config), transport.isConfigured
+        else { return nil }
+        let modelID = summarySettingsModelID
+        let english = contextDefaults.string(forKey: "standalone.appLanguage") == "en"
+        isCompactingContext = true
+        contextSummaryStatus = "接近模型文本上限，正在自动压缩上下文…"
+        defer { isCompactingContext = false }
+        do {
+            let planning = Task.detached(priority: .userInitiated) {
+                try ContextCompactor.plan(history: history, latestUserID: latestUserID,
+                    cached: session.contextCompaction, config: config,
+                    manual: false, english: english, modelID: modelID)
+            }
+            let plan = try await withTaskCancellationHandler { try await planning.value }
+                onCancel: { planning.cancel() }
+            guard let plan, plan.cached == nil else { return nil }
+            if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+                sessions[index].summaryAttemptedUserID = latestUserID
+                persistImmediately()
+            }
+            let work = Task.detached(priority: .userInitiated) {
+                try await ContextCompactor.summarize(plan, backend: transport)
+            }
+            let state = try await withTaskCancellationHandler { try await work.value }
+                onCancel: { work.cancel() }
+            try Task.checkCancellation()
+            guard let index = sessions.firstIndex(where: { $0.id == session.id }),
+                  ContextCompactor.sourceStillMatches(state, in: sessions[index].messages)
+            else { return nil }
+            sessions[index].contextCompaction = state
+            contextSummaryStatus = "已自动压缩上下文，本轮按摘要+最近对话发送；原文完整保留"
+            persistImmediately()
+            let request = plan.request(using: state)
+            return ContextCompactor.estimatedTokens(in: request)
+                < ContextCompactor.estimatedTokens(in: history) ? request : nil
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            contextSummaryStatus = error.localizedDescription
+            return nil
+        }
     }
 
     /// A finite execution lease is acquired before leaving foreground. It does
@@ -1422,6 +1584,7 @@ import CryptoKit
         isGenerating = false
         isCompactingContext = false
         completedReplyText = nil
+        completedReplyMessageID = nil
         completedReplyVoicePlanned = nil
         // Invalidate first so delayed cancellation cannot overwrite a retry.
         expired?.cancel()

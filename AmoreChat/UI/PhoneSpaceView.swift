@@ -707,6 +707,7 @@ struct PhoneSpaceView: View {
             .navigationTitle(destinationTitle(target))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
+            .toolbar(isWeChat(target) ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { destination = nil } label: {
@@ -787,7 +788,8 @@ struct PhoneSpaceView: View {
         case .aiApp(let id):
             if let app = aiApps.apps.first(where: { $0.id == id }) {
                 MiniPhoneAIAppPage(app: app, controller: controller,
-                                   personaName: personaName)
+                                   personaName: personaName,
+                                   onExit: { destination = nil })
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     cardHeader(title: "这个 app 已被删除", symbol: "trash")
@@ -2035,6 +2037,7 @@ private struct MiniPhoneAIAppPage: View {
     var app: MiniPhoneApp
     @Bindable var controller: ChatController
     var personaName: String
+    var onExit: () -> Void = {}
 
     @State private var store = MiniPhoneAppStore.shared
     @State private var editingContent = false
@@ -2046,7 +2049,7 @@ private struct MiniPhoneAIAppPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: live.type == "wechat" ? 0 : 14) {
             if live.type != "wechat" && live.type != "note" {
                 HStack(spacing: 10) {
                     Button { editingContent = true } label: {
@@ -2093,7 +2096,7 @@ private struct MiniPhoneAIAppPage: View {
     @ViewBuilder private var content: some View {
         switch live.type {
         case "wechat":
-            MiniPhoneWeChatPage(app: live, controller: controller, personaName: personaName)
+            MiniPhoneWeChatPage(app: live, controller: controller, personaName: personaName, onExit: onExit)
         case "note":
             MiniPhoneNotePage(app: live, controller: controller, personaName: personaName)
         case "weather":
@@ -2441,337 +2444,746 @@ private struct MiniPhoneDatePage: View {
     }
 }
 
-/// 假微信：仿聊天列表可点进对话，对话走当前模型 + 当前人设系统提示真回复，
-/// 消息本地持久化，失败中文提示可重试（不用模板假装 AI 回复）。
+/// 小手机仿微信（真仿深色微信：微信/通讯录/发现/我四 tab）。
+/// 不内置任何假联系人/假消息/假动态：聊天列表与朋友圈初始为空，
+/// 内容只来自用户真发、当前模型按人设真回复、自主模式真写。
 @MainActor
 private struct MiniPhoneWeChatPage: View {
     var app: MiniPhoneApp
     @Bindable var controller: ChatController
     var personaName: String
+    var onExit: () -> Void = {}
 
     @State private var chatStore = MiniPhoneWeChatStore.shared
     @State private var libraryStore = ContextLibraryStore.shared
     @State private var tab = 0 // 0 微信 1 通讯录 2 发现 3 我
     @State private var search = ""
     @State private var openContact: MiniPhoneChatLine?
+    @State private var showMoments = false
     @State private var draft = ""
     @State private var sending = false
+    @State private var postingMoment = false
     @State private var errorText: String?
     @State private var failedText: String?
+    @State private var notice: String?
 
-    private var contacts: [MiniPhoneChatLine] {
-        // 不内置假联系人：只显示当前真人设，旧版 AI 生成的小明/阿May 等模板联系人一律过滤。
-        [MiniPhoneChatLine(name: personaName, text: "", time: "")]
+    // 微信深色配色（固定，不跟主题走）
+    private let wxBG = Color(red: 0.07, green: 0.07, blue: 0.07)
+    private let wxCell = Color(red: 0.10, green: 0.10, blue: 0.10)
+    private let wxBar = Color(red: 0.09, green: 0.09, blue: 0.09)
+    private let wxSep = Color.white.opacity(0.08)
+    private let wxText = Color.white
+    private let wxMuted = Color(red: 0.55, green: 0.55, blue: 0.55)
+    private let wxGreen = Color(red: 0.03, green: 0.76, blue: 0.38)
+    private let wxBubbleOther = Color(red: 0.17, green: 0.17, blue: 0.17)
+
+    /// 唯一真联系人：当前人设。不内置任何假联系人。
+    private var contact: MiniPhoneChatLine {
+        MiniPhoneChatLine(name: personaName, text: "", time: "")
+    }
+
+    private var messages: [MiniPhoneWeChatMessage] {
+        chatStore.messages(appID: app.id, contact: personaName, seed: "")
+    }
+
+    private var moments: [PhoneDiaryEntry] {
+        (libraryStore.library.selectedPersona?.phoneEntries ?? [])
+            .filter { $0.kindTitle == "动态" }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let openContact {
-                conversation(openContact)
-            } else {
-                ScrollView { tabContent.frame(maxWidth: .infinity, alignment: .leading) }
+        ZStack {
+            wxBG.ignoresSafeArea()
+            VStack(spacing: 0) {
+                if let openContact {
+                    conversation(openContact)
+                } else if showMoments {
+                    momentsPage
+                } else {
+                    tabHeader
+                    ScrollView {
+                        tabContent
+                    }
                     .scrollDismissesKeyboard(.interactively)
-                Divider()
-                bottomTabs
+                    bottomTabs
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .phoneCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(wxText)
         .accessibilityIdentifier("phone.wechat")
-    }
-
-    // MARK: 列表与四个 tab
-
-    @ViewBuilder private var tabContent: some View {
-        switch tab {
-        case 1:
-            VStack(alignment: .leading, spacing: 12) {
-                miniHeader("通讯录", "person.crop.rectangle.stack.fill")
-                ForEach(contacts, id: \.name) { contact in
-                    contactRow(contact, showPreview: false)
-                }
+        .overlay(alignment: .bottom) {
+            if let notice {
+                Text(notice)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Color.black.opacity(0.85), in: Capsule())
+                    .padding(.bottom, openContact == nil && !showMoments ? 72 : 24)
+                    .transition(.opacity)
             }
-            .padding(.bottom, 12)
-        case 2:
-            discoverContent
-                .padding(.bottom, 12)
-        case 3:
-            VStack(alignment: .leading, spacing: 14) {
-                miniHeader("我", "person.crop.circle.fill")
-                HStack(spacing: 14) {
-                    PixelCompanionFigure(height: 64)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("主人")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(miniColor(.text))
-                        Text("微信号：amore_\(personaName)")
-                            .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
-                        Text("当前人设：\(personaName) · 模型：\(controller.selectedModelName ?? "未配置")")
-                            .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
-                    }
-                    Spacer(minLength: 0)
-                }
-                Text("这是小手机里的仿微信，消息只存在本机，回复由当前模型按当前人设生成。")
-                    .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
-            }
-            .padding(.bottom, 12)
-        default:
-            VStack(alignment: .leading, spacing: 12) {
-                miniHeader(app.content.title ?? "微信", "message.fill")
-                TextField("搜索", text: $search)
-                    .font(.system(size: 14))
-                    .padding(.horizontal, 12).frame(minHeight: 36)
-                    .amoreGlass(radius: 10, tint: miniColor(.primary), thin: true, shadowRadius: 2)
-                ForEach(filteredContacts, id: \.name) { contact in
-                    contactRow(contact, showPreview: true)
-                }
-                if filteredContacts.isEmpty {
-                    Text("没有找到这个联系人。")
-                        .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
-                }
-            }
-            .padding(.bottom, 12)
         }
     }
 
-    private var filteredContacts: [MiniPhoneChatLine] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return contacts }
-        return contacts.filter { $0.name.contains(query) || $0.text.contains(query) }
+    private func showNotice(_ text: String) {
+        withAnimation { notice = text }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation { if notice == text { notice = nil } }
+        }
     }
 
-    private func contactRow(_ contact: MiniPhoneChatLine, showPreview: Bool) -> some View {
-        Button { openContact = contact } label: {
-            HStack(spacing: 12) {
-                Text(String(contact.name.prefix(1)))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(miniColor(.onPrimary))
-                    .frame(width: 50, height: 50)
-                    .background(miniColor(.primary).opacity(0.88),
-                                in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(contact.name)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(miniColor(.text))
-                        .lineLimit(1)
-                    if showPreview {
-                        Text(chatStore.lastPreview(appID: app.id, contact: contact.name,
-                                                   fallback: contact.text))
-                            .font(.system(size: 13))
-                            .foregroundStyle(miniColor(.muted))
-                            .lineLimit(1)
-                    }
+    // MARK: 顶栏与底栏
+
+    private var tabHeader: some View {
+        ZStack {
+            Text(["微信", "通讯录", "发现", "我"][tab])
+                .font(.system(size: 17, weight: .semibold))
+            HStack {
+                Button { onExit() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回小手机桌面")
+                .accessibilityIdentifier("phone.wechat.exit")
                 Spacer(minLength: 0)
-                if showPreview, let time = contact.time, !time.isEmpty {
-                    Text(time)
-                        .font(.system(size: 12)).foregroundStyle(miniColor(.muted))
+                if tab == 0 {
+                    headerIcon("plus.circle", label: "更多") { showNotice("暂无内容") }
+                } else if tab == 1 {
+                    headerIcon("person.badge.plus", label: "添加朋友") { showNotice("暂无内容") }
+                } else if tab == 2 {
+                    headerIcon("camera", label: "发朋友圈") { showMoments = true }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 48)
+        .background(wxBar)
+        .overlay(alignment: .bottom) { wxSep.frame(height: 0.5) }
+    }
+
+    private func headerIcon(_ symbol: String, label: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("phone.wechat.contact")
-    }
-
-    private var discoverContent: some View {
-        let entries = libraryStore.library.selectedPersona?.phoneEntries ?? []
-        return VStack(alignment: .leading, spacing: 12) {
-            miniHeader("发现 · 朋友圈", "camera.fill")
-            if entries.isEmpty {
-                Text("\(personaName) 还没有发动态。开启人设自主模式后，TA 会自己写动态出现在这里。")
-                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
-            }
-            ForEach(entries.prefix(10)) { entry in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Text(String(personaName.prefix(1)))
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(miniColor(.onPrimary))
-                            .frame(width: 36, height: 36)
-                            .background(miniColor(.primary).opacity(0.88),
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(personaName)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(miniColor(.text))
-                            Text(PhoneSpaceView.entryDateText(entry.createdAt))
-                                .font(.system(size: 11)).foregroundStyle(miniColor(.muted))
-                        }
-                        Spacer(minLength: 0)
-                        Text(entry.kindTitle)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(miniColor(.onPrimary))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(miniColor(.primary), in: Capsule())
-                    }
-                    Text(entry.title.isEmpty ? entry.body : "\(entry.title)\n\(entry.body)")
-                        .font(.system(size: 14))
-                        .foregroundStyle(miniColor(.text))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(12)
-                .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 3)
-            }
-        }
+        .accessibilityLabel(label)
     }
 
     private var bottomTabs: some View {
         HStack(spacing: 0) {
             ForEach(Array(["微信", "通讯录", "发现", "我"].enumerated()), id: \.offset) { index, title in
-                Button { tab = index } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: ["message.fill", "person.crop.rectangle.stack.fill",
-                                           "safari.fill", "person.crop.circle.fill"][index])
-                            .font(.system(size: 19))
+                Button { tab = index; search = "" } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: ["message", "person.2", "safari", "person"][index])
+                            .font(.system(size: 22))
                             .accessibilityHidden(true)
                         Text(title)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 11))
                     }
-                    .foregroundStyle(tab == index ? miniColor(.primary) : miniColor(.muted))
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(tab == index ? wxGreen : Color(red: 0.75, green: 0.75, blue: 0.75))
+                    .frame(maxWidth: .infinity, minHeight: 52)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
             }
         }
-        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .background(wxBar)
+        .overlay(alignment: .top) { wxSep.frame(height: 0.5) }
+    }
+
+    // MARK: 四个 tab
+
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case 1: contactsTab
+        case 2: discoverTab
+        case 3: meTab
+        default: chatsTab
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
+                .foregroundStyle(wxMuted)
+                .accessibilityHidden(true)
+            TextField("搜索", text: $search)
+                .font(.system(size: 15))
+                .foregroundStyle(wxText)
+                .tint(wxGreen)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(wxCell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(wxBG)
+    }
+
+    private var chatsTab: some View {
+        VStack(spacing: 0) {
+            searchBar
+            if messages.isEmpty {
+                emptyState(icon: "message",
+                           title: "暂无聊天",
+                           hint: "去通讯录找\(personaName)聊一句，或开启人设自主模式，TA 会主动给你发消息。")
+            } else if !search.isEmpty && !personaName.contains(search)
+                        && !(messages.last?.text.contains(search) ?? false) {
+                emptyState(icon: "magnifyingglass", title: "没有找到相关聊天", hint: "")
+            } else {
+                chatRow
+            }
+        }
+    }
+
+    private var chatRow: some View {
+        Button { openContact = contact } label: {
+            HStack(spacing: 12) {
+                avatar(personaName, size: 48)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(personaName)
+                            .font(.system(size: 17))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let last = messages.last {
+                            Text(Self.listTime(last.createdAt))
+                                .font(.system(size: 12))
+                                .foregroundStyle(wxMuted)
+                        }
+                    }
+                    Text(messages.last?.text ?? "")
+                        .font(.system(size: 14))
+                        .foregroundStyle(wxMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 68)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(wxCell)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("phone.wechat.contact")
+        .overlay(alignment: .bottom) {
+            wxSep.frame(height: 0.5).padding(.leading, 74)
+        }
+    }
+
+    private var contactsTab: some View {
+        VStack(spacing: 0) {
+            searchBar
+            entryRow(icon: "person.badge.plus", color: Color(red: 0.98, green: 0.62, blue: 0.18),
+                     title: "新的朋友")
+            entryRow(icon: "person.crop.circle", color: Color(red: 0.98, green: 0.62, blue: 0.18),
+                     title: "仅聊天的朋友")
+            entryRow(icon: "person.2.fill", color: wxGreen, title: "群聊")
+            entryRow(icon: "tag.fill", color: Color(red: 0.05, green: 0.55, blue: 0.98),
+                     title: "标签")
+            entryRow(icon: "leaf.fill", color: Color(red: 0.05, green: 0.55, blue: 0.98),
+                     title: "公众号", last: true)
+            sectionHeader("星标朋友")
+            if search.isEmpty || personaName.contains(search) {
+                Button { openContact = contact } label: {
+                    HStack(spacing: 12) {
+                        avatar(personaName, size: 40)
+                        Text(personaName).font(.system(size: 17))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 56)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(wxCell)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("phone.wechat.contact")
+            } else {
+                emptyState(icon: "person", title: "没有找到这个联系人", hint: "")
+            }
+        }
+    }
+
+    private var discoverTab: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "camera.aperture",
+                        color: Color(red: 0.95, green: 0.55, blue: 0.25),
+                        title: "朋友圈", last: true) { showMoments = true }
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "play.rectangle.fill",
+                        color: Color(red: 0.98, green: 0.62, blue: 0.18), title: "视频号")
+            discoverRow(icon: "dot.radiowaves.left.and.right",
+                        color: Color(red: 0.98, green: 0.35, blue: 0.30), title: "直播", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "qrcode.viewfinder",
+                        color: Color(red: 0.05, green: 0.55, blue: 0.98), title: "扫一扫")
+            discoverRow(icon: "music.note",
+                        color: Color(red: 0.98, green: 0.35, blue: 0.30), title: "听一听", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "eye",
+                        color: Color(red: 0.98, green: 0.75, blue: 0.20), title: "看一看")
+            discoverRow(icon: "magnifyingglass",
+                        color: Color(red: 0.98, green: 0.35, blue: 0.30), title: "搜一搜", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "location.circle",
+                        color: Color(red: 0.05, green: 0.55, blue: 0.98), title: "附近的人", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "gamecontroller.fill",
+                        color: Color(red: 0.45, green: 0.75, blue: 0.30), title: "游戏")
+            discoverRow(icon: "app.badge",
+                        color: Color(red: 0.55, green: 0.45, blue: 0.95), title: "小程序", last: true)
+        }
+    }
+
+    private var meTab: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                avatar("我", size: 64)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("主人")
+                        .font(.system(size: 22, weight: .semibold))
+                    Text("微信号：amore_\(personaName)")
+                        .font(.system(size: 14))
+                        .foregroundStyle(wxMuted)
+                    Text("＋ 状态")
+                        .font(.system(size: 13))
+                        .foregroundStyle(wxMuted)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .overlay(Capsule().stroke(wxSep, lineWidth: 1))
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "qrcode")
+                    .font(.system(size: 18))
+                    .foregroundStyle(wxMuted)
+                    .accessibilityHidden(true)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(wxMuted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(wxCell)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "checkmark.circle", color: wxGreen, title: "服务", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "cube", color: Color(red: 0.98, green: 0.62, blue: 0.18), title: "收藏")
+            discoverRow(icon: "photo", color: Color(red: 0.05, green: 0.55, blue: 0.98),
+                        title: "朋友圈") { showMoments = true }
+            discoverRow(icon: "face.smiling", color: Color(red: 0.98, green: 0.75, blue: 0.20),
+                        title: "表情", last: true)
+            Color.clear.frame(height: 10)
+            discoverRow(icon: "gearshape.fill", color: Color(red: 0.05, green: 0.55, blue: 0.98),
+                        title: "设置", last: true)
+            Text("消息只存在本机，回复由当前模型按当前人设生成。")
+                .font(.system(size: 12))
+                .foregroundStyle(wxMuted)
+                .padding(.top, 18)
+        }
+    }
+
+    // MARK: 行与空状态
+
+    private func avatar(_ name: String, size: CGFloat) -> some View {
+        Text(String(name.prefix(1)))
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(wxGreen.opacity(0.85),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13))
+            .foregroundStyle(wxMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.top, 16).padding(.bottom, 6)
+    }
+
+    private func entryRow(icon: String, color: Color, title: String,
+                          last: Bool = false) -> some View {
+        Button { showNotice("暂无内容") } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(color, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 17))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(wxCell)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            if !last { wxSep.frame(height: 0.5).padding(.leading, 66) }
+        }
+    }
+
+    private func discoverRow(icon: String, color: Color, title: String,
+                             last: Bool = false,
+                             action: (() -> Void)? = nil) -> some View {
+        Button { if let action { action() } else { showNotice("暂无内容") } } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundStyle(color)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 17))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(wxMuted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(wxCell)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            if !last { wxSep.frame(height: 0.5).padding(.leading, 58) }
+        }
+    }
+
+    private func emptyState(icon: String, title: String, hint: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(wxMuted.opacity(0.6))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(wxMuted)
+            if !hint.isEmpty {
+                Text(hint)
+                    .font(.system(size: 13))
+                    .foregroundStyle(wxMuted.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 36)
+        .padding(.vertical, 64)
+    }
+
+    // MARK: 朋友圈（AI 真写，初始为空）
+
+    private var momentsPage: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("朋友圈").font(.system(size: 17, weight: .semibold))
+                HStack {
+                    Button { showMoments = false } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                    Spacer(minLength: 0)
+                    headerIcon("camera", label: "让\(personaName)发朋友圈") { postMoment() }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 48)
+            .background(wxBar)
+            .overlay(alignment: .bottom) { wxSep.frame(height: 0.5) }
+            ScrollView {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Spacer(minLength: 0)
+                        Text(personaName)
+                            .font(.system(size: 17, weight: .semibold))
+                            .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+                        avatar(personaName, size: 64)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 72)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(red: 0.16, green: 0.16, blue: 0.18))
+                    if postingMoment {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(wxMuted)
+                            Text("\(personaName) 正在写朋友圈…")
+                                .font(.system(size: 13)).foregroundStyle(wxMuted)
+                        }
+                        .padding(.vertical, 16)
+                    }
+                    if moments.isEmpty && !postingMoment {
+                        emptyState(icon: "camera", title: "暂无动态",
+                                   hint: "\(personaName) 还没有发过朋友圈。点右上角相机让 TA 现在写一条，或开启自主模式等 TA 自己发。")
+                    }
+                    ForEach(moments) { entry in
+                        HStack(alignment: .top, spacing: 12) {
+                            avatar(personaName, size: 42)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(personaName)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.45, green: 0.62, blue: 0.85))
+                                if !entry.title.isEmpty {
+                                    Text(entry.title)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Text(entry.body)
+                                    .font(.system(size: 15))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(PhoneSpaceView.entryDateText(entry.createdAt))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(wxMuted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .bottom) {
+                            wxSep.frame(height: 0.5).padding(.leading, 70)
+                        }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    /// 让当前模型按人设真写一条朋友圈并落盘（不写模板假动态）。
+    private func postMoment() {
+        guard !postingMoment else { return }
+        postingMoment = true
+        Task { @MainActor in
+            defer { postingMoment = false }
+            do {
+                let system = AICustomize.personaSystemPrompt(
+                    extra: "你正在小手机的仿微信里发朋友圈。只输出朋友圈正文，"
+                        + "像真人发动态一样自然、贴合人设和当下心情，30到80字，不要标题不要解释。",
+                    query: "发朋友圈",
+                    sessions: controller.sessions,
+                    currentSessionID: controller.currentID)
+                let reply = try await controller.structuredReply(
+                    systemPrompt: system,
+                    userPrompt: "请以\(personaName)的身份现在发一条朋友圈，只输出正文。")
+                let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { throw AICustomizeError.emptyReply }
+                var library = libraryStore.library
+                guard let personaID = library.selectedPersona?.id,
+                      let index = library.personas.firstIndex(where: { $0.id == personaID })
+                else { throw AICustomizeError.emptyReply }
+                var entries = library.personas[index].phoneEntries ?? []
+                entries.insert(PhoneDiaryEntry(kind: "动态", title: "", body: text,
+                                               createdAt: .now, updatedAt: .now), at: 0)
+                library.personas[index].phoneEntries = Array(entries.prefix(60))
+                libraryStore.replace(library)
+            } catch {
+                showNotice("发朋友圈失败：\(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: 对话页（真 AI）
 
     private func conversation(_ contact: MiniPhoneChatLine) -> some View {
-        let messages = chatStore.messages(appID: app.id, contact: contact.name,
-                                          seed: "")
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Button { openContact = nil } label: {
-                    HStack(spacing: 3) {
+        VStack(spacing: 0) {
+            ZStack {
+                Text(contact.name).font(.system(size: 17, weight: .semibold))
+                HStack {
+                    Button { openContact = nil } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 14, weight: .semibold))
-                            .accessibilityHidden(true)
-                        Text("微信")
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
                     }
-                    .foregroundStyle(miniColor(.primary))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("phone.wechat.back")
-                Spacer(minLength: 0)
-                Text(contact.name)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(miniColor(.text))
-                Spacer(minLength: 0)
-                PixelCompanionFigure(height: 34)
-            }
-            Divider()
-            ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-            if messages.isEmpty {
-                Text("还没有消息，发一句打招呼吧。")
-                    .font(.system(size: 14)).foregroundStyle(miniColor(.muted))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 18)
-            }
-            ForEach(messages) { message in
-                bubble(message, contact: contact)
-            }
-            if sending {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("\(contact.name) 正在输入…")
-                        .font(.system(size: 13)).foregroundStyle(miniColor(.muted))
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回微信")
+                    .accessibilityIdentifier("phone.wechat.back")
+                    Spacer(minLength: 0)
+                    headerIcon("ellipsis", label: "聊天信息") { showNotice("暂无内容") }
                 }
             }
-            if let errorText {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(ChatTheme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if failedText != nil {
-                        Button { retry(contact) } label: {
-                            Label("重试发送", systemImage: "arrow.clockwise")
-                                .font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 8)
+            .frame(height: 48)
+            .background(wxBar)
+            .overlay(alignment: .bottom) { wxSep.frame(height: 0.5) }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if messages.isEmpty {
+                            emptyState(icon: "message", title: "还没有消息",
+                                       hint: "发一句打招呼吧，\(contact.name) 会按人设真回复。")
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(sending)
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if index == 0
+                                || message.createdAt.timeIntervalSince(messages[index - 1].createdAt) > 300 {
+                                Text(Self.chatTime(message.createdAt))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(wxMuted)
+                            }
+                            bubble(message, contact: contact)
+                                .id(message.id)
+                        }
+                        if sending {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small).tint(wxMuted)
+                                Text("\(contact.name) 正在输入…")
+                                    .font(.system(size: 13)).foregroundStyle(wxMuted)
+                            }
+                        }
+                        if let errorText {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(errorText, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.45, blue: 0.40))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if failedText != nil {
+                                    Button { retry(contact) } label: {
+                                        Label("重试发送", systemImage: "arrow.clockwise")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(wxGreen)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(sending)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: messages.count) {
+                    if let last = messages.last {
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+                .onAppear {
+                    if let last = messages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
             }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            HStack(spacing: 8) {
-                TextField("发消息…", text: $draft, axis: .vertical)
-                    .lineLimit(1...4)
-                    .font(.system(size: 15))
-                    .foregroundStyle(miniColor(.text))
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 42)
-                    .amoreGlass(radius: 21, tint: miniColor(.primary), thin: true, shadowRadius: 3)
-                    .accessibilityIdentifier("phone.wechat.input")
-                Button { send(contact) } label: {
-                    Text("发送")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(miniColor(.onPrimary))
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 42)
-                        .background(miniColor(.primary), in: Capsule(style: .continuous))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(sending
-                          || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
-                .accessibilityIdentifier("phone.wechat.send")
-            }
+
+            inputBar(contact)
         }
         .onAppear {
             chatStore.seedIfNeeded(appID: app.id, contact: contact.name, seed: "")
         }
     }
 
-    private func bubble(_ message: MiniPhoneWeChatMessage,
-                        contact: MiniPhoneChatLine) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            if message.fromMe {
-                Spacer(minLength: 44)
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(message.text)
-                        .font(.system(size: 15))
-                        .foregroundStyle(miniColor(.onPrimary))
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(miniColor(.primary).opacity(0.92),
-                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text(PhoneSpaceView.timeText(message.createdAt))
-                        .font(.system(size: 10)).foregroundStyle(miniColor(.muted))
+    private func inputBar(_ contact: MiniPhoneChatLine) -> some View {
+        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 10) {
+            Button { showNotice("暂无内容") } label: {
+                Image(systemName: "mic.circle")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Color(red: 0.85, green: 0.85, blue: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("语音")
+            TextField("", text: $draft, axis: .vertical)
+                .lineLimit(1...4)
+                .font(.system(size: 16))
+                .foregroundStyle(wxText)
+                .tint(wxGreen)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(wxCell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityIdentifier("phone.wechat.input")
+            if hasText {
+                Button { send(contact) } label: {
+                    Text("发送")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
+                        .background(wxGreen, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
+                .buttonStyle(.plain)
+                .disabled(sending)
+                .accessibilityIdentifier("phone.wechat.send")
             } else {
-                Text(String(contact.name.prefix(1)))
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(miniColor(.onPrimary))
-                    .frame(width: 36, height: 36)
-                    .background(miniColor(.primary).opacity(0.75),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(message.text)
-                        .font(.system(size: 15))
-                        .foregroundStyle(miniColor(.text))
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .amoreGlass(radius: 16, tint: miniColor(.primary), thin: true, shadowRadius: 2)
-                    Text(PhoneSpaceView.timeText(message.createdAt))
-                        .font(.system(size: 10)).foregroundStyle(miniColor(.muted))
+                Button { showNotice("暂无内容") } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 30))
+                        .foregroundStyle(Color(red: 0.85, green: 0.85, blue: 0.85))
                 }
-                Spacer(minLength: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel("表情")
+                Button { showNotice("暂无内容") } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 30))
+                        .foregroundStyle(Color(red: 0.85, green: 0.85, blue: 0.85))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更多功能")
             }
         }
-        .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(wxBar)
+        .overlay(alignment: .top) { wxSep.frame(height: 0.5) }
     }
+
+    private func bubble(_ message: MiniPhoneWeChatMessage,
+                        contact: MiniPhoneChatLine) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if message.fromMe {
+                Spacer(minLength: 52)
+                Text(message.text)
+                    .font(.system(size: 16))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(wxGreen,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+                avatar("我", size: 40)
+            } else {
+                avatar(contact.name, size: 40)
+                Text(message.text)
+                    .font(.system(size: 16))
+                    .foregroundStyle(wxText)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(wxBubbleOther,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 52)
+            }
+        }
+        .frame(maxWidth: .infinity,
+               alignment: message.fromMe ? .trailing : .leading)
+    }
+
+    // MARK: 发送（真调模型）
 
     private func send(_ contact: MiniPhoneChatLine) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2817,6 +3229,43 @@ private struct MiniPhoneWeChatPage: View {
                 errorText = "回复失败：\(error.localizedDescription) 你的消息已保存，点「重试发送」再试。"
             }
         }
+    }
+
+    // MARK: 时间（微信式）
+
+    private static func listTime(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return timeOnly(date) }
+        if cal.isDateInYesterday(date) { return "昨天" }
+        let days = cal.dateComponents([.day],
+                                      from: cal.startOfDay(for: date),
+                                      to: cal.startOfDay(for: .now)).day ?? 99
+        if days < 7 {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "zh_CN")
+            f.dateFormat = "EEEE"
+            return f.string(from: date)
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月d日"
+        return f.string(from: date)
+    }
+
+    private static func chatTime(_ date: Date) -> String {
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: date)
+        let period = hour < 6 ? "凌晨" : hour < 12 ? "上午" : hour < 18 ? "下午" : "晚上"
+        if cal.isDateInToday(date) { return "\(period) \(timeOnly(date))" }
+        if cal.isDateInYesterday(date) { return "昨天 \(period) \(timeOnly(date))" }
+        return "\(listTime(date)) \(period) \(timeOnly(date))"
+    }
+
+    private static func timeOnly(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "h:mm"
+        return f.string(from: date)
     }
 }
 
