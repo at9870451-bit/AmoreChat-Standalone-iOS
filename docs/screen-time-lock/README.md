@@ -1,4 +1,11 @@
-# 屏幕时间锁 App（fix43）签名说明
+# 屏幕时间锁 App（fix46）签名说明
+
+fix46 全链路复查修复（主因）：此前五个 target 都是 `CODE_SIGNING_ALLOWED: NO`，未签名包二进制里没有 CSSLOT_ENTITLEMENTS，全能签日志「未从可执行文件 Code Signature 读到原包权限需求」正是因此——entitlements 文件写了也嵌不进去。fix46 改 ad-hoc 签名（`CODE_SIGNING_ALLOWED: YES` + `CODE_SIGNING_REQUIRED: NO` + `CODE_SIGN_IDENTITY: "-"` + 空 DEVELOPMENT_TEAM，五 target 一致，Widgets 补显式 CODE_SIGN_ENTITLEMENTS），构建即把 family-controls + App Group 嵌入主 App 与每个扩展的签名槽，全能签开「智能启用证书权限」能直接读到需求并按需启用。打包用 `scripts/build-device-ipa.sh`（内含 codesign 自检，缺 family-controls 不发包），切勿再加 `CODE_SIGNING_ALLOWED=NO`。另修人设页未授权也显示「已授权」的误导文案。仍须：描述文件本身真含 family-controls 与 App Group——全能签「证书权限配置」里若根本没有 family-controls 这一项，就是证书/描述文件不含该权限，源码改不了，需换含权限的证书；有这一项且启用、日志不再报「未读到」，授权弹窗成功后设置出现「屏幕时间访问限制」即全链路通。
+
+
+fix45 修复（全能签日志「未从 Code Signature 及 Info.plist 读到原包权限需求，已保留证书全部权限」）：主 App + 三个屏幕时间扩展 + Widgets 的 Info.plist 全部新增 `AISRequiredEntitlements`（dict：`com.apple.developer.family-controls=true` + `com.apple.security.application-groups=[group.app.amorechat.standalone]`，Widgets 只有 App Group）、`AISRequiredAppGroups=[group.app.amorechat.standalone]`、`FairPlayAppGroup=group.app.amorechat.standalone`，project.yml 五个 target 的 info.properties 同步写死（XcodeGen 重生成不丢）。这样全能签开「智能启用证书权限」时能从 Info.plist 读到原包权限需求、按需启用 family-controls 与 App Group，不再走「未读到、保留全部」分支。注意：这只解决「读不到需求」；描述文件本身仍须真含 family-controls 与该 App Group，否则启用了也签不进去/授权失败。
+
+fix44 修复：project.yml 四个 target 显式写 CODE_SIGN_ENTITLEMENTS + entitlements properties，Widgets 补 App Group entitlements；打开「给 AI 锁手机权利」自动请求授权。设置里没有「屏幕时间访问限制」= 还没授权成功（没点授权，或全能签重签时描述文件不含 family-controls 被剥掉）。全能签须在「证书权限配置」确认 family-controls 与 App Group 已启用、不要移除插件；描述文件本身不含该权限时任何源码改动都变不出来，需换含权限的证书/描述文件。
 
 AI 决定锁时用苹果屏幕时间（FamilyControls + ManagedSettings）盾住其他应用，
 打开被盾应用显示自定义锁屏卡（`<人设> 已锁定 iOS 应用` + AI 真写的惩罚文案 +

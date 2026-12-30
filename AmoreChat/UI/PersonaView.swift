@@ -302,6 +302,14 @@ private struct PersonaEditor: View {
         Section("锁手机") {
             Toggle("给 AI 锁手机权利", isOn: $value.appLockEnabled)
                 .accessibilityIdentifier("persona.appLock.toggle")
+                .onChange(of: value.appLockEnabled) { _, on in
+                    // 打开权利即请求屏幕时间授权：系统弹窗确认后，
+                    // 设置 → AmoreChat 才出现「屏幕时间访问限制」开关；
+                    // 没点授权/签名没带 family-controls 时设置里不会有这一行。
+                    if on && !screenTime.isAuthorized {
+                        Task { await screenTime.requestAuthorization() }
+                    }
+                }
             Text("打开只是把权利给 AI，不会马上锁。锁不锁由 AI 按人设和当下情况自己决定，"
                 + "AI 决定锁时才出锁卡并盾住其他应用（10 分钟自动解开并清盾）。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -318,7 +326,7 @@ private struct PersonaEditor: View {
                     Label("授权屏幕时间（真锁其他应用）", systemImage: "hourglass")
                 }
                 .accessibilityIdentifier("persona.screenTime.authorize")
-                Text("点后系统弹窗确认（Face ID/密码），设置里会出现「屏幕时间访问限制」开关。"
+                Text("设置里没这一行是还没授权成功：点后系统弹窗确认（Face ID/密码），成功后设置里才出现「屏幕时间访问限制」开关。"
                     + "前提是签名带 family-controls 权限，没带会授权失败并显示原因。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
@@ -332,7 +340,7 @@ private struct PersonaEditor: View {
                     + "（电话、设置等系统应用本就盾不了）。勾选只给系统令牌，AmoreChat 读不到应用名。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if value.appLockEnabled {
+            if value.appLockEnabled && screenTime.isAuthorized {
                 Text("已授权。保存并启用该人设后，AI 想锁时会在回复里决定并出卡上盾；不想锁就不会锁。")
                     .font(.caption).foregroundStyle(.secondary)
             }

@@ -11,5 +11,20 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).ShieldConfigurationExtension</string>
 	</dict>
+	<key>AISRequiredEntitlements</key>
+	<dict>
+		<key>com.apple.developer.family-controls</key>
+		<true/>
+		<key>com.apple.security.application-groups</key>
+		<array>
+			<string>group.app.amorechat.standalone</string>
+		</array>
+	</dict>
+	<key>AISRequiredAppGroups</key>
+	<array>
+		<string>group.app.amorechat.standalone</string>
+	</array>
+	<key>FairPlayAppGroup</key>
+	<string>group.app.amorechat.standalone</string>
 </dict>
 </plist>
