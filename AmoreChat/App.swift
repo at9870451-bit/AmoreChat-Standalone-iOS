@@ -506,6 +506,10 @@ struct RootView: View {
                 BackgroundRefreshCoordinator.shared.schedule()
                 Task { await controller.flushLocalState() }
             } else if phase == .active {
+                // 回前台先查锁到期：到期收卡并清屏幕时间盾；刷新授权状态
+                // （用户可能刚在系统设置里开关「屏幕时间访问限制」）。
+                lockCard.expireIfNeeded()
+                ScreenTimeLockService.shared.refreshStatus()
                 lockCard.reconcileAuthorization()
                 if !controller.isGenerating && !backend.isTestMode {
                     Task { await backend.refreshUser() }
@@ -574,7 +578,7 @@ struct RootView: View {
             }
         }
         .overlay {
-            // AI 决定锁手机：惩罚卡片（AI 真写文案+10 分钟倒计时，只锁 AmoreChat 内）。
+            // AI 决定锁手机：惩罚卡片（AI 真写文案+10 分钟倒计时；已授权屏幕时间时其他 App 同时被盾）。
             if lockCard.presented {
                 AppLockCardView(state: lockCard)
             }

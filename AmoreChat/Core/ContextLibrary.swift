@@ -187,7 +187,8 @@ struct ContextLibrary: Codable, Equatable, Sendable {
         if includeAppLock, let p = selectedPersona, p.appLockEnabled {
             parts.append("【锁手机权利】\n主人已把锁手机的权利交给你，但这不等于现在就锁。"
                 + "只有你按人设和当下情况自己决定要锁时，才在回复末尾单独一行写 [[锁手机]]；"
-                + "不想锁就不要写，也不要每条都锁。锁只在 AmoreChat 内生效，锁不了其他 App。")
+                + "不想锁就不要写，也不要每条都锁。决定锁后 AmoreChat 出锁卡，"
+                + "主人已授权屏幕时间时其他应用会被系统盾拦下十分钟。")
         }
         // 主动图片走提示词注入：让支持图片的模型按频率在回复里附图；
         // 不支持时客户端回复后另行请求图片接口（见 App 主动输出处理）。

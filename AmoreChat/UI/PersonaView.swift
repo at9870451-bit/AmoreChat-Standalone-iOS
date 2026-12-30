@@ -1,3 +1,4 @@
+import FamilyControls
 import SwiftUI
 
 struct PersonaView: View {
@@ -103,6 +104,8 @@ private struct PersonaEditor: View {
     @State private var voices: [VoiceOption] = VoiceOption.localDefaults
     @State private var voiceNotice = ""
     @State private var voiceLoading = false
+    @ObservedObject private var screenTime = ScreenTimeLockService.shared
+    @State private var showingWhitelistPicker = false
     let sessions: [ChatSession]
     let onSave: (PersonaProfile) -> Void
 
@@ -300,15 +303,37 @@ private struct PersonaEditor: View {
             Toggle("给 AI 锁手机权利", isOn: $value.appLockEnabled)
                 .accessibilityIdentifier("persona.appLock.toggle")
             Text("打开只是把权利给 AI，不会马上锁。锁不锁由 AI 按人设和当下情况自己决定，"
-                + "AI 决定锁时才在 AmoreChat 内出锁卡（10 分钟自动解开）。")
+                + "AI 决定锁时才出锁卡并盾住其他应用（10 分钟自动解开并清盾）。")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("苹果限制：只能锁 AmoreChat 内，其他 App 锁不了，灵动岛也识别不了前台应用、"
-                + "更不能虚拟点击灵动岛返回。想锁定期打开其他 App 自动回来，点下面「检测其他应用」"
-                + "按步骤建快捷指令自动化（锁定期回到 AmoreChat）；辅助触控只能手动点悬浮球一键回、不能自动替点；没建自动化时打开其他 App 不弹回，"
-                + "倒计时内回到 AmoreChat 仍显示锁卡。")
+            Text(screenTime.statusText)
                 .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("persona.screenTime.status")
+            if let error = screenTime.lastError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            if !screenTime.isAuthorized {
+                Button {
+                    Task { await screenTime.requestAuthorization() }
+                } label: {
+                    Label("授权屏幕时间（真锁其他应用）", systemImage: "hourglass")
+                }
+                .accessibilityIdentifier("persona.screenTime.authorize")
+                Text("点后系统弹窗确认（Face ID/密码），设置里会出现「屏幕时间访问限制」开关。"
+                    + "前提是签名带 family-controls 权限，没带会授权失败并显示原因。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Button {
+                    showingWhitelistPicker = true
+                } label: {
+                    Label("锁定期白名单（仍可用的应用）", systemImage: "checkmark.shield")
+                }
+                .accessibilityIdentifier("persona.screenTime.whitelist")
+                Text("默认盾住全部其他应用；在这里勾的应用锁定期仍可用"
+                    + "（电话、设置等系统应用本就盾不了）。勾选只给系统令牌，AmoreChat 读不到应用名。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if value.appLockEnabled {
-                Text("已授权。保存并启用该人设后，AI 想锁时会在回复里决定并出卡；不想锁就不会锁。")
+                Text("已授权。保存并启用该人设后，AI 想锁时会在回复里决定并出卡上盾；不想锁就不会锁。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             NavigationLink {
@@ -317,9 +342,12 @@ private struct PersonaEditor: View {
                 Label("检测其他应用", systemImage: "app.badge.checkmark")
             }
             .accessibilityIdentifier("persona.otherApps.open")
-            Text("苹果限制：读不到其他应用的后台进程/是否在线。点进去可看已安装检测，并用快捷指令自动化回传打开了哪个应用。")
+            Text("读不到其他应用的后台进程/是否在线。点进去可看已安装检测，并用快捷指令自动化回传打开了哪个应用。")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        .familyActivityPicker(isPresented: $showingWhitelistPicker,
+                              selection: $screenTime.whitelist)
+        .onAppear { screenTime.refreshStatus() }
     }
 
     private func loadVoices() async {

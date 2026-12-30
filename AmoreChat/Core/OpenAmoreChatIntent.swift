@@ -45,10 +45,10 @@ struct ReturnIfLockedIntent: ForegroundContinuableIntent {
     }
 }
 
-/// 快捷指令动作「回到 AmoreChat」：只打开本 App，不锁其他 App（iOS 锁不了）。
+/// 快捷指令动作「回到 AmoreChat」：只打开本 App。真锁其他 App 走屏幕时间盾（ScreenTimeLockService），本动作只是兜底回前台。
 struct OpenAmoreChatIntent: AppIntent {
     static var title: LocalizedStringResource = "回到 AmoreChat"
-    static var description = IntentDescription("打开 AmoreChat。不会锁其他 App。")
+    static var description = IntentDescription("打开 AmoreChat。")
     static var openAppWhenRun: Bool = true
 
     func perform() async throws -> some IntentResult {

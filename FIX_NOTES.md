@@ -1,3 +1,9 @@
+## fix43 (0.6.0 build113，基线 fix41 用户上传源码)
+- 苹果屏幕时间真锁其他 App（FamilyControls+ManagedSettings，按青柠机截图同款）：人设页新增「授权屏幕时间」按钮（.individual 本机授权，系统弹窗 Face ID/密码确认，设置出现「屏幕时间访问限制」开关）与锁定期白名单选择器（FamilyActivityPicker，默认盾全部其他应用+全部网站类别，白名单例外，电话/设置等系统应用本就盾不了）。打开「给 AI 锁手机权利」只是授权不上盾；只有 AI 自己决定锁（独立行标记）才出锁卡并上盾，解锁/到期/关授权/删人设立即清盾，杀 App 重开恢复锁并重上盾。
+- 锁屏自定义文案：新增 ShieldConfiguration 扩展（深色底、锁图标、「<人设> 已锁定 iOS 应用」、AI 真写惩罚标题+正文、青色「回到桌面」），文案经 App Group 传递、AI 文案生成后更新；ShieldAction 扩展处理「回到桌面」关闭被盾应用；DeviceActivityMonitor 扩展到期清盾兜底（主 App 被杀也能解，区间至少 15 分钟的系统限制与退回方案见 docs/screen-time-lock/README.md）。
+- entitlements：主 App 与三个扩展都带 com.apple.developer.family-controls + App Group group.app.amorechat.standalone，project.yml 已配四个 target 与 entitlements 路径；签名描述文件必须真含 family-controls、扩展不能被签名工具移除，写清在 docs/screen-time-lock/README.md。未授权/签名没带权限时只锁 AmoreChat 内锁卡并在人设页显示原因，不假装锁了其他 App。新增 Fix43Tests（上盾判定/锁屏文案）。
+- 未真编译（无 Xcode），单测未运行；先小范围装机再推 1200 人，旧包保留回退。重点验：签名带 family-controls 后授权弹窗与设置开关、AI 决定锁后打开微信出自定义锁屏卡、回到桌面、AmoreChat 本身不被盾、白名单应用可用、10 分钟到期自动解、关授权立即解。
+
 ## fix41 (0.5.98 build111，基线 fix40)
 - 记忆网改案件关系图风格（按用户图）：深色底（#232b36）、顶部居中「人设 · 记忆关系图」、彩色圆节点（人设橙/我蓝/主题绿/记忆多色）带同色辉光、节点名白字写在圆内（长名圆内截断换行、点节点看全文详情）、关系边改弧线+箭头指向目标、边中点黑底白字关系标签沿弧线方向旋转、左侧竖排图例（人设/我/记忆/主题）。选中节点只亮相连边与标签、其余变淡；边很多（>70）时未选中只画弧线箭头不堆标签。搜索高亮、拖节点、导出 PNG 保留；导航栏与 WebView 底色同步深色。
 - 未真编译（无 Xcode），单测未运行；JS 已抽出用 node --check 验语法。先小范围装机再推 1200 人，旧包保留回退。重点验：记忆网打开是深色关系图、圆内白字、弧线箭头与黑底关系标签、左侧图例、点记忆节点出详情、导出图片。

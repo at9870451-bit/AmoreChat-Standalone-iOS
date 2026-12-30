@@ -2,10 +2,10 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// AI 决定锁手机时在 AmoreChat 内显示的惩罚卡片（截图同款）：
-/// 开关只是给 AI 权利，不立即锁；AI 回复决定锁才出卡。
-/// iOS 只能锁 AmoreChat 内，锁不了其他 App：离开 AmoreChat 不弹回、不拦截，
-/// 回来时倒计时未到仍显示本卡。10 分钟自动解开，「回到桌面」只是离开本 App。
+/// AI 决定锁手机时显示的惩罚卡片 + 屏幕时间真锁其他 App：
+/// 开关只是给 AI 权利，不立即锁；AI 回复决定锁才出卡并上盾
+/// （ScreenTimeLockService，未授权屏幕时间时只出卡、其他 App 锁不了并明说）。
+/// 10 分钟自动解开并清盾；解锁/关授权/删人设立即清盾。
 
 /// 锁手机标记：只有独立一行 [[锁手机]]（不在代码块内）才算 AI 决定锁；
 /// 「不会锁你手机」等自然语言一律不触发，防误触。标记从正文/落盘/通知/语音剥离。
@@ -77,6 +77,9 @@ final class AppLockCardState: ObservableObject {
             personaName = d.string(forKey: "amore.appLock.personaName") ?? "TA"
             unlockAt = until
             presented = true
+            // 杀 App 重开：盾在系统里本就还在，重上一次确保文案/到期监控齐全。
+            ScreenTimeLockService.shared.applyShield(
+                personaName: personaName, title: nil, body: nil, unlockAt: until)
         }
     }
 
@@ -95,8 +98,9 @@ final class AppLockCardState: ObservableObject {
         if owner?.appLockEnabled != true { unlock() }
     }
 
-    /// 立即解锁：收卡清文案，在途文案生成作废。
+    /// 立即解锁：收卡清文案、清屏幕时间盾，在途文案生成作废。
     func unlock() {
+        ScreenTimeLockService.shared.clearShield()
         generationToken &+= 1
         presented = false
         unlockAt = nil
@@ -135,6 +139,13 @@ final class AppLockCardState: ObservableObject {
             generationFailed = false
         }
         presented = true
+        // AI 已决定锁才上盾（present 只由 presentIfAIDecided/恢复调用）；
+        // 未授权屏幕时间时 applyShield 返回 false，只出卡不假装锁了其他 App。
+        if let unlockAt {
+            ScreenTimeLockService.shared.applyShield(
+                personaName: self.personaName, title: title, body: bodyText,
+                unlockAt: unlockAt)
+        }
         if let unlockAt, let presentedPersonaID {
             let d = UserDefaults.standard
             d.set(unlockAt, forKey: "amore.appLock.unlockAt")
@@ -158,10 +169,10 @@ final class AppLockCardState: ObservableObject {
         unlock()
     }
 
-    /// 回到桌面：收卡退到主屏幕。iOS 锁不了其他 App，离开后可正常用其他 App；
-    /// 倒计时未到回 AmoreChat 仍显示本卡（presented 恢复见 expireIfNeeded 前的 presented 标记）。
+    /// 回到桌面：退到主屏幕。已授权屏幕时间时其他 App 被盾拦下；
+    /// 倒计时未到回 AmoreChat 仍显示本卡。
     func dismissToDesktop() {
-        // 不收卡：倒计时内回 AmoreChat 仍是锁卡；其他 App 不受影响、锁不了。
+        // 不收卡、不清盾：倒计时内回 AmoreChat 仍是锁卡，其他 App 仍被盾。
         // 侧载常用退回主屏幕方式；失效时也只是留在 AmoreChat，不影响锁。
         UIControl().sendAction(#selector(URLSessionTask.suspend),
                                to: UIApplication.shared, for: nil)
@@ -201,6 +212,11 @@ final class AppLockCardState: ObservableObject {
                 title = parsed.title
                 bodyText = parsed.body
                 generationFailed = false
+                if let unlockAt {
+                    ScreenTimeLockService.shared.updateCopy(
+                        personaName: name, title: parsed.title,
+                        body: parsed.body, unlockAt: unlockAt)
+                }
             } catch {
                 if token == generationToken, presented { generationFailed = true }
             }
