@@ -41,8 +41,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone
-        MARKETING_VERSION: "0.6.9"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "123"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: YES
         CODE_SIGN_STYLE: Manual
@@ -107,6 +107,15 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
+        # fix53：方向键必须进 info.properties（显式 info 文件时
+        # INFOPLIST_KEY_* 不进生成的 Info.plist，此前横屏被挡）。
+        # 实际允许哪组由 AppDelegate+OrientationLock 动态决定：
+        # 默认竖屏、农场横屏、退出恢复竖屏。
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIViewControllerBasedStatusBarAppearance: true
         NSSpeechRecognitionUsageDescription: 将您的语音转成输入文字，仅在您点击语音按钮后使用。
         NSMicrophoneUsageDescription: 仅在您主动录入语音时使用麦克风。
         NSCameraUsageDescription: 仅在您主动选择拍照附件时使用相机。
@@ -124,8 +133,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.widgets
-        MARKETING_VERSION: "0.6.9"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "123"
         CODE_SIGNING_ALLOWED: YES
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_REQUIRED: NO
@@ -157,8 +166,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.shieldconfiguration
-        MARKETING_VERSION: "0.6.9"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "123"
         CODE_SIGNING_ALLOWED: YES
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_REQUIRED: NO
@@ -192,8 +201,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.shieldaction
-        MARKETING_VERSION: "0.6.9"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "123"
         CODE_SIGNING_ALLOWED: YES
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_REQUIRED: NO
@@ -227,8 +236,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.amorechat.standalone.deviceactivitymonitor
-        MARKETING_VERSION: "0.6.9"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "123"
         CODE_SIGNING_ALLOWED: YES
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_REQUIRED: NO

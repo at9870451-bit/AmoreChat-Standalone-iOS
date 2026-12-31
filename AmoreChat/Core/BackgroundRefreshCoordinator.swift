@@ -11,6 +11,15 @@ final class BackgroundRefreshAppDelegate: NSObject, UIApplicationDelegate {
         BackgroundRefreshCoordinator.shared.register()
         return true
     }
+
+    /// 方向掩码动态切换（fix53）：默认竖屏，进蜜桃农场由
+    /// OrientationLock 切横屏、退出恢复竖屏。Info.plist 已声明
+    /// 竖+左右横，这里决定当前真正允许哪组。
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?)
+        -> UIInterfaceOrientationMask {
+        OrientationLock.shared.mask
+    }
 }
 
 /// Background tasks refresh anonymous public configuration, and — only when the

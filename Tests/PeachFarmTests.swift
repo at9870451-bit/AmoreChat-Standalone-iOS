@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import AmoreChatStandalone
 
@@ -115,5 +116,16 @@ final class PeachFarmTests: XCTestCase {
             "{\"say\":\"\",\"action\":\"idle\"}")
         XCTAssertTrue(empty.say.isEmpty)
         XCTAssertEqual(empty.action, "idle")
+    }
+
+    // fix53：进农场方向掩码切横屏、退出恢复竖屏（AppDelegate 读此掩码）。
+    @MainActor
+    func testOrientationLockLandscapeThenPortrait() {
+        OrientationLock.exitToPortrait()
+        XCTAssertEqual(OrientationLock.shared.mask, .portrait)
+        OrientationLock.enterLandscape()
+        XCTAssertEqual(OrientationLock.shared.mask, .landscape)
+        OrientationLock.exitToPortrait()
+        XCTAssertEqual(OrientationLock.shared.mask, .portrait)
     }
 }

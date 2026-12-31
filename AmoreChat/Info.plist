@@ -6,6 +6,14 @@
 	<string>AmoreChat</string>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<true/>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>将您的语音转成输入文字，仅在您点击语音按钮后使用。</string>
 	<key>NSMicrophoneUsageDescription</key>

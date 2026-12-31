@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 蜜桃农场（PeachFarm）C++ + Swift 薄壳版（fix50）：
+/// 蜜桃农场（PeachFarm）C++ + Swift 薄壳版（fix50，fix53 修白屏/横屏）：
 /// 游戏逻辑/渲染/几何/动画/碰撞寻路/粒子/昼夜/存档序列化/
 /// AI 角色状态机/气泡投影排队全在共享 C++17 核心
 /// （AmoreChat/PeachFarmCpp/farm_*，与安卓 fix37 同一份源码，
@@ -29,6 +29,16 @@ import UIKit
 /// 安卓共用同一份渲染代码、编译把握最高，且能做到 Retina
 /// 全分辨率 + MSAA 4x 抗锯齿 + 120Hz；备选 SceneKit 适配层
 /// 要在 Swift 重写一层场景同步、等于双份渲染逻辑，故不选。
+/// fix53 白屏根因：GLKView enableSetNeedsDisplay=false 后必须有
+/// GLKViewController 或 CADisplayLink 逐帧调 display() 才会跑
+/// draw 回调，fix50-52 两者都没有（注释误以为关掉即持续渲染），
+/// 首帧又可能在 session.start() 前被 guard 挡掉，连清屏都没
+/// 发生，SwiftUI 白底透出=整屏白只有 HUD。现由 Coordinator 的
+/// CADisplayLink（120Hz）驱动，并加渲染自检诊断条。横屏根因：
+/// Info.plist 缺 UISupportedInterfaceOrientations（只有
+/// project.yml INFOPLIST_KEY，与显式 info 文件并存不生效）+
+/// 无人请求旋转；现 OrientationLock 动态掩码 + iOS16
+/// requestGeometryUpdate，进农场自动横屏、退出恢复竖屏。
 /// 决策只在进农场 / 玩家发消息 / 走近 TA / 45–90 秒定时触发，
 /// 失败不发假台词，TA 在 C++ 状态机内保持自主活动。
 /// 语音：气泡必发；朗读只在当前人设「主动语音」开时走人设音色
@@ -180,6 +190,9 @@ final class PeachFarmSession: NSObject {
     private(set) var notice: String?
     private(set) var speaking = false
     private(set) var firstPerson = false
+    /// 渲染自检诊断（fix53）：非空时 HUD 顶部显示小条，
+    /// 如降级路径在用/着色器错误/渲染循环没跑，不再静默白屏。
+    private(set) var renderDiagnostic: String?
 
     // 触摸状态（宿主转发给 C++，不含逻辑）
     @ObservationIgnored var joyX: Float = 0
@@ -241,6 +254,10 @@ final class PeachFarmSession: NSObject {
         return palette[abs(hash) % palette.count]
     }
 
+    func noteRenderDiagnostic(_ text: String?) {
+        if renderDiagnostic != text { renderDiagnostic = text }
+    }
+
     func start() {
         guard !started, !closed else { return }
         started = true
@@ -272,6 +289,9 @@ final class PeachFarmSession: NSObject {
     func exitFarm() {
         guard !closed else { return }
         stop()
+        // 先恢复竖屏再关 cover，旋转与关闭动画一起完成；
+        // onDisappear 还会再调一次（幂等）兜底其他关闭路径。
+        OrientationLock.exitToPortrait()
         onExit()
     }
 
@@ -670,6 +690,7 @@ struct PeachFarmView: View {
     @State private var showHelp = false
     @FocusState private var inputFocused: Bool
     @State private var lastDrag: CGSize?
+    @State private var farmVisible = false
 
     init(controller: ChatController, onExit: @escaping () -> Void) {
         _session = State(initialValue: PeachFarmSession(
@@ -678,21 +699,50 @@ struct PeachFarmView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            // geometry.size 是安全区尺寸；气泡层 ignoresSafeArea
+            // 用全屏坐标，须把安全区边距加回（横屏刘海/灵动岛在
+            // 侧边，不加回气泡会横向错位约一个安全区宽度）。
+            let insets = geometry.safeAreaInsets
+            let fullSize = CGSize(
+                width: geometry.size.width + insets.leading + insets.trailing,
+                height: geometry.size.height + insets.top + insets.bottom)
+            let landscape = fullSize.width > fullSize.height
             ZStack {
+                // 底色先给天空色：GL 首帧出来前也不是白屏。
+                Color(red: 0.62, green: 0.83, blue: 0.92)
+                    .ignoresSafeArea()
                 PeachFarmGLView(session: session)
                     .ignoresSafeArea()
                 // 手势/气泡层与 GL 视图同坐标系（全屏），投影点才对得上
                 gestureLayer
                     .ignoresSafeArea()
-                bubbleLayer(size: geometry.size)
+                bubbleLayer(size: fullSize)
                     .ignoresSafeArea()
-                hud
+                hud(landscape: landscape)
             }
         }
-        .statusBarHidden(false)
+        // 全屏游戏：隐藏状态栏与 Home 指示条；底部 tab 栏在本页
+        // 的 fullScreenCover 之下，天然被盖住。
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
         .accessibilityIdentifier("phone.peachFarm")
-        .onAppear { session.start() }
-        .onDisappear { session.stop() }
+        .onAppear {
+            // 打开自动横屏，不等用户手动转；呈现动画期间请求可能
+            // 被系统忽略，动画完成后再补一次（仍在本页时）。
+            farmVisible = true
+            OrientationLock.enterLandscape()
+            session.start()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                // 450ms 内已退出则不补请求，避免退出后又被转横屏。
+                if farmVisible { OrientationLock.enterLandscape() }
+            }
+        }
+        .onDisappear {
+            farmVisible = false
+            session.stop()
+            OrientationLock.exitToPortrait()
+        }
         .sheet(isPresented: $showHelp) {
             helpSheet
                 .presentationDetents([.medium, .large])
@@ -762,9 +812,19 @@ struct PeachFarmView: View {
         }
     }
 
-    private var hud: some View {
+    private func hud(landscape: Bool) -> some View {
         VStack(spacing: 8) {
             topBar
+            if let diagnostic = session.renderDiagnostic {
+                Text(diagnostic)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .allowsHitTesting(false)
+            }
             if let toast = session.toastText {
                 Text(toast)
                     .font(.system(size: 13, weight: .semibold))
@@ -787,10 +847,12 @@ struct PeachFarmView: View {
                     .padding(.horizontal, 24)
                     .allowsHitTesting(false)
             }
-            bottomBar
+            bottomBar(landscape: landscape)
         }
+        // HUD 本体在安全区内（GeometryReader 默认），横屏侧边
+        // 刘海/灵动岛与底部 Home 条都不会压住控件；再留 12 边距。
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, landscape ? 4 : 8)
         .animation(.easeInOut(duration: 0.25), value: session.toastText)
     }
 
@@ -850,11 +912,14 @@ struct PeachFarmView: View {
         .background(.ultraThinMaterial, in: Capsule())
     }
 
-    private var bottomBar: some View {
-        VStack(spacing: 10) {
+    private func bottomBar(landscape: Bool) -> some View {
+        VStack(spacing: landscape ? 6 : 10) {
             chatInput
+                .frame(maxWidth: landscape ? 560 : .infinity)
+            // 打字时键盘占下半屏，摇杆/动作钮先收起不挤输入框。
+            if !inputFocused {
             HStack(alignment: .bottom, spacing: 10) {
-                FarmJoystick { vector in
+                FarmJoystick(size: landscape ? 104 : 124) { vector in
                     // 摇杆上为正 -> C++ 约定下为正（同安卓宿主）
                     session.joyX = Float(vector.x)
                     session.joyY = Float(-vector.y)
@@ -877,7 +942,8 @@ struct PeachFarmView: View {
                                 .font(.system(size: 14, weight: .bold))
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(.white)
-                                .frame(width: 86, height: 86)
+                                .frame(width: landscape ? 76 : 86,
+                                       height: landscape ? 76 : 86)
                                 .background(
                                     LinearGradient(
                                         colors: [Color(hex: 0xFF8FA3),
@@ -895,9 +961,11 @@ struct PeachFarmView: View {
                         .accessibilityIdentifier("phone.peachFarm.action")
                         .transition(.scale.combined(with: .opacity))
                     } else {
-                        Color.clear.frame(width: 86, height: 86)
+                        Color.clear.frame(width: landscape ? 76 : 86,
+                                          height: landscape ? 76 : 86)
                     }
                 }
+            }
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8),
@@ -940,7 +1008,7 @@ struct PeachFarmView: View {
                 Text("蜜桃农场 🍑")
                     .font(.system(size: 22, weight: .bold))
                 helpRow("摇杆 / 拖动", "摇杆移动，拖动屏幕转视角（斜45环绕、第一人称转头）")
-                helpRow("眼睛按钮", "斜45度视角 ⇄ 第一人称，横竖屏都能玩")
+                helpRow("眼睛按钮", "斜45度视角 ⇄ 第一人称；进农场自动横屏全屏，退出恢复竖屏")
                 helpRow("种田", "右下先点种子切换选种子，走到空田点动作按钮种下，再浇水，成熟收获卖金币；葡萄架地块自动种葡萄带架。收获/收集累计达标有金币任务奖金")
                 helpRow("动物", "鸡下蛋、羊产羊毛、牛产牛奶，产物好了点收集；小狗小猫会跟着你")
                 helpRow("小屋", "房子不透明，进屋只有床（睡觉到天亮）、沙发（坐）、衣柜（打开换衣服）、电视（开关）四件家具")
@@ -972,6 +1040,7 @@ extension Color {
 // MARK: - 摇杆
 
 private struct FarmJoystick: View {
+    var size: CGFloat = 124
     let onChange: (CGPoint) -> Void
     @State private var knob = CGSize.zero
 
@@ -981,11 +1050,11 @@ private struct FarmJoystick: View {
                 .fill(.ultraThinMaterial)
                 .overlay(Circle().strokeBorder(
                     Color.white.opacity(0.5), lineWidth: 1))
-                .frame(width: 124, height: 124)
+                .frame(width: size, height: size)
             Image(systemName: "arrow.up")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
-                .offset(y: -48)
+                .offset(y: -(size / 2 - 14))
             Circle()
                 .fill(LinearGradient(
                     colors: [Color(hex: 0xFFB3C6), Color(hex: 0xFF8FA3)],
@@ -993,15 +1062,15 @@ private struct FarmJoystick: View {
                 .overlay(Circle().strokeBorder(
                     Color.white.opacity(0.75), lineWidth: 1.5))
                 .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
-                .frame(width: 56, height: 56)
+                .frame(width: size * 0.45, height: size * 0.45)
                 .offset(knob)
         }
-        .frame(width: 124, height: 124)
+        .frame(width: size, height: size)
         .contentShape(Circle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let maxRadius: CGFloat = 40
+                    let maxRadius: CGFloat = size * 0.32
                     var offset = value.translation
                     let length = sqrt(offset.width * offset.width
                                       + offset.height * offset.height)
@@ -1023,13 +1092,18 @@ private struct FarmJoystick: View {
     }
 }
 
-// MARK: - GLKView 容器（C++ OpenGL ES 3.0 渲染接入）
+// MARK: - GLKView 容器（C++ OpenGL ES 渲染接入）
 
 /// GLKView + EAGLContext(OpenGLES3)：Retina 全分辨率
-/// （contentScaleFactor=nativeScale）+ MSAA 4x + 120Hz。
-/// C++ 帧率自适应降档时按倍率调 contentScaleFactor 保流畅，
-/// 恢复后回到全分辨率。GLKit/OpenGLES 已被 Apple 弃用但仍
-/// 可用（见文件头选型说明）。
+/// （contentScaleFactor=nativeScale）+ MSAA 4x。
+/// fix53 白屏修复：enableSetNeedsDisplay=false 时 GLKView 自己
+/// 不会持续重绘，必须由 GLKViewController 或 CADisplayLink
+/// 逐帧调 display()；fix50-52 两者都没有，draw 回调不跑。
+/// 现 Coordinator 持有 CADisplayLink（ProMotion 120Hz）驱动，
+/// 后台/离屏自动暂停（EAGL 后台渲染会被系统杀）。
+/// ES3 上下文建不出来才回退 ES2，核心走 GLSL ES 1.00 降级
+/// 路径并在 HUD 诊断条明示，不再拿 ES2 上下文喂 300 es 着色器
+/// 静默白屏。GLKit/OpenGLES 已被 Apple 弃用但仍可用（见文件头）。
 private struct PeachFarmGLView: UIViewRepresentable {
     let session: PeachFarmSession
 
@@ -1037,37 +1111,80 @@ private struct PeachFarmGLView: UIViewRepresentable {
         Coordinator(session: session)
     }
 
-    func makeUIView(context: Context) -> GLKView {
-        let glContext = EAGLContext(api: .openGLES3)
-            ?? EAGLContext(api: .openGLES2)
-        let view = GLKView(frame: .zero, context: glContext!)
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = UIColor(red: 0.62, green: 0.83,
+                                            blue: 0.92, alpha: 1)
+        container.isOpaque = true
+        guard let glContext = EAGLContext(api: .openGLES3)
+                ?? EAGLContext(api: .openGLES2) else {
+            // 两档上下文都建不出来（理论不会）：明示原因不白屏。
+            let label = UILabel()
+            label.text = "这台设备建不出 OpenGL ES 上下文，农场 3D 无法显示"
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(
+                    equalTo: container.centerXAnchor),
+                label.centerYAnchor.constraint(
+                    equalTo: container.centerYAnchor),
+                label.leadingAnchor.constraint(
+                    equalTo: container.leadingAnchor, constant: 24),
+                label.trailingAnchor.constraint(
+                    equalTo: container.trailingAnchor, constant: -24),
+            ])
+            session.noteRenderDiagnostic("OpenGL ES 上下文创建失败")
+            return container
+        }
+        let view = GLKView(frame: .zero, context: glContext)
         view.delegate = context.coordinator
         view.drawableColorFormat = .RGBA8888
         view.drawableDepthFormat = .format24
         view.drawableMultisample = .multisample4X   // MSAA 抗锯齿
         view.contentScaleFactor = UIScreen.main.nativeScale // 全分辨率
-        view.enableSetNeedsDisplay = false           // 持续渲染
-        view.backgroundColor = .black
+        // 关掉 setNeedsDisplay 驱动，改由 Coordinator 的
+        // CADisplayLink 逐帧 display()（见上，fix53 根因）。
+        view.enableSetNeedsDisplay = false
+        view.backgroundColor = UIColor(red: 0.62, green: 0.83,
+                                       blue: 0.92, alpha: 1)
+        view.isOpaque = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
         context.coordinator.attach(view)
-        return view
+        return container
     }
 
-    func updateUIView(_ uiView: GLKView, context: Context) {
-        context.coordinator.attach(uiView)
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if let glView = uiView.subviews.first as? GLKView {
+            context.coordinator.attach(glView)
+        }
     }
 
-    static func dismantleUIView(_ uiView: GLKView,
+    static func dismantleUIView(_ uiView: UIView,
                                 coordinator: Coordinator) {
-        uiView.delegate = nil
+        coordinator.detach()
+        (uiView.subviews.first as? GLKView)?.delegate = nil
     }
 
     @MainActor
     final class Coordinator: NSObject, GLKViewDelegate {
         private let session: PeachFarmSession
         private weak var glView: GLKView?
+        private var displayLink: CADisplayLink?
         private var surfaceReady = false
         private var lastDrawableSize = CGSize.zero
         private var lastDrawAt: TimeInterval = 0
+        private var attachedAt: TimeInterval = 0
+        private var watchdogFired = false
+        private var observers: [NSObjectProtocol] = []
 
         init(session: PeachFarmSession) {
             self.session = session
@@ -1076,21 +1193,93 @@ private struct PeachFarmGLView: UIViewRepresentable {
 
         func attach(_ view: GLKView) {
             glView = view
+            guard displayLink == nil else { return }
+            attachedAt = CACurrentMediaTime()
+            // 渲染循环驱动者（fix53）：没有它 draw 回调永不跑。
+            let link = CADisplayLink(target: self,
+                                     selector: #selector(tick))
+            if #available(iOS 15.0, *) {
+                link.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: 60, maximum: 120, preferred: 120)
+            } else {
+                link.preferredFramesPerSecond = 120
+            }
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            // 进后台立刻停渲染（EAGL 后台绘制会被系统终止），
+            // 回前台恢复；旋转/呈现动画期间 .common 模式不停帧。
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(
+                    forName: UIApplication.willResignActiveNotification,
+                    object: nil, queue: .main) { [weak self] _ in
+                    self?.displayLink?.isPaused = true
+                },
+                center.addObserver(
+                    forName: UIApplication.didBecomeActiveNotification,
+                    object: nil, queue: .main) { [weak self] _ in
+                    self?.displayLink?.isPaused = false
+                    self?.lastDrawAt = 0
+                },
+            ]
+        }
+
+        func detach() {
+            displayLink?.invalidate()
+            displayLink = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            glView = nil
+        }
+
+        @objc private func tick() {
+            guard let glView, glView.window != nil,
+                  glView.bounds.width > 0, glView.bounds.height > 0
+            else { return }
+            // GLKView.display() 内部把 context 设为 current 后
+            // 同步回调 glkView(_:drawIn:) 并呈现 drawable。
+            glView.display()
+            runWatchdog()
+        }
+
+        /// 渲染自检：挂载 2 秒后核对 C++ 真绘制帧数与诊断串，
+        /// 循环没跑/着色器挂/降级在用都在 HUD 明示，不等报白屏。
+        private func runWatchdog() {
+            guard !watchdogFired,
+                  CACurrentMediaTime() - attachedAt > 2 else { return }
+            watchdogFired = true
+            let frames = session.bridge.framesDrawn
+            let error = session.bridge.renderError
+            if frames == 0 {
+                session.noteRenderDiagnostic(
+                    "渲染循环未出帧（frames=0）"
+                        + (error.isEmpty ? "" : "：\(error)"))
+            } else if !error.isEmpty {
+                session.noteRenderDiagnostic("渲染诊断：\(error)")
+            } else {
+                session.noteRenderDiagnostic(nil)
+            }
         }
 
         // GLKView 在调用 delegate 前已把 EAGLContext 设为 current，
         // 且回调在主线程：与宿主命令队列同线程串行，无锁。
         func glkView(_ view: GLKView, drawIn rect: CGRect) {
+            EAGLContext.setCurrent(view.context)
             if !surfaceReady {
                 session.bridge.glSurfaceCreated()
                 surfaceReady = true
                 lastDrawableSize = .zero
+                let error = session.bridge.renderError
+                if !error.isEmpty {
+                    session.noteRenderDiagnostic("渲染诊断：\(error)")
+                }
             }
-            let scale = view.contentScaleFactor
-            let drawable = CGSize(width: view.bounds.width * scale,
-                                  height: view.bounds.height * scale)
-            if drawable != lastDrawableSize, drawable.width > 0,
-               drawable.height > 0 {
+            // drawable 实际像素尺寸为准（含 contentScaleFactor 与
+            // 横竖屏旋转后的重分配），不拿 bounds×scale 猜。
+            let drawable = CGSize(width: CGFloat(view.drawableWidth),
+                                  height: CGFloat(view.drawableHeight))
+            guard drawable.width > 0, drawable.height > 0 else { return }
+            if drawable != lastDrawableSize {
                 lastDrawableSize = drawable
                 session.bridge.glSurfaceChangedWidth(
                     Int(drawable.width), height: Int(drawable.height))
@@ -1103,6 +1292,7 @@ private struct PeachFarmGLView: UIViewRepresentable {
                 // C++ 自适应降档/恢复：调渲染分辨率（仍全屏显示）
                 view.contentScaleFactor =
                     UIScreen.main.nativeScale * CGFloat(quality)
+                view.setNeedsLayout()
             }
         }
     }

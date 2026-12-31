@@ -136,6 +136,14 @@ NSString *hudText(PfGame *game, int which) {
                             firstPerson ? 1 : 0) != 0;
 }
 
+- (NSString *)renderError {
+    return stringFromPf(pf_gl_last_error, _game);
+}
+
+- (NSInteger)framesDrawn {
+    return pf_gl_frames_drawn(_game);
+}
+
 - (PeachFarmHudSnapshot *)hudSnapshot {
     PfHud hud{};
     pf_hud(_game, &hud);
@@ -178,3 +186,5 @@ NSString *hudText(PfGame *game, int which) {
 // pf_gl_surface_created       -> glSurfaceCreated
 // pf_gl_surface_changed       -> glSurfaceChangedWidth:height:
 // pf_gl_draw_frame            -> drawFrameWithDt:joyX:joyY:camYaw:camPitch:firstPerson:
+// pf_gl_last_error            -> renderError（fix53 渲染诊断）
+// pf_gl_frames_drawn          -> framesDrawn（fix53 渲染自检）

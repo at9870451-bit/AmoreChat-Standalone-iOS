@@ -227,13 +227,16 @@ PF_EXPORT int pf_update(PfGame* game, float dt, float moveX, float moveZ);
 PF_EXPORT int pf_hud_text(PfGame* game, int which, char* buf, int cap);
 PF_EXPORT void pf_hud(PfGame* game, PfHud* out);
 
-// GL 生命周期（OpenGL ES 3.0 上下文内调用，见 farm_render_gl）。
+// GL 生命周期（OpenGL ES 上下文内调用，ES3 主路径/ES2 降级，见 farm_render_gl）。
 PF_EXPORT void pf_gl_surface_created(PfGame* game, uint32_t taColorArgb);
 PF_EXPORT void pf_gl_surface_changed(PfGame* game, int width, int height);
 // 一帧：摇杆->世界方向、逻辑推进、渲染、气泡投影、帧率自适应。
 // 返回 1 = 刚走近 TA（宿主触发 AI 决策）。
 PF_EXPORT int pf_gl_draw_frame(PfGame* game, float dt, float joyX, float joyY,
                                float camYaw, float camPitch, int firstPerson);
+// 渲染诊断（fix53）：长度语义同 pf_save_json，空串=无异常（含降级说明）。
+PF_EXPORT int pf_gl_last_error(PfGame* game, char* buf, int cap);
+PF_EXPORT int pf_gl_frames_drawn(PfGame* game);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -56,7 +56,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)taAction:(NSString *)action; // farm/feed/home/sit/sleep/follow/idle
 - (void)setTaSpeaking:(BOOL)speaking;
 
-/// GL 生命周期（OpenGL ES 3.0 上下文已 current 时调用）。
+/// GL 生命周期（OpenGL ES 上下文已 current 时调用，ES3 主路径/ES2 降级）。
 - (void)glSurfaceCreated;
 - (void)glSurfaceChangedWidth:(NSInteger)width height:(NSInteger)height;
 /// 一帧：逻辑推进 + C++ 渲染 + 气泡投影。返回 YES=刚走近 TA。
@@ -67,6 +67,10 @@ NS_ASSUME_NONNULL_BEGIN
                  camYaw:(float)camYaw
                camPitch:(float)camPitch
             firstPerson:(BOOL)firstPerson;
+/// 渲染诊断（fix53）：空串=正常；降级在用或着色器/GL 错误时为说明。
+@property(nonatomic, readonly, copy) NSString *renderError;
+/// C++ 已实际绘制帧数（宿主自检渲染循环是否在跑）。
+@property(nonatomic, readonly) NSInteger framesDrawn;
 - (PeachFarmHudSnapshot *)hudSnapshot;
 
 @end
