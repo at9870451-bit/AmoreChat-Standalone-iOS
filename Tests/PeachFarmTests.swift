@@ -2,31 +2,86 @@ import XCTest
 @testable import AmoreChatStandalone
 
 final class PeachFarmTests: XCTestCase {
-    // 存档：save 事件的对象原样存、init 原样下发（类型不丢）。
-    func testSaveStoreRoundTripsObject() throws {
+    // 存档按人设分开：核心 v2 JSON 字符串落盘，两个人设互不串档。
+    func testSaveStoreSeparatesPersonas() throws {
         let suite = "peachfarm.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let personaA = UUID()
+        let personaB = UUID()
 
-        XCTAssertNil(PeachFarmSaveStore.load(defaults: defaults))
-        PeachFarmSaveStore.store(
-            ["coins": 42, "day": 3, "crops": ["peach", "wheat"]],
-            defaults: defaults)
-        let loaded = try XCTUnwrap(
-            PeachFarmSaveStore.load(defaults: defaults) as? [String: Any])
-        XCTAssertEqual((loaded["coins"] as? NSNumber)?.intValue, 42)
-        XCTAssertEqual((loaded["day"] as? NSNumber)?.intValue, 3)
-        XCTAssertEqual(loaded["crops"] as? [String], ["peach", "wheat"])
+        let jsonA = "{\"v\":2,\"coins\":777,\"day\":5}"
+        PeachFarmSaveStore.storeJSON(jsonA, personaID: personaA,
+                                     defaults: defaults)
+        XCTAssertEqual(
+            PeachFarmSaveStore.loadJSON(personaID: personaA,
+                                        defaults: defaults), jsonA)
+        XCTAssertNil(PeachFarmSaveStore.loadJSON(personaID: personaB,
+                                                 defaults: defaults))
+        XCTAssertNotEqual(PeachFarmSaveStore.key(personaID: personaA),
+                          PeachFarmSaveStore.key(personaID: personaB))
     }
 
-    func testSaveStoreRoundTripsString() throws {
+    // fix49 Swift 存档（Data）一次性迁移成核心 v2：
+    // 金币/天数/时刻/田地葡萄/库存带过去，小麦->玉米、胡萝卜->向日葵。
+    func testFix49SaveMigration() throws {
         let suite = "peachfarm.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let persona = UUID()
+        var plots: [[String: Any]] = Array(
+            repeating: ["watered": false, "progress": 0], count: 12)
+        plots[0] = ["crop": "peach", "watered": true, "progress": 0.5]
+        plots[1] = ["crop": "wheat", "watered": false, "progress": 0]
+        plots[2] = ["crop": "carrot", "watered": true, "progress": 1]
+        var grapes: [[String: Any]] = Array(
+            repeating: ["watered": false, "progress": 0], count: 4)
+        grapes[0] = ["crop": "grape", "watered": true, "progress": 0.2]
+        let old: [String: Any] = [
+            "version": 2, "coins": 432, "day": 9, "timeOfDay": 15.5,
+            "plots": plots, "grapes": grapes,
+            "inventory": ["peach": 3, "egg": 2],
+            "playerX": 1, "playerZ": 2, "taX": 3, "taZ": 4,
+            "outfitIndex": 2, "tvOn": true, "wardrobeOpen": false,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: old)
+        defaults.set(data, forKey: PeachFarmSaveStore.key(personaID: persona))
 
-        PeachFarmSaveStore.store("save-blob", defaults: defaults)
+        let json = try XCTUnwrap(PeachFarmSaveStore.loadJSON(
+            personaID: persona, defaults: defaults))
+        let root = try XCTUnwrap(
+            (try JSONSerialization.jsonObject(
+                with: Data(json.utf8))) as? [String: Any])
+        XCTAssertEqual((root["v"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual((root["coins"] as? NSNumber)?.intValue, 432)
+        XCTAssertEqual((root["day"] as? NSNumber)?.intValue, 9)
+        XCTAssertEqual((root["hour"] as? NSNumber)?.doubleValue, 15.5)
+        XCTAssertEqual((root["outfit"] as? NSNumber)?.intValue, 2)
+        let migratedPlots = try XCTUnwrap(root["plots"] as? [[String: Any]])
+        XCTAssertEqual(migratedPlots.count, 16) // 12 田 + 4 葡萄架
+        XCTAssertEqual(migratedPlots[0]["kind"] as? String, "PEACH")
+        XCTAssertEqual((migratedPlots[0]["stage"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual(migratedPlots[1]["kind"] as? String, "CORN")
+        XCTAssertEqual((migratedPlots[1]["stage"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual(migratedPlots[2]["kind"] as? String, "SUNFLOWER")
+        XCTAssertEqual((migratedPlots[2]["stage"] as? NSNumber)?.intValue, 3)
+        XCTAssertEqual(migratedPlots[12]["kind"] as? String, "GRAPE")
+        let inventory = try XCTUnwrap(root["inventory"] as? [String: Any])
+        XCTAssertEqual((inventory["桃子"] as? NSNumber)?.intValue, 3)
+        XCTAssertEqual((inventory["鸡蛋"] as? NSNumber)?.intValue, 2)
+    }
+
+    // 更旧的 WebView 存档原样下发，核心只继承金币/天数。
+    func testLegacySavePassedThrough() throws {
+        let suite = "peachfarm.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("{\"coins\":432,\"day\":9}".utf8),
+                     forKey: "amore.peachFarm.save.v1")
         XCTAssertEqual(
-            PeachFarmSaveStore.load(defaults: defaults) as? String, "save-blob")
+            PeachFarmSaveStore.loadJSON(personaID: UUID(),
+                                        defaults: defaults),
+            "{\"coins\":432,\"day\":9}")
     }
 
     // AI 决策解析：JSON {say,action}、纯文本当 say、非法 action 丢弃。

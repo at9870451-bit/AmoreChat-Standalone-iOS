@@ -8,6 +8,16 @@ enum VisibleMessageWindow {
     /// Walk only the local page, not every preceding row. A huge row still gets one slot.
     static func ending(at proposedEnd: Int, count: Int, cost: (Int) -> Int) -> Range<Int> {
         let end = min(max(0, proposedEnd), count)
+        #if !VISIBLE_MESSAGE_SYNTHETIC && !USER_BUBBLE_SYNTHETIC
+        // fix52：窗口计算下沉 C++（amore_window_range）。只预取本地页成本
+        // （至多 rowLimit 个探针，与原实现同界），失败回退原算法。
+        let sliceLower = max(0, end - rowLimit)
+        if let core = AmoreCore.windowRange(
+            costs: (sliceLower..<end).map(cost), mode: 0,
+            anchor: end - sliceLower, rowLimit: rowLimit, textBudget: textBudget) {
+            return (sliceLower + core.lower)..<(sliceLower + core.upper)
+        }
+        #endif
         var start = end
         var remaining = textBudget
         while start > 0 && end - start < rowLimit {
@@ -22,6 +32,16 @@ enum VisibleMessageWindow {
     static func around(_ index: Int, count: Int, cost: (Int) -> Int) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         let target = min(max(0, index), count - 1)
+        #if !VISIBLE_MESSAGE_SYNTHETIC && !USER_BUBBLE_SYNTHETIC
+        // fix52：同 ending，只预取目标邻域成本（至多 2*rowLimit+1 个探针）。
+        let sliceLower = max(0, target - rowLimit)
+        let sliceUpper = min(count, target + rowLimit + 1)
+        if let core = AmoreCore.windowRange(
+            costs: (sliceLower..<sliceUpper).map(cost), mode: 1,
+            anchor: target - sliceLower, rowLimit: rowLimit, textBudget: textBudget) {
+            return (sliceLower + core.lower)..<(sliceLower + core.upper)
+        }
+        #endif
         // Include the selected row even when its neighbours use the entire budget.
         var range = target..<(target + 1)
         var remaining = textBudget - min(textBudget, max(1, cost(target)))

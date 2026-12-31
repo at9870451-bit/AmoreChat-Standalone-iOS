@@ -163,7 +163,7 @@ enum ZIPWireBody {
             for f in fragments {
                 try Task.checkCancellation()
                 switch f {
-                case .text(let s): for b in s.utf8 { try escaper.append(b) }
+                case .text(let s): try escaper.appendChunk(Data(s.utf8))
                 case .source(let s): try writeSource(s, into: &escaper)
                 }
             }
@@ -198,16 +198,30 @@ enum ZIPWireBody {
             }
             try seek(start)
             var left = end - start, utf8 = UTF8State()
+            var coreState = AmoreCore.UTF8State()
             while left > 0 {
                 try Task.checkCancellation()
                 let bytes = try read(Int(min(UInt64(block), left)))
-                for b in bytes {
-                    guard utf8.accept(b) else { throw Failure.attachment }
-                    try escaper.append(b)
+                // fix51：整块 UTF-8 校验+JSON 转义下沉 amore_core C++，
+                // 失败回退原逐字节校验/转义（线格式逐字节不变）。
+                if let valid = AmoreCore.utf8Validate(bytes, state: &coreState) {
+                    guard valid else { throw Failure.attachment }
+                    try escaper.appendChunk(bytes)
+                } else {
+                    utf8.remaining = coreState.remaining
+                    utf8.lo = coreState.lo
+                    utf8.hi = coreState.hi
+                    for b in bytes {
+                        guard utf8.accept(b) else { throw Failure.attachment }
+                        try escaper.append(b)
+                    }
+                    coreState.remaining = utf8.remaining
+                    coreState.lo = utf8.lo
+                    coreState.hi = utf8.hi
                 }
                 left -= UInt64(bytes.count)
             }
-            guard utf8.remaining == 0 else { throw Failure.attachment }
+            guard coreState.remaining == 0 else { throw Failure.attachment }
         }
     }
 
@@ -228,6 +242,15 @@ enum ZIPWireBody {
             default: buffer.append(b)
             }
             if buffer.count >= block { try flush() }
+        }
+        /// 整块转义（fix51 C++ 字节环），失败回退逐字节 append。
+        mutating func appendChunk(_ data: Data) throws {
+            if let escaped = AmoreCore.jsonEscape(data) {
+                buffer.append(contentsOf: escaped)
+                if buffer.count >= block { try flush() }
+            } else {
+                for b in data { try append(b) }
+            }
         }
         mutating func flush() throws {
             try Task.checkCancellation()

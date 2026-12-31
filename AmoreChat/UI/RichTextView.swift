@@ -232,13 +232,39 @@ enum MathMarkup {
     private static let styledLatex = try? NSRegularExpression(pattern: #"\\\((.+?)\\\)"#)
 
     static func containsInlineMath(_ input: String) -> Bool {
+        // fix52：判定下沉 C++；失败回退原正则。
+        if let core = AmoreCore.markdownContainsInlineMath(input) { return core }
         guard input.contains("$") || input.contains("\\(") else { return false }
         return inlineMath?.firstMatch(in: input, range: NSRange(input.startIndex..<input.endIndex, in: input)) != nil
     }
 
     /// Convert the documented text-styling subset to native text. This keeps CJK glyphs,
     /// colour and relative size exact instead of relying on a MathML viewer for prose.
+    /// C++ 样式段组装（颜色/字号/段内 Markdown 仍宿主，与原 styledInline 同序）。
+    static func attributed(from segments: [AmoreCore.StyledSegment]) -> AttributedString {
+        var output = AttributedString()
+        for segment in segments {
+            if segment.markdown {
+                appendMarkdown(&output, segment.text)
+            } else {
+                var run = AttributedString(segment.text)
+                if let color = segment.color {
+                    run.foregroundColor = ThemeColor.parse(color, fallback: .secondary)
+                }
+                if segment.scale != 1 {
+                    run.font = Font.system(size: 16.5 * segment.scale)
+                }
+                output.append(run)
+            }
+        }
+        return output
+    }
+
     static func styledInline(_ input: String) -> AttributedString? {
+        // fix52：解析下沉 C++；桥失败回退原解析器，内层 nil 即原 nil。
+        if let core = AmoreCore.markdownStyled(input) {
+            return core.map { attributed(from: $0) }
+        }
         guard input.contains("\\("), let regex = styledLatex else { return nil }
         let whole = NSRange(input.startIndex..<input.endIndex, in: input)
         let matches = regex.matches(in: input, range: whole)
@@ -278,6 +304,10 @@ enum MathMarkup {
             .replacingOccurrences(of: "'", with: "&#39;")
     }
     static func html(_ input: String, display: Bool) -> String? {
+        // fix52：MathML 生成下沉 C++；桥失败回退原解析器，内层 nil 即原 nil。
+        if let core = AmoreCore.markdownMathHTML(input, display: display) {
+            return core
+        }
         let regex = inlineMath
         let rendered: String
         if display {

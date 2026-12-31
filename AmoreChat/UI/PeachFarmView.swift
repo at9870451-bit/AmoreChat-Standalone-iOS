@@ -1,97 +1,211 @@
 import Foundation
-import UIKit
+import GLKit
 import Observation
 import SwiftUI
-import WebKit
+import UIKit
 
-/// 蜜桃农场（PeachFarm）：小手机全屏 WKWebView 游戏页，离线加载打包的
-/// `AmoreChat/Resources/PeachFarm.html`，TA 由当前人设 + 当前线路模型真接管。
-///
-/// 桥协议（与游戏侧严格一致，勿改字符串）：
-/// - JS -> Native：WKScriptMessageHandler 名 `amoreFarm`，事件 obj：
-///   `{type:'ready'}`、`{type:'playerMessage',text}`、
-///   `{type:'playerNearTA',near}`、`{type:'taState',state:{x,z,action,coins,day}}`、
-///   `{type:'save',data}`、`{type:'exit'}`。
-/// - Native -> JS：`window.AmoreFarm.receive(obj)`，命令：
-///   `{type:'init',taName,taColor,save}`、`{type:'say',text}`、
-///   `{type:'moveTo',x,z}`、
-///   `{type:'action',action:'farm'|'feed'|'home'|'sit'|'sleep'|'follow'|'idle'}`、
-///   `{type:'voiceState',speaking}`。
-///
-/// AI 决策只在事件（玩家发消息 / 走近 TA / 进农场）与 45–90 秒定时触发，
-/// 不每帧调模型；模型失败不发假台词，TA 在游戏内保持自主。
-/// 语音：say 气泡必发；朗读只在当前人设「主动语音」开时才走人设音色 TTS
-/// （失败降级本地朗读，受本地朗读静音开关约束），人设关语音时全局开关
-/// 也不能覆盖、只出气泡。同时只播一条，新 say 打断旧的，播放状态回 voiceState。
+/// 蜜桃农场（PeachFarm）C++ + Swift 薄壳版（fix50）：
+/// 游戏逻辑/渲染/几何/动画/碰撞寻路/粒子/昼夜/存档序列化/
+/// AI 角色状态机/气泡投影排队全在共享 C++17 核心
+/// （AmoreChat/PeachFarmCpp/farm_*，与安卓 fix37 同一份源码，
+/// 经 PeachFarmBridge Objective-C++ 桥调用），旧 Swift
+/// PeachFarmEngine/PeachFarmScene/PeachFarmModels 已删除，
+/// 无双份逻辑。本文件只留宿主必须部分：
+/// - 小手机入口与全屏视图容器（GLKView + EAGLContext 接入
+///   C++ OpenGL ES 3.0 渲染，与安卓同一渲染代码）；
+/// - 触摸转发（摇杆/拖动转视角/视角切换）；
+/// - HUD/气泡原生 SwiftUI 文字渲染（跟随 C++ 投影坐标）；
+/// - App 内部服务调用：AI 决策走 ChatController.structuredReply
+///   现有管线（当前线路失败自动切候选域名、已输出不重试，
+///   见 OpenAICompatibleBackend 线路切换；当前人设与记忆经
+///   AICustomize.personaSystemPrompt 注入；后端下发模型与账号
+///   防掉同主聊天），游戏层不另写模型请求、不写死接口/密钥、
+///   不绕过线路切换；TTS 走人设音色 + 人设语音开关。
+/// 渲染选型说明：OpenGL ES 在 iOS 已被 Apple 弃用（deprecated，
+/// 仍可用、未移除），GLKit 同样弃用；当前系统（含 iOS 18/26）
+/// EAGLContext OpenGLES3 仍可创建并正常渲染，弃用≠下线，短期
+/// 风险低，但未来大版本存在被移除的可能，届时需把核心渲染层
+/// 换 Metal 后端（逻辑/几何/状态机不受影响）。选它是因为与
+/// 安卓共用同一份渲染代码、编译把握最高，且能做到 Retina
+/// 全分辨率 + MSAA 4x 抗锯齿 + 120Hz；备选 SceneKit 适配层
+/// 要在 Swift 重写一层场景同步、等于双份渲染逻辑，故不选。
+/// 决策只在进农场 / 玩家发消息 / 走近 TA / 45–90 秒定时触发，
+/// 失败不发假台词，TA 在 C++ 状态机内保持自主活动。
+/// 语音：气泡必发；朗读只在当前人设「主动语音」开时走人设音色
+/// TTS（失败降级本地朗读，受本地朗读静音开关约束），人设关
+/// 语音时全局开关也不能覆盖、只出气泡。同时只播一条，
+/// 新 say 打断旧的。存档按人设分开（序列化在 C++，落盘在宿主）。
 
-// MARK: - 存档持久化
+// MARK: - 存档落盘（宿主只管位置，序列化在 C++）
 
-/// save 事件落 UserDefaults，init 时原样下发。data 为对象/数组走 JSON；
-/// 字符串/数字单独标记类型存，保证下发类型与 JS 发来的一致。
 enum PeachFarmSaveStore {
-    private static let dataKey = "amore.peachFarm.save.v1"
-    private static let kindKey = "amore.peachFarm.saveKind.v1"
-    private static let maxBytes = 2 * 1024 * 1024
+    private static let keyPrefix = "amore.peachFarm.native.v2."
+    private static let legacyDataKey = "amore.peachFarm.save.v1"
 
-    static func store(_ data: Any, defaults: UserDefaults = .standard) {
-        if JSONSerialization.isValidJSONObject(data),
-           let encoded = try? JSONSerialization.data(withJSONObject: data),
-           encoded.count <= maxBytes {
-            defaults.set(encoded, forKey: dataKey)
-            defaults.set("json", forKey: kindKey)
-        } else if let text = data as? String, text.utf8.count <= maxBytes {
-            defaults.set(Data(text.utf8), forKey: dataKey)
-            defaults.set("string", forKey: kindKey)
-        } else if let number = data as? NSNumber {
-            defaults.set(Data(number.stringValue.utf8), forKey: dataKey)
-            defaults.set("number", forKey: kindKey)
-        }
-        // 其他类型（null/超大）不覆盖旧存档。
+    static func key(personaID: UUID?) -> String {
+        keyPrefix + (personaID?.uuidString ?? "default")
     }
 
-    /// 无存档返回 nil，init 时下发 save: null。
-    static func load(defaults: UserDefaults = .standard) -> Any? {
-        guard let data = defaults.data(forKey: dataKey) else { return nil }
-        switch defaults.string(forKey: kindKey) {
-        case "string":
-            return String(data: data, encoding: .utf8)
-        case "number":
-            return String(data: data, encoding: .utf8).flatMap(Double.init)
-                .map { NSNumber(value: $0) }
-        default:
-            return try? JSONSerialization.jsonObject(with: data)
+    /// 读出可直接喂 pf_load_save 的 JSON 字符串：
+    /// - fix50 起存的是核心 v2 JSON 字符串，原样返回；
+    /// - fix49 Swift 版存的是 Data（字段名不同），在此一次性
+    ///   迁移成核心 v2（金币/天数/时刻/田地葡萄/库存/位置/
+    ///   衣服/电视衣柜都带过去，小麦→玉米、胡萝卜→向日葵，
+    ///   因核心作物表无此二种，进度不丢）；
+    /// - 更旧的 WebView 存档原样返回，核心只继承金币/天数。
+    static func loadJSON(personaID: UUID?,
+                         defaults: UserDefaults = .standard) -> String? {
+        if let raw = defaults.string(forKey: key(personaID: personaID)),
+           !raw.isEmpty {
+            return raw
         }
+        if let data = defaults.data(forKey: key(personaID: personaID)),
+           let object = (try? JSONSerialization.jsonObject(with: data))
+               as? [String: Any] {
+            return migrateFix49Save(object)
+        }
+        if let legacy = defaults.data(forKey: legacyDataKey),
+           let text = String(data: legacy, encoding: .utf8) {
+            return text
+        }
+        return nil
+    }
+
+    static func storeJSON(_ json: String, personaID: UUID?,
+                          defaults: UserDefaults = .standard) {
+        defaults.set(json, forKey: key(personaID: personaID))
+    }
+
+    /// fix49 存档对象 -> 核心 v2 JSON（纯函数，可单测）。
+    static func migrateFix49Save(_ old: [String: Any]) -> String? {
+        func number(_ key: String) -> Double? {
+            (old[key] as? NSNumber)?.doubleValue
+        }
+        func plot(_ raw: Any?) -> [String: Any] {
+            guard let dict = raw as? [String: Any],
+                  let crop = dict["crop"] as? String else {
+                return ["kind": NSNull(), "stage": 0, "progress": 0]
+            }
+            let kind: String
+            switch crop {
+            case "strawberry": kind = "STRAWBERRY"
+            case "peach": kind = "PEACH"
+            case "grape": kind = "GRAPE"
+            case "wheat": kind = "CORN"
+            case "carrot": kind = "SUNFLOWER"
+            default: return ["kind": NSNull(), "stage": 0, "progress": 0]
+            }
+            let progress = (dict["progress"] as? NSNumber)?.doubleValue ?? 0
+            let watered = (dict["watered"] as? NSNumber)?.boolValue ?? false
+            // 核心 stage：1 已种待浇水 2 生长中 3 可收获
+            let stage = progress >= 1 ? 3 : (watered ? 2 : 1)
+            return ["kind": kind, "stage": stage,
+                    "progress": min(1, max(0, progress))]
+        }
+        var plots: [[String: Any]] = []
+        let field = old["plots"] as? [Any] ?? []
+        let grapes = old["grapes"] as? [Any] ?? []
+        for index in 0..<12 {
+            plots.append(plot(index < field.count ? field[index] : nil))
+        }
+        for index in 0..<4 {
+            plots.append(plot(index < grapes.count ? grapes[index] : nil))
+        }
+        // 库存键：旧 rawValue -> 核心中文标签
+        let inventoryNames = [
+            "strawberry": "草莓", "peach": "桃子", "grape": "葡萄",
+            "wheat": "玉米", "carrot": "向日葵",
+            "egg": "鸡蛋", "wool": "羊毛", "milk": "牛奶",
+        ]
+        var inventory: [String: Int] = [:]
+        if let rawInventory = old["inventory"] as? [String: Any] {
+            for (key, value) in rawInventory {
+                if let name = inventoryNames[key],
+                   let count = (value as? NSNumber)?.intValue, count > 0 {
+                    inventory[name] = count
+                }
+            }
+        }
+        let migrated: [String: Any] = [
+            "v": 2,
+            "coins": Int(number("coins") ?? 60),
+            "day": Int(number("day") ?? 1),
+            "hour": number("timeOfDay") ?? 8.5,
+            "outfit": min(4, max(0, Int(number("outfitIndex") ?? 0))),
+            "tvOn": (old["tvOn"] as? NSNumber)?.boolValue ?? false,
+            "wardrobeOpen":
+                (old["wardrobeOpen"] as? NSNumber)?.boolValue ?? false,
+            "playerX": number("playerX") ?? 0,
+            "playerZ": number("playerZ") ?? 4,
+            "taX": number("taX") ?? 2.5,
+            "taZ": number("taZ") ?? 1,
+            "plots": plots,
+            "inventory": inventory,
+        ]
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: migrated) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }
 
-// MARK: - 农场会话（桥 + AI 决策 + 语音）
+// MARK: - 农场会话（宿主：AI 决策 + 语音 + HUD 快照）
 
 @MainActor
 @Observable
-final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    /// 游戏文件缺失/加载失败的中文提示（界面 overlay 显示，不假装进游戏）。
-    private(set) var loadError: String?
+final class PeachFarmSession: NSObject {
+    /// C++ 核心桥（懒创建：SwiftUI 会反复求值 @State initialValue，
+    /// 被丢弃的 session 不能白建一个游戏实例）。
+    @ObservationIgnored lazy var bridge: PeachFarmBridge = {
+        let persona = ContextLibraryStore.shared.library.selectedPersona
+        let bridge = PeachFarmBridge(
+            seed: UInt64(Date().timeIntervalSince1970 * 1000),
+            taColorARGB: Self.taColorARGB(for: persona))
+        bridge.loadSaveJSON(PeachFarmSaveStore.loadJSON(
+            personaID: persona?.id))
+        return bridge
+    }()
+
+    // HUD 快照（C++ 生成，SwiftUI 原生渲染）
+    private(set) var coins = 0
+    private(set) var day = 1
+    private(set) var hour: Float = 8.5
+    private(set) var actionLabel = ""
+    private(set) var seedLabel = ""
+    private(set) var bubbleText = ""
+    private(set) var bubbleX: Float = 0.5
+    private(set) var bubbleY: Float = 0.3
+    private(set) var bubbleVisible = false
+    private(set) var toastText: String?
     /// 玩家消息真回复失败时的小提示（原生提示，不是 TA 台词）。
     private(set) var notice: String?
+    private(set) var speaking = false
+    private(set) var firstPerson = false
+
+    // 触摸状态（宿主转发给 C++，不含逻辑）
+    @ObservationIgnored var joyX: Float = 0
+    @ObservationIgnored var joyY: Float = 0 // 屏幕方向：下为正（同安卓）
+    @ObservationIgnored var camYaw: Float = 0.785
+    @ObservationIgnored var camPitch: Float = 0
 
     @ObservationIgnored private weak var controller: ChatController?
     @ObservationIgnored private let onExit: () -> Void
-    @ObservationIgnored private weak var webView: WKWebView?
-    @ObservationIgnored private var ready = false
     @ObservationIgnored private var closed = false
-    @ObservationIgnored private var pendingCommands: [[String: Any]] = []
-    @ObservationIgnored private var taState: [String: Any] = [:]
-    @ObservationIgnored private var playerNearTA = false
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var commands: [() -> Void] = []
     @ObservationIgnored private var recentDialogue: [String] = []
     @ObservationIgnored private var decisionInFlight = false
     @ObservationIgnored private var queuedPlayerMessage: String?
     @ObservationIgnored private var lastDecisionAt: Date?
     @ObservationIgnored private var periodicTask: Task<Void, Never>?
+    @ObservationIgnored private var enteredTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var lastToastSeq = 0
+    @ObservationIgnored private var lastTaStateJSON = "{}"
+    @ObservationIgnored private var frameCount = 0
     @ObservationIgnored private let reader = SpeechReader()
     @ObservationIgnored private var voiceTask: Task<Void, Never>?
     @ObservationIgnored private var voiceGeneration = 0
-    @ObservationIgnored private var speaking = false
 
     private static let allowedActions: Set<String> = [
         "farm", "feed", "home", "sit", "sleep", "follow", "idle",
@@ -107,209 +221,160 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         ContextLibraryStore.shared.library.selectedPersona
     }
 
-    private var taName: String {
+    var taName: String {
         let name = persona?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "TA" : name
     }
 
+    var clockText: String {
+        let total = Int(hour * 60) % (24 * 60)
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
     /// 人设没有颜色字段：按人设 id 稳定取一个蜜桃系颜色，换人设颜色跟着换。
-    private var taColor: String {
-        let palette = ["#FF8FA3", "#FFB26B", "#FF7BAC", "#F6A5C0",
-                       "#FFA07A", "#E88CA0", "#F2B880", "#D98CB3"]
-        let seed = persona?.id.uuidString ?? taName
+    private static func taColorARGB(for persona: PersonaProfile?) -> UInt32 {
+        let palette: [UInt32] = [0xFFFF8FA3, 0xFFFFB26B, 0xFFFF7BAC,
+                                 0xFFF6A5C0, 0xFFFFA07A, 0xFFE88CA0,
+                                 0xFFF2B880, 0xFFD98CB3]
+        let seed = persona?.id.uuidString ?? persona?.name ?? "TA"
         let hash = seed.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
         return palette[abs(hash) % palette.count]
     }
 
-    // MARK: WebView 创建 / 销毁
-
-    func makeWebView() -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        configuration.userContentController.add(self, name: "amoreFarm")
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        web.navigationDelegate = self
-        web.isOpaque = false
-        web.backgroundColor = UIColor(red: 1.0, green: 0.94, blue: 0.90, alpha: 1)
-        web.scrollView.bounces = false
-        web.scrollView.contentInsetAdjustmentBehavior = .never
-        webView = web
-
-        let url = Bundle.main.url(forResource: "PeachFarm", withExtension: "html",
-                                  subdirectory: "Resources")
-            ?? Bundle.main.url(forResource: "PeachFarm", withExtension: "html")
-        if let url {
-            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            loadError = "蜜桃农场游戏文件还没打包进来（缺 PeachFarm.html），先返回小手机。"
+    func start() {
+        guard !started, !closed else { return }
+        started = true
+        startPeriodicDecisions()
+        // 进农场先让 TA 真决策一次（打招呼/干活），不发预设台词。
+        enteredTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard let self, !self.closed else { return }
+            self.decide(trigger: .entered)
         }
-        return web
     }
 
-    /// 页面销毁：停定时/决策/语音，摘掉消息 handler 防 WKWebView 强引用环。
-    func teardown(_ web: WKWebView) {
-        stopActivity()
-        web.configuration.userContentController
-            .removeScriptMessageHandler(forName: "amoreFarm")
-        web.navigationDelegate = nil
-        web.stopLoading()
-        if webView === web { webView = nil }
-    }
-
-    private func stopActivity() {
+    func stop() {
+        guard !closed else { return }
         closed = true
         periodicTask?.cancel(); periodicTask = nil
+        enteredTask?.cancel(); enteredTask = nil
         noticeTask?.cancel(); noticeTask = nil
+        toastTask?.cancel(); toastTask = nil
         stopVoice()
+        // 离开兜底落盘：排空命令后取 C++ 存档快照按人设存。
+        if started {
+            drainCommands()
+            PeachFarmSaveStore.storeJSON(bridge.saveJSON(),
+                                         personaID: persona?.id)
+        }
     }
 
-    /// JS exit 或原生关闭按钮：停一切并返回小手机。
     func exitFarm() {
         guard !closed else { return }
-        stopActivity()
+        stop()
         onExit()
     }
 
-    // MARK: JS -> Native
-
-    nonisolated func userContentController(
-        _ userContentController: WKUserContentController,
-        didReceive message: WKScriptMessage
-    ) {
-        guard message.name == "amoreFarm" else { return }
-        let body = message.body
-        Task { @MainActor [weak self] in self?.handle(body) }
+    func sendPlayerMessage(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !closed else { return }
+        let clipped = String(text.prefix(500))
+        appendDialogue("主人：\(clipped)")
+        decide(trigger: .playerMessage(clipped))
     }
 
-    private func handle(_ body: Any) {
-        guard !closed else { return }
-        var event: [String: Any]?
-        if let dict = body as? [String: Any] {
-            event = dict
-        } else if let text = body as? String,
-                  let data = text.data(using: .utf8),
-                  let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            event = dict
+    // MARK: 触摸转发（只排队/改宿主状态，逻辑在 C++）
+
+    func lookDrag(delta: CGSize) {
+        camYaw -= Float(delta.width) * 0.005
+        if firstPerson {
+            camPitch = min(1.1, max(-1.1,
+                camPitch - Float(delta.height) * 0.004))
         }
-        guard let event, let type = event["type"] as? String else { return }
-        switch type {
-        case "ready":
-            let firstReady = !ready
-            ready = true
-            sendInit()
-            let queued = pendingCommands
-            pendingCommands = []
-            queued.forEach { send($0) }
-            if firstReady {
-                startPeriodicDecisions()
-                // 进农场先让 TA 真决策一次（打招呼/干活），不发预设台词。
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(6))
-                    guard let self, !self.closed else { return }
-                    self.decide(trigger: .entered)
+    }
+
+    func toggleCamera() {
+        firstPerson.toggle()
+        if firstPerson { camPitch = 0 }
+    }
+
+    func performInteract() {
+        enqueue { [bridge] in bridge.interact() }
+    }
+
+    func cycleSeed() {
+        enqueue { [bridge] in bridge.cycleSeed() }
+    }
+
+    private func enqueue(_ command: @escaping () -> Void) {
+        commands.append(command)
+    }
+
+    private func drainCommands() {
+        let pending = commands
+        commands.removeAll()
+        for command in pending { command() }
+    }
+
+    // MARK: 每帧（GLKView draw 回调，主线程）
+
+    /// 返回需要应用的 contentScaleFactor 倍率变化（C++ 自适应降档）。
+    func drawFrame(dt: Float) -> Float? {
+        guard started, !closed else { return nil }
+        drainCommands()
+        let enteredNear = bridge.drawFrame(
+            withDt: dt, joyX: joyX, joyY: joyY,
+            camYaw: camYaw, camPitch: camPitch,
+            firstPerson: firstPerson)
+        if enteredNear { decide(trigger: .nearTA) }
+
+        let snap = bridge.hudSnapshot()
+        publish(snap)
+
+        // 存档脏标记：C++ 生成快照，宿主按人设落盘。
+        if bridge.saveDirty {
+            let json = bridge.saveJSON()
+            bridge.clearSaveDirty()
+            PeachFarmSaveStore.storeJSON(json, personaID: persona?.id)
+        }
+        frameCount += 1
+        if frameCount % 30 == 0 {
+            lastTaStateJSON = bridge.taStateJSON()
+        }
+        return snap.qualityChanged ? snap.qualityScale : nil
+    }
+
+    private func publish(_ snap: PeachFarmHudSnapshot) {
+        // 只在变化时写 Observable，避免 120Hz 无谓刷新 SwiftUI；
+        // 气泡坐标跟随头部需逐帧（气泡可见时）。
+        if coins != Int(snap.coins) { coins = Int(snap.coins) }
+        if day != Int(snap.day) { day = Int(snap.day) }
+        if abs(hour - snap.hour) > 0.01 { hour = snap.hour }
+        if actionLabel != snap.actionLabel { actionLabel = snap.actionLabel }
+        if seedLabel != snap.seedLabel { seedLabel = snap.seedLabel }
+        if bubbleText != snap.bubble { bubbleText = snap.bubble }
+        if bubbleVisible != snap.bubbleVisible {
+            bubbleVisible = snap.bubbleVisible
+        }
+        if snap.bubbleVisible {
+            if bubbleX != snap.bubbleX { bubbleX = snap.bubbleX }
+            if bubbleY != snap.bubbleY { bubbleY = snap.bubbleY }
+        }
+        if Int(snap.toastSeq) != lastToastSeq {
+            lastToastSeq = Int(snap.toastSeq)
+            if lastToastSeq > 0, !snap.toast.isEmpty {
+                toastText = snap.toast
+                toastTask?.cancel()
+                toastTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2.6))
+                    guard let self, !Task.isCancelled else { return }
+                    self.toastText = nil
                 }
             }
-        case "playerMessage":
-            let text = ((event["text"] as? String) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
-            let clipped = String(text.prefix(500))
-            appendDialogue("主人：\(clipped)")
-            decide(trigger: .playerMessage(clipped))
-        case "playerNearTA":
-            let near = (event["near"] as? Bool)
-                ?? ((event["near"] as? NSNumber)?.boolValue ?? false)
-            let entered = near && !playerNearTA
-            playerNearTA = near
-            if entered { decide(trigger: .nearTA) }
-        case "taState":
-            if let state = event["state"] as? [String: Any] { taState = state }
-        case "save":
-            if let data = event["data"], !(data is NSNull) {
-                PeachFarmSaveStore.store(data)
-            }
-        case "exit":
-            exitFarm()
-        default:
-            break
         }
     }
 
-    // MARK: Native -> JS
-
-    private func sendInit() {
-        send(["type": "init", "taName": taName, "taColor": taColor,
-              "save": PeachFarmSaveStore.load() ?? NSNull()])
-    }
-
-    private func sendSay(_ text: String) { send(["type": "say", "text": text]) }
-
-    private func sendAction(_ action: String) {
-        guard Self.allowedActions.contains(action) else { return }
-        send(["type": "action", "action": action])
-    }
-
-    private func sendMoveTo(x: Double, z: Double) {
-        send(["type": "moveTo", "x": x, "z": z])
-    }
-
-    private func sendVoiceState(_ speaking: Bool) {
-        guard speaking != self.speaking else { return }
-        self.speaking = speaking
-        send(["type": "voiceState", "speaking": speaking])
-    }
-
-    private func send(_ command: [String: Any]) {
-        guard !closed else { return }
-        // ready 前的命令排队，init 下发后再按序补发，不丢。
-        guard ready || (command["type"] as? String) == "init" else {
-            pendingCommands.append(command)
-            return
-        }
-        guard let webView,
-              JSONSerialization.isValidJSONObject(command),
-              let data = try? JSONSerialization.data(withJSONObject: command),
-              let json = String(data: data, encoding: .utf8) else { return }
-        let safe = json
-            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-        webView.evaluateJavaScript(
-            "window.AmoreFarm && window.AmoreFarm.receive(\(safe));",
-            completionHandler: nil)
-    }
-
-    // MARK: 导航（离线：只放行本地文件）
-
-    nonisolated func webView(
-        _ webView: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-    ) {
-        let scheme = navigationAction.request.url?.scheme?.lowercased()
-        decisionHandler(["file", "about", "data", "blob"].contains(scheme ?? "")
-                        ? .allow : .cancel)
-    }
-
-    nonisolated func webView(
-        _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error
-    ) {
-        Task { @MainActor [weak self] in
-            self?.loadError = "蜜桃农场加载失败：\(error.localizedDescription)"
-        }
-    }
-
-    nonisolated func webView(
-        _ webView: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
-        withError error: Error
-    ) {
-        Task { @MainActor [weak self] in
-            self?.loadError = "蜜桃农场加载失败：\(error.localizedDescription)"
-        }
-    }
-
-    // MARK: AI 决策
+    // MARK: AI 决策（App 内部管线，游戏层不写模型请求）
 
     private enum Trigger {
         case entered
@@ -336,7 +401,7 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
 
     private func decide(trigger: Trigger, attempt: Int = 0) {
-        guard !closed, ready, let controller else { return }
+        guard !closed, let controller else { return }
         if decisionInFlight {
             // 玩家消息必须真回复：在途决策结束后补跑最新一条，不丢。
             if case .playerMessage(let text) = trigger {
@@ -360,7 +425,7 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         decisionInFlight = true
         lastDecisionAt = .now
         let askedPersonaID = persona?.id
-        let stateText = farmStateText()
+        let stateText = stateSummary()
         let dialogueText = recentDialogue.suffix(8).joined(separator: "\n")
         let triggerText: String
         switch trigger {
@@ -375,7 +440,7 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
         let extra = """
         【事实】你和主人正在「蜜桃农场」里一起种地生活，你是农场里真实活动的人，\
-        不是旁白。当前农场状态：\(stateText)。主人现在\(playerNearTA ? "就在你身边" : "不在你身边")。
+        不是旁白。当前农场状态：\(stateText)。
         最近农场对话（延续，不要复述原话）：
         \(dialogueText.isEmpty ? "（暂无）" : dialogueText)
         只输出一个 JSON 对象，不要解释、不要 markdown 代码块，格式：
@@ -387,6 +452,9 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
+                // 现有管线：当前模型/线路（失败自动切候选、已输出
+                // 不重试）+ 当前人设与记忆注入 + 后端下发模型 +
+                // 账号防掉，与主聊天同一 backend/鉴权/模型互斥门。
                 let reply = try await controller.structuredReply(
                     systemPrompt: AICustomize.personaSystemPrompt(
                         extra: extra, query: triggerText,
@@ -404,7 +472,6 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
                 if !self.closed, case .playerMessage(let text) = trigger, attempt == 0 {
                     try? await Task.sleep(for: .seconds(5))
                     guard !self.closed else { self.finishDecision(); return }
-                    // 转交重试（重试自会 finishDecision，排队的新消息不丢）。
                     self.decisionInFlight = false
                     self.decide(trigger: .playerMessage(text), attempt: 1)
                     if !self.decisionInFlight { self.finishDecision() }
@@ -426,9 +493,31 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
-    /// 解析模型输出：优先 JSON {say,action}（可带 x/z 时下发 moveTo），
-    /// 纯文本则整段当 say。空输出 say 为空、action 为 nil，什么都不发，
-    /// 不拿模板充数。
+    /// 农场状态摘要（给模型）：数值来自 C++ HUD/TA 状态快照。
+    private func stateSummary() -> String {
+        var action = ""
+        if let data = lastTaStateJSON.data(using: .utf8),
+           let root = (try? JSONSerialization.jsonObject(with: data))
+               as? [String: Any],
+           let raw = root["action"] as? String {
+            action = raw
+        }
+        let actionText: String
+        switch action {
+        case "farm": actionText = "正在种地干活"
+        case "feed": actionText = "正在喂动物"
+        case "home": actionText = "在小屋里或往小屋走"
+        case "sit": actionText = "坐着休息"
+        case "sleep": actionText = "在睡觉"
+        case "follow": actionText = "跟着主人"
+        case "walk": actionText = "在农场里走动"
+        default: actionText = "在农场里活动"
+        }
+        return "第\(day)天\(clockText)，金币\(coins)，\(taName)\(actionText)"
+    }
+
+    /// 解析模型输出：优先 JSON {say,action}（可带 x/z 时移动 TA），
+    /// 纯文本则整段当 say。空输出什么都不发，不拿模板充数。
     static func parseDecision(
         _ reply: String
     ) -> (say: String, action: String?, x: Double?, z: Double?) {
@@ -463,25 +552,17 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         let decision = Self.parseDecision(reply)
         if !decision.say.isEmpty {
             appendDialogue("\(taName)：\(decision.say)")
-            sendSay(decision.say)
+            // 气泡排队/投影在 C++，宿主只下发 say 并原生渲染。
+            let say = decision.say
+            enqueue { [bridge] in bridge.taSay(say) }
             speak(decision.say)
         }
-        if let x = decision.x, let z = decision.z { sendMoveTo(x: x, z: z) }
-        if let action = decision.action { sendAction(action) }
-    }
-
-    private func farmStateText() -> String {
-        guard !taState.isEmpty else { return "游戏还没上报状态" }
-        var parts: [String] = []
-        if let day = taState["day"] { parts.append("第\(day)天") }
-        if let coins = taState["coins"] { parts.append("金币\(coins)") }
-        if let action = taState["action"] as? String, !action.isEmpty {
-            parts.append("你正在\(action)")
+        if let x = decision.x, let z = decision.z {
+            enqueue { [bridge] in bridge.taMoveX(x, z: z) }
         }
-        if let x = taState["x"], let z = taState["z"] {
-            parts.append("位置(\(x),\(z))")
+        if let action = decision.action {
+            enqueue { [bridge] in bridge.taAction(action) }
         }
-        return parts.isEmpty ? "游戏还没上报状态" : parts.joined(separator: "，")
     }
 
     private func appendDialogue(_ line: String) {
@@ -507,7 +588,6 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
     /// 人设开才用人设音色 TTS，失败降级本地朗读（本地静音时不降级）。
     private func speak(_ text: String) {
         guard let persona, persona.proactiveVoiceEnabled else { return }
-        // 生成/播放前再核当前人设：中途关语音或切人设都不朗读本条。
         let current = ContextLibraryStore.shared.library.personas
             .first { $0.id == persona.id }
         guard current?.proactiveVoiceEnabled == true else { return }
@@ -518,7 +598,7 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         VoicePlayer.shared.stop()
         VoiceClipPlayer.shared.stop()
         reader.stop()
-        sendVoiceState(false)
+        setSpeaking(false)
 
         let token = controller?.serverAccessToken
         let voice = persona.selectedVoice
@@ -530,24 +610,22 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
                 guard !Task.isCancelled, generation == self.voiceGeneration,
                       !self.closed else { return }
                 try VoicePlayer.shared.play(data: data)
-                self.sendVoiceState(true)
+                self.setSpeaking(true)
                 await self.waitUntilVoiceEnds(generation: generation) {
                     VoicePlayer.shared.isPlaying
                 }
             } catch {
                 guard !Task.isCancelled, generation == self.voiceGeneration,
                       !self.closed else { return }
-                // TTS 不可用降级本地朗读；本地朗读静音（默认）则只留气泡。
                 let muted = UserDefaults.standard
                     .object(forKey: "standalone.reader.muted") as? Bool ?? true
                 guard !muted else { return }
                 let voiceID = UserDefaults.standard
                     .string(forKey: "standalone.speech.voiceID") ?? ""
                 self.reader.read(text, voiceID: voiceID)
-                // 本地朗读起播有延迟，稍等再判状态。
                 try? await Task.sleep(for: .milliseconds(400))
                 guard generation == self.voiceGeneration, !self.closed else { return }
-                if self.reader.isSpeaking { self.sendVoiceState(true) }
+                if self.reader.isSpeaking { self.setSpeaking(true) }
                 await self.waitUntilVoiceEnds(generation: generation) {
                     self.reader.isSpeaking
                 }
@@ -555,7 +633,11 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
-    /// 轮询播放状态，播完/被打断回 voiceState false；新 say 抢占时旧轮询退出。
+    private func setSpeaking(_ value: Bool) {
+        speaking = value
+        enqueue { [bridge] in bridge.setTaSpeaking(value) }
+    }
+
     private func waitUntilVoiceEnds(
         generation: Int, isPlaying: @MainActor @escaping () -> Bool
     ) async {
@@ -564,7 +646,7 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
             if !isPlaying() { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        if generation == voiceGeneration, !closed { sendVoiceState(false) }
+        if generation == voiceGeneration, !closed { setSpeaking(false) }
     }
 
     private func stopVoice() {
@@ -573,16 +655,21 @@ final class PeachFarmSession: NSObject, WKScriptMessageHandler, WKNavigationDele
         VoicePlayer.shared.stop()
         reader.stop()
         speaking = false
+        if started {
+            enqueue { [bridge] in bridge.setTaSpeaking(false) }
+        }
     }
 }
 
-// MARK: - 全屏游戏页
+// MARK: - 全屏游戏页（SwiftUI 薄壳）
 
-/// 全屏农场页：WebView 铺满（横竖屏都支持，方向由 Info.plist 现有配置决定），
-/// 左上角原生关闭按钮兜底退出；JS exit 同样返回小手机。
 @MainActor
 struct PeachFarmView: View {
     @State private var session: PeachFarmSession
+    @State private var draft = ""
+    @State private var showHelp = false
+    @FocusState private var inputFocused: Bool
+    @State private var lastDrag: CGSize?
 
     init(controller: ChatController, onExit: @escaping () -> Void) {
         _session = State(initialValue: PeachFarmSession(
@@ -590,61 +677,435 @@ struct PeachFarmView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            PeachFarmWebView(session: session)
-                .ignoresSafeArea()
+        GeometryReader { geometry in
+            ZStack {
+                PeachFarmGLView(session: session)
+                    .ignoresSafeArea()
+                // 手势/气泡层与 GL 视图同坐标系（全屏），投影点才对得上
+                gestureLayer
+                    .ignoresSafeArea()
+                bubbleLayer(size: geometry.size)
+                    .ignoresSafeArea()
+                hud
+            }
+        }
+        .statusBarHidden(false)
+        .accessibilityIdentifier("phone.peachFarm")
+        .onAppear { session.start() }
+        .onDisappear { session.stop() }
+        .sheet(isPresented: $showHelp) {
+            helpSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    // 拖动转视角（斜45环绕 / 第一人称转头）
+    private var gestureLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 14)
+                    .onChanged { value in
+                        session.lookDrag(delta: CGSize(
+                            width: value.translation.width
+                                - (lastDrag?.width ?? 0),
+                            height: value.translation.height
+                                - (lastDrag?.height ?? 0)))
+                        lastDrag = value.translation
+                    }
+                    .onEnded { _ in lastDrag = nil }
+            )
+            .onTapGesture {
+                if inputFocused { inputFocused = false }
+            }
+    }
+
+    @ViewBuilder
+    private func bubbleLayer(size: CGSize) -> some View {
+        if session.bubbleVisible, !session.bubbleText.isEmpty {
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(session.bubbleText)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    if session.speaking {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xFF7BAC))
+                            .symbolEffect(.variableColor.iterative,
+                                          options: .repeating)
+                    }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(.ultraThinMaterial,
+                            in: RoundedRectangle(cornerRadius: 16,
+                                                 style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.55), lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .offset(y: -3)
+            }
+            .frame(maxWidth: 250)
+            .position(x: size.width * CGFloat(session.bubbleX),
+                      y: max(64, size.height * CGFloat(session.bubbleY) - 52))
+            .allowsHitTesting(false)
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
+            .animation(.spring(response: 0.32, dampingFraction: 0.8),
+                       value: session.bubbleText)
+        }
+    }
+
+    private var hud: some View {
+        VStack(spacing: 8) {
+            topBar
+            if let toast = session.toastText {
+                Text(toast)
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            Spacer()
+            if let notice = session.notice {
+                Text(notice)
+                    .font(.system(size: 13, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial,
+                                in: RoundedRectangle(cornerRadius: 14,
+                                                     style: .continuous))
+                    .padding(.horizontal, 24)
+                    .allowsHitTesting(false)
+            }
+            bottomBar
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .animation(.easeInOut(duration: 0.25), value: session.toastText)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
             Button { session.exitFarm() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.primary)
                     .frame(width: 38, height: 38)
                     .background(.ultraThinMaterial, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 14)
-            .padding(.top, 8)
             .accessibilityLabel("退出蜜桃农场")
             .accessibilityIdentifier("phone.peachFarm.exit")
 
-            if let loadError = session.loadError {
-                VStack(spacing: 12) {
-                    Text(loadError)
-                        .font(.system(size: 15, weight: .medium))
-                        .multilineTextAlignment(.center)
-                    Button("返回小手机") { session.exitFarm() }
-                        .buttonStyle(.borderedProminent)
+            chip(icon: "dollarsign.circle.fill", text: "\(session.coins)",
+                 tint: Color(hex: 0xF59B3C))
+            chip(icon: "sun.max.fill",
+                 text: "第\(session.day)天 \(session.clockText)",
+                 tint: Color(hex: 0x4A90D9))
+            Spacer()
+            Button { session.toggleCamera() } label: {
+                Image(systemName: session.firstPerson
+                      ? "rotate.3d" : "eye.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(session.firstPerson
+                                ? "切换斜45度视角" : "切换第一人称")
+            .accessibilityIdentifier("phone.peachFarm.camera")
+            Button { showHelp = true } label: {
+                Image(systemName: "questionmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("农场说明")
+        }
+    }
+
+    private func chip(icon: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.system(size: 13, weight: .bold))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 38)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            chatInput
+            HStack(alignment: .bottom, spacing: 10) {
+                FarmJoystick { vector in
+                    // 摇杆上为正 -> C++ 约定下为正（同安卓宿主）
+                    session.joyX = Float(vector.x)
+                    session.joyY = Float(-vector.y)
                 }
-                .padding(24)
-                .background(.ultraThinMaterial,
-                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.horizontal, 32)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let notice = session.notice {
-                Text(notice)
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .bottom)
-                    .padding(.bottom, 28)
-                    .allowsHitTesting(false)
+                Spacer()
+                VStack(spacing: 10) {
+                    Button { session.cycleSeed() } label: {
+                        Text("🌱 \(session.seedLabel)")
+                            .font(.system(size: 14, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 38)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换种子")
+                    .accessibilityIdentifier("phone.peachFarm.seed")
+                    if !session.actionLabel.isEmpty {
+                        Button { session.performInteract() } label: {
+                            Text(session.actionLabel)
+                                .font(.system(size: 14, weight: .bold))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.white)
+                                .frame(width: 86, height: 86)
+                                .background(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0xFF8FA3),
+                                                 Color(hex: 0xFF7BAC)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing),
+                                    in: Circle())
+                                .shadow(color: Color(hex: 0xFF7BAC)
+                                            .opacity(0.45),
+                                        radius: 10, y: 4)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(session.actionLabel)
+                        .accessibilityIdentifier("phone.peachFarm.action")
+                        .transition(.scale.combined(with: .opacity))
+                    } else {
+                        Color.clear.frame(width: 86, height: 86)
+                    }
+                }
             }
         }
-        .statusBarHidden(false)
-        .accessibilityIdentifier("phone.peachFarm")
+        .animation(.spring(response: 0.3, dampingFraction: 0.8),
+                   value: session.actionLabel)
+    }
+
+    private var chatInput: some View {
+        HStack(spacing: 8) {
+            TextField("跟\(session.taName)说点什么…", text: $draft)
+                .font(.system(size: 15))
+                .submitLabel(.send)
+                .focused($inputFocused)
+                .onSubmit { sendDraft() }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(.ultraThinMaterial, in: Capsule())
+            Button { sendDraft() } label: {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color(hex: 0xFF7BAC), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("发送给 TA")
+            .accessibilityIdentifier("phone.peachFarm.send")
+        }
+    }
+
+    private func sendDraft() {
+        let text = draft
+        draft = ""
+        session.sendPlayerMessage(text)
+    }
+
+    private var helpSheet: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("蜜桃农场 🍑")
+                    .font(.system(size: 22, weight: .bold))
+                helpRow("摇杆 / 拖动", "摇杆移动，拖动屏幕转视角（斜45环绕、第一人称转头）")
+                helpRow("眼睛按钮", "斜45度视角 ⇄ 第一人称，横竖屏都能玩")
+                helpRow("种田", "右下先点种子切换选种子，走到空田点动作按钮种下，再浇水，成熟收获卖金币；葡萄架地块自动种葡萄带架。收获/收集累计达标有金币任务奖金")
+                helpRow("动物", "鸡下蛋、羊产羊毛、牛产牛奶，产物好了点收集；小狗小猫会跟着你")
+                helpRow("小屋", "房子不透明，进屋只有床（睡觉到天亮）、沙发（坐）、衣柜（打开换衣服）、电视（开关）四件家具")
+                helpRow("TA", "\(session.taName)由当前人设的模型真接管，会自己干活、跟你说话，头顶气泡跟随；下方输入框可以直接跟 TA 聊。存档按人设分开保存")
+                helpRow("昼夜", "一天约8分钟，夜里路灯和窗户会亮，萤火虫和花瓣粒子随昼夜切换")
+            }
+            .padding(20)
+        }
+    }
+
+    private func helpRow(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 15, weight: .bold))
+            Text(body)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
-private struct PeachFarmWebView: UIViewRepresentable {
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+// MARK: - 摇杆
+
+private struct FarmJoystick: View {
+    let onChange: (CGPoint) -> Void
+    @State private var knob = CGSize.zero
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay(Circle().strokeBorder(
+                    Color.white.opacity(0.5), lineWidth: 1))
+                .frame(width: 124, height: 124)
+            Image(systemName: "arrow.up")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .offset(y: -48)
+            Circle()
+                .fill(LinearGradient(
+                    colors: [Color(hex: 0xFFB3C6), Color(hex: 0xFF8FA3)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Circle().strokeBorder(
+                    Color.white.opacity(0.75), lineWidth: 1.5))
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+                .frame(width: 56, height: 56)
+                .offset(knob)
+        }
+        .frame(width: 124, height: 124)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let maxRadius: CGFloat = 40
+                    var offset = value.translation
+                    let length = sqrt(offset.width * offset.width
+                                      + offset.height * offset.height)
+                    if length > maxRadius {
+                        offset.width *= maxRadius / length
+                        offset.height *= maxRadius / length
+                    }
+                    knob = offset
+                    onChange(CGPoint(x: offset.width / maxRadius,
+                                     y: -offset.height / maxRadius))
+                }
+                .onEnded { _ in
+                    knob = .zero
+                    onChange(.zero)
+                }
+        )
+        .accessibilityLabel("方向摇杆")
+        .accessibilityIdentifier("phone.peachFarm.joystick")
+    }
+}
+
+// MARK: - GLKView 容器（C++ OpenGL ES 3.0 渲染接入）
+
+/// GLKView + EAGLContext(OpenGLES3)：Retina 全分辨率
+/// （contentScaleFactor=nativeScale）+ MSAA 4x + 120Hz。
+/// C++ 帧率自适应降档时按倍率调 contentScaleFactor 保流畅，
+/// 恢复后回到全分辨率。GLKit/OpenGLES 已被 Apple 弃用但仍
+/// 可用（见文件头选型说明）。
+private struct PeachFarmGLView: UIViewRepresentable {
     let session: PeachFarmSession
 
-    func makeCoordinator() -> PeachFarmSession { session }
-    func makeUIView(context: Context) -> WKWebView { session.makeWebView() }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: PeachFarmSession) {
-        coordinator.teardown(uiView)
+    func makeCoordinator() -> Coordinator {
+        Coordinator(session: session)
+    }
+
+    func makeUIView(context: Context) -> GLKView {
+        let glContext = EAGLContext(api: .openGLES3)
+            ?? EAGLContext(api: .openGLES2)
+        let view = GLKView(frame: .zero, context: glContext!)
+        view.delegate = context.coordinator
+        view.drawableColorFormat = .RGBA8888
+        view.drawableDepthFormat = .format24
+        view.drawableMultisample = .multisample4X   // MSAA 抗锯齿
+        view.contentScaleFactor = UIScreen.main.nativeScale // 全分辨率
+        view.preferredFramesPerSecond = 120          // ProMotion 120Hz
+        view.enableSetNeedsDisplay = false           // 持续渲染
+        view.backgroundColor = .black
+        context.coordinator.attach(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: GLKView, context: Context) {
+        context.coordinator.attach(uiView)
+    }
+
+    static func dismantleUIView(_ uiView: GLKView,
+                                coordinator: Coordinator) {
+        uiView.delegate = nil
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, GLKViewDelegate {
+        private let session: PeachFarmSession
+        private weak var glView: GLKView?
+        private var surfaceReady = false
+        private var lastDrawableSize = CGSize.zero
+        private var lastDrawAt: TimeInterval = 0
+
+        init(session: PeachFarmSession) {
+            self.session = session
+            super.init()
+        }
+
+        func attach(_ view: GLKView) {
+            glView = view
+        }
+
+        // GLKView 在调用 delegate 前已把 EAGLContext 设为 current，
+        // 且回调在主线程：与宿主命令队列同线程串行，无锁。
+        func glkView(_ view: GLKView, drawIn rect: CGRect) {
+            if !surfaceReady {
+                session.bridge.glSurfaceCreated()
+                surfaceReady = true
+                lastDrawableSize = .zero
+            }
+            let scale = view.contentScaleFactor
+            let drawable = CGSize(width: view.bounds.width * scale,
+                                  height: view.bounds.height * scale)
+            if drawable != lastDrawableSize, drawable.width > 0,
+               drawable.height > 0 {
+                lastDrawableSize = drawable
+                session.bridge.glSurfaceChanged(
+                    width: Int(drawable.width),
+                    height: Int(drawable.height))
+            }
+            let now = CACurrentMediaTime()
+            let dt = lastDrawAt == 0 ? Float(1.0 / 60.0)
+                : Float(min(0.05, max(0.001, now - lastDrawAt)))
+            lastDrawAt = now
+            if let quality = session.drawFrame(dt: dt) {
+                // C++ 自适应降档/恢复：调渲染分辨率（仍全屏显示）
+                view.contentScaleFactor =
+                    UIScreen.main.nativeScale * CGFloat(quality)
+            }
+        }
     }
 }

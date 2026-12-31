@@ -44,6 +44,13 @@ actor MessageRenderPipeline {
                 maxBlocks: Int = .max) throws -> MessageRenderSnapshot {
         try Task.checkCancellation()
         if let previous, previous.source == source { return previous }
+        // fix52：结构切分下沉 C++（amore_markdown_split）；失败回退下面原实现。
+        if let coreBlocks = Self.coreBlocks(source, previous: previous,
+                                            maxBlocks: maxBlocks) {
+            try Task.checkCancellation()
+            return .init(source: source, utf8Count: source.utf8.count,
+                         blocks: coreBlocks)
+        }
         let lines = source.components(separatedBy: "\n")
         var blocks: [MessageRenderSnapshot.Block] = []
         var index = 0
@@ -138,6 +145,72 @@ actor MessageRenderPipeline {
         return .init(source: source, utf8Count: source.utf8.count, blocks: blocks)
     }
 
+
+    /// C++ 切分结果组装成 Block（AttributedString/高亮/公式 HTML 仍宿主）；
+    /// 任一字段缺失或 kind 未知返回 nil，整单回退原 Swift 切分。
+    private static func coreBlocks(_ source: String,
+                                   previous: MessageRenderSnapshot?,
+                                   maxBlocks: Int) -> [MessageRenderSnapshot.Block]? {
+        guard let split = AmoreCore.markdownSplit(
+            source, maxBlocks: maxBlocks,
+            tableCellLimit: VisibleTextWindow.tableCellLimit) else { return nil }
+        var blocks: [MessageRenderSnapshot.Block] = []
+        func append(_ raw: String, kind: Int,
+                    build: () -> MessageRenderSnapshot.Content) {
+            let old = previous.flatMap {
+                blocks.count < $0.blocks.count ? $0.blocks[blocks.count] : nil
+            }
+            if let old, old.source == raw, old.content.kind == kind {
+                blocks.append(old)
+            } else {
+                let id = old.flatMap { $0.content.kind == kind ? $0.id : nil } ?? UUID()
+                blocks.append(.init(id: id, source: raw, content: build()))
+            }
+        }
+        for block in split {
+            switch block.kind {
+            case "text":
+                guard let text = block.text, let verbatim = block.verbatim
+                else { return nil }
+                append(block.raw, kind: 0) {
+                    .text(verbatim ? AttributedString(text) : Self.markdown(text))
+                }
+            case "blank":
+                append(block.raw, kind: 1) { .blank }
+            case "code":
+                guard let language = block.language, let code = block.code
+                else { return nil }
+                append(block.raw, kind: 2) {
+                    .code(language: language, source: code,
+                          highlighted: CodeHighlighter.render(code, language: language))
+                }
+            case "table":
+                guard let rows = block.rows, let columns = block.columns
+                else { return nil }
+                append(block.raw, kind: 3) {
+                    .table(rows: rows.map { $0.map(Self.markdown) }, columns: columns)
+                }
+            case "formula":
+                guard let formula = block.source, let display = block.display
+                else { return nil }
+                append(block.raw, kind: 4) {
+                    .formula(source: formula, display: display,
+                             html: MathMarkup.html(formula, display: display))
+                }
+            case "image":
+                guard let url = block.url, let alt = block.alt else { return nil }
+                append(block.raw, kind: 5) { .image(url: url, alt: alt) }
+            case "styled":
+                guard let segments = block.segments else { return nil }
+                append(block.raw, kind: 0) {
+                    .text(MathMarkup.attributed(from: segments))
+                }
+            default:
+                return nil
+            }
+        }
+        return blocks
+    }
 
     /// 识别 ![alt](url) 与裸图片 URL（https 或本机生成图片 file://）。
     static func imageReference(in line: String) -> (url: String, alt: String, markdown: String)? {

@@ -43,6 +43,12 @@ enum MemoryGraphBuilder {
     /// 避免长历史拖慢每轮注入。
     static func build(personaName: String, sessions: [ChatSession],
                       ledger: [String]? = nil) -> MemoryGraph {
+        // fix52：建图下沉 C++（amore_memory_graph_build）；失败回退原实现。
+        if let core = AmoreCore.memoryGraphBuild(personaName: personaName,
+                                                 sessions: sessions,
+                                                 ledger: ledger ?? []) {
+            return core
+        }
         let personaLabel = personaName.trimmingCharacters(in: .whitespacesAndNewlines)
         var graph = MemoryGraph()
         graph.nodes.append(.init(id: "persona", label: personaLabel.isEmpty ? "TA" : personaLabel,
@@ -127,6 +133,8 @@ enum MemoryGraphBuilder {
 
     /// 主题词：中文二元组 + 英文词，过滤停用词。供建图与相关性排序共用。
     static func topics(in text: String) -> [String] {
+        // fix52：统一 topics 下沉 C++（中文二元组+英文词）；失败回退原实现。
+        if let core = AmoreCore.memoryTopics(text) { return core }
         var result: [String] = []
         var seen = Set<String>()
         let chars = Array(text.lowercased())

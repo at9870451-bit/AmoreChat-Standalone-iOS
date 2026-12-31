@@ -212,11 +212,18 @@ struct ContextLibrary: Codable, Equatable, Sendable {
             if let ledger = PersonaEngine.injection(sessions: own, personaID: p.id, includeCore: false) {
                 parts.append(ledger)
             }
-            let graph = MemoryGraphBuilder.build(
-                personaName: p.name, sessions: own,
-                ledger: PersonaEngine.refreshLedger(sessions: own, personaID: p.id))
-            if let graphText = MemoryGraphBuilder.promptText(graph: graph, query: query) {
-                parts.append(graphText)
+            let ledger = PersonaEngine.refreshLedger(sessions: own, personaID: p.id)
+            // fix52：建图+子图召回合并下沉 C++（amore_memory_graph_prompt）；
+            // 失败回退原 build+promptText，注入文本等价。
+            if let core = AmoreCore.memoryGraphPrompt(
+                personaName: p.name, sessions: own, ledger: ledger, query: query) {
+                if let graphText = core.prompt { parts.append(graphText) }
+            } else {
+                let graph = MemoryGraphBuilder.build(
+                    personaName: p.name, sessions: own, ledger: ledger)
+                if let graphText = MemoryGraphBuilder.promptText(graph: graph, query: query) {
+                    parts.append(graphText)
+                }
             }
         }
         // 世界书百分百注入：启用的书全部进入，不按本数/条数截断、不丢启用条目；
@@ -226,13 +233,21 @@ struct ContextLibrary: Codable, Equatable, Sendable {
             let name = book.name.trimmed.isEmpty ? "世界书" : "世界书：\(book.name.trimmed)"
             let desc = book.description.trimmed.isEmpty ? "" : "简介：\(book.description.trimmed)\n"
             if let entries = book.entries, !entries.isEmpty {
-                let hit = entries.filter { $0.isTriggered(by: query) }
-                    .sorted { a, b in
-                        if a.constant != b.constant { return a.constant }
-                        let hitsA = a.keywords.filter { query.contains($0) }.count
-                        let hitsB = b.keywords.filter { query.contains($0) }.count
-                        return hitsA > hitsB
-                    }
+                // fix52：触发选择下沉 C++；失败回退原 filter+sorted。
+                let hit: [WorldBookEntry]
+                if let indices = AmoreCore.memoryWorldbookSelect(
+                    query: query, entries: entries),
+                   indices.allSatisfy({ entries.indices.contains($0) }) {
+                    hit = indices.map { entries[$0] }
+                } else {
+                    hit = entries.filter { $0.isTriggered(by: query) }
+                        .sorted { a, b in
+                            if a.constant != b.constant { return a.constant }
+                            let hitsA = a.keywords.filter { query.contains($0) }.count
+                            let hitsB = b.keywords.filter { query.contains($0) }.count
+                            return hitsA > hitsB
+                        }
+                }
                 guard !hit.isEmpty else { continue }
                 let body = hit.map { entry -> String in
                     entry.title.trimmed.isEmpty ? entry.content.trimmed
@@ -249,6 +264,12 @@ struct ContextLibrary: Codable, Equatable, Sendable {
     }
 
     private func recall(query: String, sessions: [ChatSession], current: UUID?, count: Int) -> [String] {
+        // fix52：召回主路径下沉 C++（amore_memory_recall_ios，中文二元组分词+
+        // 子串匹配打分）；失败回退原实现。
+        if let core = AmoreCore.memoryRecall(query: query, sessions: sessions,
+                                             currentSessionID: current, count: count) {
+            return core
+        }
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
         struct Hit { let score: Int; let text: String }

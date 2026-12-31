@@ -225,9 +225,14 @@ struct DeepSeekImportZIP {
             let next = count.addingReportingOverflow(UInt64(chunk.count))
             guard !next.overflow, next.partialValue <= entry.expandedSize else { throw DeepSeekImportError.invalidZIP }
             count = next.partialValue
-            for byte in chunk {
-                crc ^= UInt32(byte)
-                crc = Self.crcTable[Int(crc & 0xff)] ^ (crc >> 8)
+            // fix51：CRC32 下沉 amore_core C++（slicing-by-8），失败回退原查表循环。
+            if let next = AmoreCore.crc32(chunk, state: crc) {
+                crc = next
+            } else {
+                for byte in chunk {
+                    crc ^= UInt32(byte)
+                    crc = Self.crcTable[Int(crc & 0xff)] ^ (crc >> 8)
+                }
             }
             try consume(chunk)
         }

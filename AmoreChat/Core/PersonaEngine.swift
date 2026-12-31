@@ -33,6 +33,17 @@ enum PersonaEngine {
     @discardableResult
     static func refreshLedger(sessions: [ChatSession], personaID: UUID) -> [String] {
         let sessions = sessions.filter { $0.personaID == personaID }
+        // fix52：提取核下沉 C++（amore_memory_extract）；失败回退原扫描。
+        // 落盘/旧账保留仍在本机宿主逻辑。
+        if let core = AmoreCore.memoryExtract(sessions: sessions,
+                                              limit: ledgerLimit) {
+            let ledger = core.isEmpty ? storedLedger(personaID: personaID) : core
+            if ledger != storedLedger(personaID: personaID),
+               let data = try? JSONEncoder().encode(ledger) {
+                UserDefaults.standard.set(data, forKey: ledgerKey(personaID: personaID))
+            }
+            return ledger
+        }
         var found: [String] = []
         var seen = Set<String>()
         for session in sessions.reversed() {

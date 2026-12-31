@@ -16,7 +16,11 @@ enum ContextCompactor {
         defaults.object(forKey: autoCompactKey) == nil || defaults.bool(forKey: autoCompactKey)
     }
     /// Operit TokenCacheManager: Kotlin Char == UTF-16 code unit, including surrogate pairs.
+    /// fix51：估算下沉 amore_core C++（批量一次跨桥），失败回退原实现。
     static func estimatedTokens(_ text: String) -> Int {
+        AmoreCore.tokensBatch([text])?.first ?? estimatedTokensFallback(text)
+    }
+    private static func estimatedTokensFallback(_ text: String) -> Int {
         var cjk = 0, other = 0
         for unit in text.utf16 {
             if (0x4E00...0x9FFF).contains(unit) { cjk += 1 } else { other += 1 }
@@ -24,8 +28,17 @@ enum ContextCompactor {
         return (6 * cjk + other) / 4
     }
     static func estimatedTokens(in messages: [ChatMessage]) -> Int {
-        messages.reduce(0) { total, row in
-            total + estimatedTokens(row.content) + row.attachments.reduce(0) { $0 + estimatedTokens($1.text ?? "") }
+        var texts: [String] = []
+        texts.reserveCapacity(messages.count)
+        for row in messages {
+            texts.append(row.content)
+            for attachment in row.attachments { texts.append(attachment.text ?? "") }
+        }
+        if let estimated = AmoreCore.tokensBatch(texts), estimated.count == texts.count {
+            return estimated.reduce(0, +)
+        }
+        return messages.reduce(0) { total, row in
+            total + estimatedTokensFallback(row.content) + row.attachments.reduce(0) { $0 + estimatedTokensFallback($1.text ?? "") }
         }
     }
     static func exceedsThreshold(_ messages: [ChatMessage], config: OperitSummaryConfig = .init()) -> Bool {
@@ -165,7 +178,9 @@ enum ContextCompactor {
             try Task.checkCancellation()
             // Do not store a leaked reasoning block, or accept a half-open block as success.
             guard !answer.contains("<think>") || answer.contains("</think>") else { throw CompactionError.invalidResponse }
-            answer = answer.replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression)
+            // fix51：摘要 clean 下沉 amore_core C++，失败回退原正则。
+            answer = AmoreCore.transform(op: AmoreCore.opSummaryClean, text: answer)
+                ?? answer.replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard validSummary(answer) else { throw CompactionError.invalidResponse }
             let summary = answer + OperitSummaryPrompt.review(plan.source, config: plan.config, english: plan.english)

@@ -128,6 +128,21 @@ struct HistoryJump: Equatable {
     }
 
     nonisolated private static func lookup(_ term: String, sessions: [ChatSession]) -> [Hit] {
+        let sorted = sessions.sorted(by: { $0.updatedAt > $1.updatedAt })
+        // fix52：搜索下沉 C++（amore_history_search）；失败回退原实现。
+        if let core = AmoreCore.historySearch(term: term, sessions: sorted) {
+            var coreHits: [Hit] = []
+            for hit in core {
+                guard sorted.indices.contains(hit.s) else { break }
+                let session = sorted[hit.s]
+                let messageID = session.messages.indices.contains(hit.m)
+                    ? session.messages[hit.m].id : nil
+                coreHits.append(Hit(id: session.id, title: session.title,
+                                    date: session.updatedAt,
+                                    messageID: messageID, excerpt: hit.excerpt))
+            }
+            if coreHits.count == core.count { return coreHits }
+        }
         var hits: [Hit] = []
         for session in sessions.sorted(by: { $0.updatedAt > $1.updatedAt }) {
             if Task.isCancelled { return [] }

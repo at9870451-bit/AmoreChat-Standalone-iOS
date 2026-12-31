@@ -12,7 +12,9 @@ import UIKit
 enum AppLockMarker {
     static let token = "[[锁手机]]"
 
+    // fix51：标记解析/剥离下沉 amore_core C++，失败回退原实现。
     static func decided(_ text: String) -> Bool {
+        if let decided = AmoreCore.lockDecided(text) { return decided }
         var inFence = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -24,6 +26,9 @@ enum AppLockMarker {
 
     /// 剥掉所有标记行（代码块内的示例也剥，避免回灌诱发重复输出），保留其余原文与空行。
     static func strip(_ text: String) -> String {
+        if let stripped = AmoreCore.transform(op: AmoreCore.opLockStrip, text: text) {
+            return stripped
+        }
         guard text.contains(token) else { return text }
         let kept = text.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { $0.trimmingCharacters(in: .whitespaces) != token }
@@ -34,6 +39,9 @@ enum AppLockMarker {
 
     /// 流式显示：完整标记行剥掉，末尾未写完的标记前缀也先藏起，避免闪现。
     static func stripStreaming(_ text: String) -> String {
+        if let visible = AmoreCore.transform(op: AmoreCore.opLockVisible, text: text) {
+            return visible
+        }
         var value = strip(text)
         // strip 会 trim 首尾；流式中末尾换行被吃掉无碍，下一 delta 会补回内容。
         if let lastNewline = value.lastIndex(of: "\n") {
