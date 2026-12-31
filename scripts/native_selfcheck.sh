@@ -37,6 +37,7 @@ SOURCES=(
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift"
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift"
   "$ROOT/AmoreChat/Core/MarkdownHistoryImport.swift"
+  "$ROOT/scripts/AmoreCoreSelfCheck.swift"
   "$ROOT/scripts/native_selfcheck.swift"
 )
 xcrun --sdk macosx swiftc \
@@ -52,6 +53,7 @@ xcrun --sdk macosx swiftc -O \
   -parse-as-library -swift-version 5 -sdk "$SDK" \
   -target "${ARCH}-apple-macosx14.0" -module-cache-path "$WORK/module-cache" \
   "$ROOT/AmoreChat/Core/ZIPWireBody.swift" \
+  "$ROOT/scripts/AmoreCoreSelfCheck.swift" \
   "$ROOT/scripts/native_zipwire_selfcheck.swift" -o "$WORK/native-zipwire-selfcheck"
 "$WORK/native-zipwire-selfcheck"
 
@@ -68,6 +70,8 @@ xcrun --sdk macosx swiftc \
   "$ROOT/AmoreChat/Core/ChatModels.swift" \
   "$ROOT/scripts/VoiceClipSelfCheck.swift" \
   "$ROOT/AmoreChat/Core/PersonaEngine.swift" \
+  "$ROOT/scripts/AmoreCoreSelfCheck.swift" \
+  "$ROOT/scripts/AmoreCoreSelfCheckChat.swift" \
   "$ROOT/scripts/native_miniapp_selfcheck.swift" -o "$WORK/native-miniapp-selfcheck"
 "$WORK/native-miniapp-selfcheck" "$WORK"
 
@@ -154,6 +158,7 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/DeepSeekImport.swift" \
   "$ROOT/AmoreChat/Core/DeepSeekImportZIP.swift" \
   "$ROOT/AmoreChat/Core/DeepSeekImportResources.swift" \
+  "$ROOT/scripts/AmoreCoreSelfCheck.swift" \
   "$ROOT/scripts/native_context_selfcheck.swift" -o "$WORK/native-context-selfcheck"
 "$WORK/native-context-selfcheck"
 
@@ -215,5 +220,6 @@ xcrun --sdk macosx swiftc -O \
   "$ROOT/AmoreChat/Core/ChatArchive.swift" \
   "$ROOT/AmoreChat/Core/ChatArchiveSnapshot.swift" \
   "$ROOT/AmoreChat/Core/LocalDocumentImport.swift" \
+  "$ROOT/scripts/AmoreCoreSelfCheck.swift" \
   "$ROOT/scripts/native_market_selfcheck.swift" -o "$WORK/native-market-selfcheck"
 "$WORK/native-market-selfcheck" "$WORK/synthetic.docx"
