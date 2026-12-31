@@ -21,7 +21,7 @@ struct PhoneSpaceView: View {
     /// 内置 app（桌面图标），每个都对应一个真实页面。
     enum BuiltinKind: String, CaseIterable, Identifiable {
         case diary, todo, tasks, wallet, favorites, clones, plaza
-        case pomodoro, memory, nutrition, music, space, taDiary
+        case pomodoro, memory, nutrition, music, space, taDiary, peachFarm
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -38,6 +38,7 @@ struct PhoneSpaceView: View {
             case .music: return "音乐"
             case .space: return "专属空间"
             case .taDiary: return "TA的日记"
+            case .peachFarm: return "蜜桃农场"
             }
         }
         var symbol: String {
@@ -55,6 +56,7 @@ struct PhoneSpaceView: View {
             case .music: return "music.note"
             case .space: return "sparkles"
             case .taDiary: return "heart.text.square.fill"
+            case .peachFarm: return "leaf.fill"
             }
         }
     }
@@ -454,7 +456,7 @@ struct PhoneSpaceView: View {
 
     private var mineKinds: [BuiltinKind] {
         [.diary, .todo, .tasks, .wallet, .favorites, .clones, .plaza,
-         .pomodoro, .memory, .nutrition, .music, .space]
+         .pomodoro, .memory, .nutrition, .music, .space, .peachFarm]
     }
     private var taKinds: [BuiltinKind] {
         [.taDiary, .plaza, .memory, .music, .favorites, .pomodoro]
@@ -725,6 +727,10 @@ struct PhoneSpaceView: View {
 
     @ViewBuilder
     private func destinationPage(_ target: Destination) -> some View {
+        if target == .builtin(.peachFarm) {
+            // 蜜桃农场全屏游戏页：不套导航栏/滚动容器，退出回小手机桌面。
+            PeachFarmView(controller: controller, onExit: { destination = nil })
+        } else {
         NavigationStack {
             ZStack {
                 background
@@ -787,6 +793,7 @@ struct PhoneSpaceView: View {
             }
             .amoreThemedSheet()
         }
+        }
     }
 
     @ViewBuilder
@@ -821,6 +828,8 @@ struct PhoneSpaceView: View {
             MiniPhoneNutritionPage()
         case .builtin(.music):
             MiniPhoneMusicPage(songs: MiniPhoneMusicPage.defaultSongs)
+        case .builtin(.peachFarm):
+            PeachFarmView(controller: controller, onExit: { destination = nil })
         case .aiApp(let id):
             if let app = aiApps.apps.first(where: { $0.id == id }) {
                 MiniPhoneAIAppPage(app: app, controller: controller,

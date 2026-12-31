@@ -1,3 +1,10 @@
+## fix48 (0.6.5 build118，基线 fix46 0.6.3 build116 + fix47 手动签名 CODE_SIGN_STYLE=Manual)
+- 蜜桃农场接进小手机：我的小手机桌面新增「蜜桃农场」图标，点开全屏 WKWebView 游戏页（不套导航栏/滚动容器，左上角原生关闭按钮 + 游戏内退出都回小手机桌面）；横竖屏靠现有 UISupportedInterfaceOrientations（竖屏+左右横屏）支持。游戏离线加载打包资源 `AmoreChat/Resources/PeachFarm.html`（project.yml 主 target resources 显式引用，sources 排除该文件防重复；文件由 PeachFarm-Bridge.html 拷入），导航只放行 file/about/data/blob，外链不跳出。只加农场，未改其他页面。
+- 桥协议：JS->Native 走 WKScriptMessageHandler `amoreFarm`（ready/playerMessage/playerNearTA/taState/save/exit）；Native->JS 走 `window.AmoreFarm.receive(obj)`（init{taName,taColor,save}/say/moveTo/action{farm|feed|home|sit|sleep|follow|idle}/voiceState{speaking}），ready 前命令排队、init 后补发。taName 用当前人设名，taColor 按人设 id 稳定取蜜桃系色；save 事件落 UserDefaults（对象/字符串/数字原类型存），init 原样下发、无存档下发 null。
+- AI 接管：走现有管线（AICustomize.personaSystemPrompt 当前人设 + ChatController.structuredReply 当前线路/模型，与自主模式/仿微信同一通道和模型互斥门）。触发只有进农场、playerMessage、playerNearTA 进入、45–90 秒随机定时，不每帧调；给模型农场状态（taState 的天数/金币/动作/位置）+ 是否在身边 + 最近农场对话，要求只输出 JSON {say,action}（可带 x/z 下发 moveTo），纯文本回复整段当 say，非法 action 丢弃。playerMessage 必须真回复（在途时排队补跑、失败重试一次），失败不发假台词、TA 保持游戏内自主，玩家消息两次失败出原生小提示；决策期间切人设丢弃旧回复。非玩家触发在主聊天忙/刚决策 20 秒内跳过防抢模型。
+- 语音：say 气泡必发；朗读只在当前人设「主动语音」开时才走人设音色 TTS（BackendExtrasClient.synthesizeSpeech + VoicePlayer），人设关语音只气泡、全局开关不能覆盖；TTS 失败降级本地朗读（SpeechReader，受本地朗读静音开关约束）。同时只播一条、新 say 打断旧的，播放开始/结束回 voiceState，退出农场停语音/定时/决策并摘 handler。
+- 新增 PeachFarmTests（存档往返、决策 JSON/纯文本/非法 action 解析）。未真编译（无 Xcode/Swift 工具链），单测未运行；先小范围装机再推 1200 人，旧包保留回退。重点验：桌面图标进农场全屏、横竖屏、退出回桌面、存档杀 App 重进还在、跟 TA 说话真回复且 TA 做动作、走近 TA 有反应、定时 TA 自己说话干活、人设关主动语音只气泡不朗读/开语音朗读且嘴型状态回传、模型未就绪时不编台词。
+
 ## fix43 (0.6.0 build113，基线 fix41 用户上传源码)
 - 苹果屏幕时间真锁其他 App（FamilyControls+ManagedSettings，按青柠机截图同款）：人设页新增「授权屏幕时间」按钮（.individual 本机授权，系统弹窗 Face ID/密码确认，设置出现「屏幕时间访问限制」开关）与锁定期白名单选择器（FamilyActivityPicker，默认盾全部其他应用+全部网站类别，白名单例外，电话/设置等系统应用本就盾不了）。打开「给 AI 锁手机权利」只是授权不上盾；只有 AI 自己决定锁（独立行标记）才出锁卡并上盾，解锁/到期/关授权/删人设立即清盾，杀 App 重开恢复锁并重上盾。
 - 锁屏自定义文案：新增 ShieldConfiguration 扩展（深色底、锁图标、「<人设> 已锁定 iOS 应用」、AI 真写惩罚标题+正文、青色「回到桌面」），文案经 App Group 传递、AI 文案生成后更新；ShieldAction 扩展处理「回到桌面」关闭被盾应用；DeviceActivityMonitor 扩展到期清盾兜底（主 App 被杀也能解，区间至少 15 分钟的系统限制与退回方案见 docs/screen-time-lock/README.md）。
