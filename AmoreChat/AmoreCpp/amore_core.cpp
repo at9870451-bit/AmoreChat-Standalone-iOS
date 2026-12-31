@@ -622,6 +622,15 @@ int emit(const std::string& s, uint8_t* out, size_t outCap, size_t* outLen) {
 
 }  // namespace
 
+namespace {
+// 64 位饱和加法：替代 __int128 累加（armeabi-v7a 等 32 位目标不支持 __int128）。
+inline int64_t acSatAdd(int64_t a, int64_t b) {
+    if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+    if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+    return a + b;
+}
+}  // namespace
+
 extern "C" {
 
 int64_t ac_tokens_utf8(const uint8_t* data, size_t len) {
@@ -645,14 +654,15 @@ int ac_fit_capacity(const int64_t* costs, const uint8_t* isAssistant, int32_t co
     if (capacity <= 0 || count <= 2) return 0;
     int64_t budget = capacity - reserveTokens;
     if (budget < 1024) budget = 1024;
-    __int128 total = 0;
-    for (int32_t i = 0; i < count; i++) total += costs[i];
+    // 32 位 ARM（armeabi-v7a）没有 __int128；用饱和加法保持不溢出的语义。
+    int64_t total = 0;
+    for (int32_t i = 0; i < count; i++) total = acSatAdd(total, costs[i]);
     if (total <= budget) return 0;
     int32_t bodyStart = (hasHead && count > 0) ? 1 : 0;
-    __int128 used = bodyStart ? costs[0] : 0;
+    int64_t used = bodyStart ? costs[0] : 0;
     int32_t keptFrom = count;  // body 内保留区间 [keptFrom, count)
     for (int32_t i = count - 1; i >= bodyStart; i--) {
-        if (keptFrom < count && used + costs[i] > budget) break;
+        if (keptFrom < count && acSatAdd(used, costs[i]) > budget) break;
         keptFrom = i;
         used += costs[i];
     }
