@@ -4,6 +4,7 @@
 
 #include "farm_core.h"
 
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -102,6 +103,19 @@ NSString *hudText(PfGame *game, int which) {
     pf_cycle_seed(_game);
 }
 
++ (NSString *)shortSpeech:(NSString *)input {
+    const char *source = input.UTF8String ?: "";
+    char buf[512] = {};
+    const int count = pf_short_speech(source, buf, static_cast<int>(sizeof buf));
+    if (count <= 0 || count == INT_MAX) return @"";
+    if (count < static_cast<int>(sizeof buf)) {
+        return [NSString stringWithUTF8String:buf] ?: @"";
+    }
+    std::vector<char> extended(static_cast<size_t>(count) + 1);
+    if (pf_short_speech(source, extended.data(), count + 1) != count) return @"";
+    return [NSString stringWithUTF8String:extended.data()] ?: @"";
+}
+
 - (void)taSay:(NSString *)text {
     pf_ta_say(_game, text.UTF8String ?: "");
 }
@@ -177,6 +191,7 @@ NSString *hudText(PfGame *game, int which) {
 // pf_interact                 -> interact
 // pf_cycle_seed               -> cycleSeed
 // pf_ta_say                   -> taSay:
+// pf_short_speech             -> +shortSpeech:
 // pf_ta_move_to               -> taMoveX:z:
 // pf_ta_action                -> taAction:
 // pf_set_ta_speaking          -> setTaSpeaking:

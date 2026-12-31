@@ -24,7 +24,7 @@ final class PeachFarmTests: XCTestCase {
     }
 
     // fix49 Swift 存档（Data）一次性迁移成核心 v2：
-    // 金币/天数/时刻/田地葡萄/库存带过去，小麦->玉米、胡萝卜->向日葵。
+    // 金币/天数/时刻/田地葡萄/库存带过去，小麦、胡萝卜保留原作物。
     func testFix49SaveMigration() throws {
         let suite = "peachfarm.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -62,9 +62,9 @@ final class PeachFarmTests: XCTestCase {
         XCTAssertEqual(migratedPlots.count, 16) // 12 田 + 4 葡萄架
         XCTAssertEqual(migratedPlots[0]["kind"] as? String, "PEACH")
         XCTAssertEqual((migratedPlots[0]["stage"] as? NSNumber)?.intValue, 2)
-        XCTAssertEqual(migratedPlots[1]["kind"] as? String, "CORN")
+        XCTAssertEqual(migratedPlots[1]["kind"] as? String, "WHEAT")
         XCTAssertEqual((migratedPlots[1]["stage"] as? NSNumber)?.intValue, 1)
-        XCTAssertEqual(migratedPlots[2]["kind"] as? String, "SUNFLOWER")
+        XCTAssertEqual(migratedPlots[2]["kind"] as? String, "CARROT")
         XCTAssertEqual((migratedPlots[2]["stage"] as? NSNumber)?.intValue, 3)
         XCTAssertEqual(migratedPlots[12]["kind"] as? String, "GRAPE")
         let inventory = try XCTUnwrap(root["inventory"] as? [String: Any])
@@ -116,6 +116,28 @@ final class PeachFarmTests: XCTestCase {
             "{\"say\":\"\",\"action\":\"idle\"}")
         XCTAssertTrue(empty.say.isEmpty)
         XCTAssertEqual(empty.action, "idle")
+    }
+
+    func testAvenueSavePreservesV3() throws {
+        let suite = "peachfarm.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID(), json = #"{"v":3,"coins":808,"plots":[]}"#
+        defaults.set(Data(json.utf8), forKey: PeachFarmSaveStore.key(personaID: id))
+        XCTAssertEqual(PeachFarmSaveStore.loadJSON(personaID: id, defaults: defaults), json)
+    }
+
+    func testAvenueBottomControlsAndDirections() {
+        for size in [CGSize(width: 518, height: 307), CGSize(width: 791, height: 362), CGSize(width: 900, height: 414)] {
+            let h = FarmHUDMetrics(size: size)
+            XCTAssertLessThanOrEqual(h.inputWidth, size.width / 2)
+            XCTAssertLessThanOrEqual(h.inputWidth + 2 * (h.edge + h.side + 8), size.width)
+        }
+        for fp in [false, true] {
+            var c = FarmControls()
+            c.look(delta: CGSize(width: 20, height: -12), firstPerson: fp)
+            XCTAssertGreaterThan(c.camYaw, 0); XCTAssertGreaterThan(c.camPitch, 0)
+        }
     }
 
     // fix53：进农场方向掩码切横屏、退出恢复竖屏（AppDelegate 读此掩码）。

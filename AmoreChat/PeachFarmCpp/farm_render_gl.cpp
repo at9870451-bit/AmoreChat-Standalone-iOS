@@ -1,733 +1,362 @@
-// OpenGL ES 渲染 + GL 相关 C API。由 fix36 Kotlin 渲染器等价移植，
-// 主路径 GLSL ES 3.00 + VAO/VBO（ES3 上下文）；fix53 起加双路径
-// 降级：ES3 着色器编译/链接失败时自动回退 GLSL ES 1.00 着色器
-// （ES3 上下文同样接受），宿主只给到 ES2 上下文时走 ES1.00 着色器
-// + 无 VAO 的逐帧属性绑定 + 16 位深度阴影贴图。所有编译/链接/GL
-// 错误都记录到 lastError 并打 stderr，不再静默白屏；程序全挂时
-// 仍每帧清天空色，宿主可经 pf_gl_last_error 显示诊断。
 #include "farm_render_gl.h"
-
+#include "farm_geometry.h"
 #include <GLES3/gl3.h>
-
-#include <algorithm>
-#include <cmath>
+#if defined(__ANDROID__)
+#include <EGL/egl.h>
+#include <android/log.h>
+#endif
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <string>
+#include <limits>
+#include <iterator>
 
 namespace peachfarm {
+using namespace avenue;
+CameraInput::CameraInput(float yaw):forwardX(sinf(yaw)),forwardZ(-cosf(yaw)),rightX(cosf(yaw)),rightZ(sinf(yaw)){}
+std::pair<float,float> CameraInput::motion(float right,float down)const{
+    float scale=1/std::max(1.f,hypotf(right,down));
+    return {(rightX*right-forwardX*down)*scale,(rightZ*right-forwardZ*down)*scale};
+}
 namespace {
-
-const char* kVertSrc = R"(#version 300 es
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec4 aColor;
-uniform mat4 uVP;
-uniform mat4 uLightVP;
-out vec3 vNormal;
-out vec4 vColor;
-out vec3 vWorld;
-out vec4 vLightPos;
-void main() {
-  vNormal = aNormal; vColor = aColor; vWorld = aPos;
-  vLightPos = uLightVP * vec4(aPos, 1.0);
-  gl_Position = uVP * vec4(aPos, 1.0);
+// ES 2.0 base set. Only two optional instancing entries are loaded on ES 3;
+// Android resolves them at runtime so ES 2 phones can still load the library.
+using DrawInst=void(*)(GLenum,GLsizei,GLenum,const void*,GLsizei);
+using Divisor=void(*)(GLuint,GLuint);
+void logLine(const char* s){
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO,"PeachFarmGL","%s",s);
+#else
+    std::fprintf(stderr,"[Avenue] %s\n",s);
+#endif
 }
-)";
-
-const char* kFragSrc = R"(#version 300 es
-precision mediump float;
-in vec3 vNormal;
-in vec4 vColor;
-in vec3 vWorld;
-in vec4 vLightPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uAmbient;
-uniform vec3 uFogColor;
-uniform vec3 uCamPos;
-uniform float uEmissive;
-uniform sampler2D uShadow;
-uniform float uShadowOn;
-out vec4 fragColor;
-float shadowFactor() {
-  if (uShadowOn < 0.5) return 1.0;
-  vec3 p = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
-  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float bias = 0.0018;
-  float sum = 0.0;
-  float texel = 1.0 / 1024.0;
-  for (int dx = -1; dx <= 1; dx++)
-    for (int dy = -1; dy <= 1; dy++) {
-      float d = texture(uShadow, p.xy + vec2(float(dx), float(dy)) * texel).r;
-      sum += (p.z - bias > d) ? 0.0 : 1.0;
-    }
-  return sum / 9.0;
+constexpr auto skyV=R"GL(
+attribute vec3 pos;
+varying vec2 uv;
+void main(){uv=pos.xy*.5+.5;gl_Position=vec4(pos.xy,0.,1.);}
+)GL";
+constexpr auto skyF=R"GL(
+varying vec2 uv;
+uniform float night;
+void main(){
+ float r=clamp(length((uv-vec2(.48,.63))/vec2(.816,.807)),0.,1.);
+ vec3 day=mix(vec3(1.,.97647,.93725),vec3(.965,.733,.776),r);
+ vec3 dark=mix(vec3(.624,.745,1.),vec3(.420,.396,.651),r);
+ gl_FragColor=vec4(mix(day,dark,night),1.);
 }
-void main() {
-  vec3 n = normalize(vNormal);
-  float diff = max(dot(n, normalize(uSunDir)), 0.0);
-  vec3 lit = vColor.rgb * (uAmbient + uSunColor * diff * shadowFactor());
-  vec3 col = mix(lit, vColor.rgb, uEmissive);
-  float fog = smoothstep(55.0, 130.0, length(uCamPos - vWorld));
-  col = mix(col, uFogColor, fog * (1.0 - uEmissive));
-  fragColor = vec4(col, vColor.a);
+)GL";
+constexpr auto viewV=R"GL(
+attribute vec3 pos;
+attribute vec4 normal,color,material,ax,ay,az;
+uniform mat4 vp,lightVP;
+uniform vec3 clothing;
+varying vec4 vColor,vSurface;
+varying vec3 vWorld,vNormal,vShadow;
+void main(){
+ vec4 p=vec4(pos,1.);
+ vWorld=vec3(dot(ax,p),dot(ay,p),dot(az,p));
+ vec3 scale2=max(vec3(.000001),ax.xyz*ax.xyz+ay.xyz*ay.xyz+az.xyz*az.xyz);
+ vec3 n=normal.xyz/scale2;
+ vNormal=normalize(vec3(dot(ax.xyz,n),dot(ay.xyz,n),dot(az.xyz,n)));
+ vColor=color;vSurface=material;
+ if(normal.w>.1 && clothing.r>=0.)vColor.rgb=normal.w>.8 ? clothing : mix(clothing,vec3(1.,.96,.91),.56);
+ vShadow=(lightVP*vec4(vWorld+vNormal*.031,1.)).xyz*.5+.5;
+ gl_Position=vp*vec4(vWorld,1.);
 }
-)";
-
-const char* kDepthVert = R"(#version 300 es
-layout(location = 0) in vec3 aPos;
-uniform mat4 uVP;
-void main() { gl_Position = uVP * vec4(aPos, 1.0); }
-)";
-
-const char* kDepthFrag = R"(#version 300 es
-precision mediump float;
-out vec4 fragColor;
-void main() { fragColor = vec4(1.0); }
-)";
-
-const char* kSkyVert = R"(#version 300 es
-layout(location = 0) in vec2 aPos;
-out vec2 vUv;
-void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.999, 1.0); }
-)";
-
-const char* kSkyFrag = R"(#version 300 es
-precision mediump float;
-in vec2 vUv;
-uniform vec3 uTop;
-uniform vec3 uHorizon;
-out vec4 fragColor;
-void main() { fragColor = vec4(mix(uHorizon, uTop, pow(vUv.y, 1.4)), 1.0); }
-)";
-
-// ---- GLSL ES 1.00 降级着色器（fix53）：与 ES3 版逐项等价，
-// attribute/varying/gl_FragColor/texture2D，属性位置靠链接前
-// glBindAttribLocation 钉死 0/1/2，与 VAO/逐帧绑定约定一致。 ----
-const char* kVertSrcES2 = R"(
-attribute vec3 aPos;
-attribute vec3 aNormal;
-attribute vec4 aColor;
-uniform mat4 uVP;
-uniform mat4 uLightVP;
-varying vec3 vNormal;
+)GL";
+constexpr auto shadowV=R"GL(
+attribute vec3 pos;
+attribute vec4 ax,ay,az;
+uniform mat4 vp;
+void main(){vec4 q=vec4(pos,1.);gl_Position=vp*vec4(dot(ax,q),dot(ay,q),dot(az,q),1.);}
+)GL";
+constexpr auto shadowF=R"GL(
+void main(){
+ float d=min(gl_FragCoord.z,.99999);
+ vec2 e=fract(d*vec2(1.,255.));e.x-=e.y/255.;gl_FragColor=vec4(e,0.,1.);
+}
+)GL";
+constexpr auto viewF=R"GL(
+varying vec4 vColor,vSurface;
+varying vec3 vWorld,vNormal,vShadow;
+uniform vec3 sunDir,eye;
+uniform float clockT,night,fogStart,texel,indoor;
+uniform sampler2D lightMap;
+float visible(vec2 shift){
+ vec2 d=texture2D(lightMap,vShadow.xy+shift*texel).rg;
+ return step(vShadow.z-.00072,dot(d,vec2(1.,.00392156863)));
+}
+float shade(){
+ if(texel<.000001||vShadow.x<.002||vShadow.y<.002||vShadow.x>.998||vShadow.y>.998)return 1.;
+ return .2*(visible(vec2(-.64,-.64))+visible(vec2(.64,-.64))+visible(vec2(-.64,.64))+visible(vec2(.64,.64))+visible(vec2(0.)));
+}
+// Same ACES RRT/ODT fit and working spaces as the source renderer.
+vec3 film(vec3 v){
+ const mat3 A=mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777);
+ const mat3 B=mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602);
+ vec3 x=A*(v/.6);
+ return clamp(B*((x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081)),0.,1.);
+}
+vec3 encode(vec3 x){return mix(x*12.92,1.055*pow(max(x,vec3(.000001)),vec3(1./2.4))-.055,step(vec3(.0031308),x));}
+float lamp(vec2 p){float d=length(p);float q=max(0.,1.-pow(d/3.6,4.));return q*q/max(1.,d*d);}
+void main(){
+ vec3 n=normalize(vNormal); vec3 albedo=vColor.rgb;
+ if(vSurface.b>.5){vec2 p=vWorld.xz-vec2(-24.12,4.12);
+   float a=sin(p.x*3.2+1.6*clockT+sin(p.y*9.)),b=cos(12.*p.y+2.*a+clockT);
+   n=normalize(n+vec3(.068*a,0.,.068*b)); albedo+=vec3(.32,.37,.31)*pow(max(0.,.5*(a+b)),10.);}
+ vec3 zen=mix(vec3(1.,.956,.905),vec3(.356,.485,1.),night);
+ vec3 soil=mix(vec3(.768,.509,.456),vec3(.332,.238,.571),night);
+ vec3 hemi=mix(soil,zen,n.y*.5+.5)*mix(1.85,1.22,night);
+ vec3 sun=mix(vec3(1.,.839,.687),vec3(.61,.658,1.),night)*mix(2.27,1.18,night);
+ vec3 rim=mix(vec3(.776,.888,1.),vec3(.666,.503,1.),night)*mix(.86,1.19,night);
+ vec3 light=hemi+sun*max(0.,dot(n,sunDir))*shade()+rim*max(0.,dot(n,normalize(vec3(6.,8.,-6.))));
+ if(night>.02&&abs(vWorld.z+3.25)<3.6){vec2 p=vec2(vWorld.x,vWorld.z+3.25);
+    float g=lamp(p-vec2(-16.33,0.))+lamp(p-vec2(-8.58,0.))+lamp(p-vec2(1.94,0.))+lamp(p-vec2(8.41,0.))+lamp(p-vec2(16.36,0.));
+    light+=vec3(2.8,1.13,.26)*g*night;}
+ float em=4.*mix(vSurface.x,vSurface.y,night);
+ vec3 tint=mix(albedo,vec3(1.,.485,.152),night*step(.2375,vSurface.y));
+ vec3 rgb=encode(film(light*albedo*.318309886+em*tint));
+ float fog=smoothstep(fogStart,fogStart+36.,length(eye-vWorld))*(1.-indoor);
+ rgb=mix(rgb,mix(vec3(.995,.824,.804),vec3(.474,.469,.702),night),fog*.64);
+ gl_FragColor=vec4(rgb,vColor.a);
+}
+)GL";
+// The compatibility shader deliberately uses the same hue/normal attributes.
+constexpr auto basicF=R"GL(
 varying vec4 vColor;
-varying vec3 vWorld;
-varying vec4 vLightPos;
-void main() {
-  vNormal = aNormal; vColor = aColor; vWorld = aPos;
-  vLightPos = uLightVP * vec4(aPos, 1.0);
-  gl_Position = uVP * vec4(aPos, 1.0);
-}
-)";
-
-const char* kFragSrcES2 = R"(
-precision mediump float;
 varying vec3 vNormal;
-varying vec4 vColor;
-varying vec3 vWorld;
-varying vec4 vLightPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uAmbient;
-uniform vec3 uFogColor;
-uniform vec3 uCamPos;
-uniform float uEmissive;
-uniform sampler2D uShadow;
-uniform float uShadowOn;
-float shadowFactor() {
-  if (uShadowOn < 0.5) return 1.0;
-  vec3 p = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
-  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float bias = 0.0018;
-  float sum = 0.0;
-  float texel = 1.0 / 1024.0;
-  for (int dx = -1; dx <= 1; dx++)
-    for (int dy = -1; dy <= 1; dy++) {
-      float d = texture2D(uShadow, p.xy + vec2(float(dx), float(dy)) * texel).r;
-      sum += (p.z - bias > d) ? 0.0 : 1.0;
+uniform float night;
+void main(){float q=clamp(dot(normalize(vNormal),vec3(-.42,.8,.42)),0.,1.);
+ vec3 rgb=sqrt(vColor.rgb)*(.72+.32*q);gl_FragColor=vec4(rgb*mix(vec3(1.),vec3(.55,.56,.84),night),vColor.a);}
+)GL";
+GLuint compile(GLenum stage,const char* src,bool high,std::string& error){
+    GLuint shader=glCreateShader(stage);const char* text[]={high?"precision highp float;\n":"precision mediump float;\n",src};
+    glShaderSource(shader,2,text,nullptr);glCompileShader(shader);GLint ok=0;glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+    if(ok)return shader;
+    char info[768]={};glGetShaderInfoLog(shader,sizeof(info)-1,nullptr,info);error=std::string("着色器编译失败：")+info;logLine(error.c_str());glDeleteShader(shader);return 0;
+}
+GLuint program(const char* v,const char* f,bool high,std::string& error){
+    GLuint vs=compile(GL_VERTEX_SHADER,v,high,error),fs=compile(GL_FRAGMENT_SHADER,f,high,error);
+    if(!vs||!fs){if(vs)glDeleteShader(vs);if(fs)glDeleteShader(fs);return 0;}
+    GLuint p=glCreateProgram();glAttachShader(p,vs);glAttachShader(p,fs);
+    const char* loc[]={"pos","normal","color","material","ax","ay","az"};
+    for(unsigned i=0;i<7;i++)glBindAttribLocation(p,i,loc[i]);
+    glLinkProgram(p);glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(ok)return p;
+    char info[768]={};glGetProgramInfoLog(p,sizeof(info)-1,nullptr,info);error=std::string("着色器链接失败：")+info;logLine(error.c_str());glDeleteProgram(p);return 0;
+}
+void set(GLuint id,const char* name,const Mat& m){glUniformMatrix4fv(glGetUniformLocation(id,name),1,GL_FALSE,m.m);}
+void set(GLuint id,const char* name,float f){glUniform1f(glGetUniformLocation(id,name),f);}
+void set(GLuint id,const char* name,V p){glUniform3f(glGetUniformLocation(id,name),p.x,p.y,p.z);}
+void attach(int i,int size,GLenum type,bool norm,int stride,size_t off){
+    glEnableVertexAttribArray(i);glVertexAttribPointer(i,size,type,norm?GL_TRUE:GL_FALSE,stride,reinterpret_cast<const void*>(off));
+}
+struct Resource {GLuint vbo=0,ibo=0;GLsizei n=0;size_t base=0;};
+void store(GLuint& name, GLenum type, const void* p,size_t n){glGenBuffers(1,&name);glBindBuffer(type,name);glBufferData(type,GLsizeiptr(n),p,GL_STATIC_DRAW);}
+struct Surface { // GLKView normally uses a non-zero (and replaceable) multisample target.
+    GLint fbo=0,rb=0;
+    Surface(){glGetIntegerv(GL_FRAMEBUFFER_BINDING,&fbo);glGetIntegerv(GL_RENDERBUFFER_BINDING,&rb);}
+    ~Surface(){glBindFramebuffer(GL_FRAMEBUFFER,GLuint(fbo));glBindRenderbuffer(GL_RENDERBUFFER,GLuint(rb));}
+};
+}
+struct FarmRenderer::State {
+    Village town;Shot shot;
+    std::vector<Resource> vao;
+    std::vector<Pose> poses;
+    GLuint view=0,depth=0,sky=0,quad=0,matrices=0,shadow=0,depthRb=0,shadowTex=0,white=0;
+    DrawInst drawInst=nullptr;Divisor divisor=nullptr;
+    int quality=0,resolution=1280,shadowRoom=-2;
+    float ema=.012f,hold=1,projected=0,focusX=0,focusY=1.47f,focusZ=0;
+    float cooldown=0,previousYaw=0,previousPitch=0,eyeY=-1;
+    bool haveShadow=false,es3=false;
+    Mat light;
+    void allocate(GLuint& tex,int n,const void* pixel){
+        glGenTextures(1,&tex);glBindTexture(GL_TEXTURE_2D,tex);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,n,n,0,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
     }
-  return sum / 9.0;
-}
-void main() {
-  vec3 n = normalize(vNormal);
-  float diff = max(dot(n, normalize(uSunDir)), 0.0);
-  vec3 lit = vColor.rgb * (uAmbient + uSunColor * diff * shadowFactor());
-  vec3 col = mix(lit, vColor.rgb, uEmissive);
-  float fog = smoothstep(55.0, 130.0, length(uCamPos - vWorld));
-  col = mix(col, uFogColor, fog * (1.0 - uEmissive));
-  gl_FragColor = vec4(col, vColor.a);
-}
-)";
-
-const char* kDepthVertES2 = R"(
-attribute vec3 aPos;
-uniform mat4 uVP;
-void main() { gl_Position = uVP * vec4(aPos, 1.0); }
-)";
-
-const char* kDepthFragES2 = R"(
-precision mediump float;
-void main() { gl_FragColor = vec4(1.0); }
-)";
-
-const char* kSkyVertES2 = R"(
-attribute vec2 aPos;
-varying vec2 vUv;
-void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.999, 1.0); }
-)";
-
-const char* kSkyFragES2 = R"(
-precision mediump float;
-varying vec2 vUv;
-uniform vec3 uTop;
-uniform vec3 uHorizon;
-void main() { gl_FragColor = vec4(mix(uHorizon, uTop, pow(vUv.y, 1.4)), 1.0); }
-)";
-
-// 编译/链接一律查状态：失败打日志并把原因写进 errorOut，返回 0。
-// fix52 前不查状态，着色器挂了也照常 glUseProgram 一个未链接的
-// 程序，画面静默全白且无任何线索。
-GLuint compileShader(GLenum type, const char* src, const char* name,
-                     std::string& errorOut) {
-    GLuint id = glCreateShader(type);
-    if (id == 0) {
-        errorOut = std::string(name) + ": glCreateShader failed";
-        return 0;
-    }
-    glShaderSource(id, 1, &src, nullptr);
-    glCompileShader(id);
-    GLint ok = GL_FALSE;
-    glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
-    if (ok != GL_TRUE) {
-        char log[1024] = {0};
-        glGetShaderInfoLog(id, sizeof(log) - 1, nullptr, log);
-        errorOut = std::string(name) + " compile: " + log;
-        std::fprintf(stderr, "[PeachFarm] %s\n", errorOut.c_str());
-        glDeleteShader(id);
-        return 0;
-    }
-    return id;
-}
-GLuint buildProgram(const char* vert, const char* frag, const char* name,
-                    std::string& errorOut) {
-    GLuint vs = compileShader(GL_VERTEX_SHADER, vert, name, errorOut);
-    GLuint fs = compileShader(GL_FRAGMENT_SHADER, frag, name, errorOut);
-    if (vs == 0 || fs == 0) {
-        if (vs) glDeleteShader(vs);
-        if (fs) glDeleteShader(fs);
-        return 0;
-    }
-    GLuint id = glCreateProgram();
-    glAttachShader(id, vs);
-    glAttachShader(id, fs);
-    // ES1.00 着色器无 layout(location)，链接前钉死；ES3.00 已写
-    // layout 时同名绑定与之冲突则以 layout 为准，无副作用。
-    glBindAttribLocation(id, 0, "aPos");
-    glBindAttribLocation(id, 1, "aNormal");
-    glBindAttribLocation(id, 2, "aColor");
-    glLinkProgram(id);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    GLint ok = GL_FALSE;
-    glGetProgramiv(id, GL_LINK_STATUS, &ok);
-    if (ok != GL_TRUE) {
-        char log[1024] = {0};
-        glGetProgramInfoLog(id, sizeof(log) - 1, nullptr, log);
-        errorOut = std::string(name) + " link: " + log;
-        std::fprintf(stderr, "[PeachFarm] %s\n", errorOut.c_str());
-        glDeleteProgram(id);
-        return 0;
-    }
-    return id;
-}
-
-// 交错顶点 pos3+normal3+color4，步长 40 字节（与 farm_geometry 约定）。
-void setMeshAttribs() {
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 40, nullptr);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 40,
-                          reinterpret_cast<const void*>(12));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 40,
-                          reinterpret_cast<const void*>(24));
-}
-void makeMeshVao(GLuint& vao, GLuint& vbo, bool es3) {
-    vao = 0;
-    glGenBuffers(1, &vbo);
-    if (!es3) return;  // ES2 无 VAO（OES 扩展不依赖），绘制时逐帧绑定
-    glGenVertexArrays(1, &vao);
-    glBindVertexArray(vao);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    setMeshAttribs();
-    glBindVertexArray(0);
-}
-void uploadMesh(GLuint vao, GLuint vbo, const MeshBuilder& builder,
-                bool dynamic, bool es3) {
-    if (es3) glBindVertexArray(vao);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(builder.data.size() * sizeof(float)),
-                 builder.data.empty() ? nullptr : builder.data.data(),
-                 dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
-    if (es3) glBindVertexArray(0);
-}
-// 绘制前绑定网格：ES3 绑 VAO；ES2 绑 VBO 并重设属性指针。
-// posOnly（阴影深度遍/天空）只开 0 号属性并关 1/2，避免 ES2
-// 驱动校验未被着色器使用的启用属性数组。
-void bindMesh(GLuint vao, GLuint vbo, bool es3, bool posOnly, bool skyQuad) {
-    if (es3) {
-        glBindVertexArray(vao);
-        return;
-    }
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glEnableVertexAttribArray(0);
-    if (skyQuad) {
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    } else {
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 40, nullptr);
-    }
-    if (posOnly) {
-        glDisableVertexAttribArray(1);
-        glDisableVertexAttribArray(2);
-    } else {
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 40,
-                              reinterpret_cast<const void*>(12));
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 40,
-                              reinterpret_cast<const void*>(24));
-    }
-}
-void unbindMesh(bool es3) {
-    if (es3) glBindVertexArray(0);
-}
-
-// 列主序矩阵（与 Android Matrix 同约定）
-void perspective(float out[16], float fovyDeg, float aspect, float nearZ, float farZ) {
-    std::memset(out, 0, 16 * sizeof(float));
-    float f = 1.0f / std::tan(fovyDeg * 3.14159265f / 360.0f);
-    out[0] = f / aspect;
-    out[5] = f;
-    out[10] = (farZ + nearZ) / (nearZ - farZ);
-    out[11] = -1.0f;
-    out[14] = 2.0f * farZ * nearZ / (nearZ - farZ);
-}
-void ortho(float out[16], float l, float r, float b, float t, float n, float f) {
-    std::memset(out, 0, 16 * sizeof(float));
-    out[0] = 2.0f / (r - l);
-    out[5] = 2.0f / (t - b);
-    out[10] = -2.0f / (f - n);
-    out[12] = -(r + l) / (r - l);
-    out[13] = -(t + b) / (t - b);
-    out[14] = -(f + n) / (f - n);
-    out[15] = 1.0f;
-}
-void lookAt(float out[16], float ex, float ey, float ez,
-            float cx, float cy, float cz) {
-    float zx = ex - cx, zy = ey - cy, zz = ez - cz;
-    float zl = std::max(std::sqrt(zx * zx + zy * zy + zz * zz), 1e-6f);
-    zx /= zl; zy /= zl; zz /= zl;
-    // x = up(0,1,0) x z
-    float xx = zz, xy = 0.0f, xz = -zx;
-    float xl = std::max(std::sqrt(xx * xx + xz * xz), 1e-6f);
-    xx /= xl; xz /= xl;
-    // y = z x x
-    float yx = zy * xz - zz * xy;
-    float yy = zz * xx - zx * xz;
-    float yz = zx * xy - zy * xx;
-    out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
-    out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
-    out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
-    out[12] = -(xx * ex + xy * ey + xz * ez);
-    out[13] = -(yx * ex + yy * ey + yz * ez);
-    out[14] = -(zx * ex + zy * ey + zz * ez);
-    out[15] = 1.0f;
-}
-void multiply(float out[16], const float a[16], const float b[16]) {
-    float r[16];
-    for (int col = 0; col < 4; col++)
-        for (int row = 0; row < 4; row++) {
-            float sum = 0;
-            for (int k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
-            r[col * 4 + row] = sum;
+    void init(std::string& error){
+        Surface restore;
+        const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        if(!version){error="图形上下文未就绪";return;}
+        logLine(version);es3=std::strstr(version,"OpenGL ES 3");
+        if(es3){
+#if defined(__ANDROID__)
+            drawInst=reinterpret_cast<DrawInst>(eglGetProcAddress("glDrawElementsInstanced"));
+            divisor=reinterpret_cast<Divisor>(eglGetProcAddress("glVertexAttribDivisor"));
+#else
+            drawInst=&glDrawElementsInstanced;divisor=&glVertexAttribDivisor;
+#endif
+            if(!divisor||!drawInst){drawInst=nullptr;divisor=nullptr;}
         }
-    std::memcpy(out, r, sizeof(r));
-}
-float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
-
-}  // namespace
-
-void FarmRenderer::surfaceCreated(uint32_t taColorArgb) {
-    taColor_ = rgb(taColorArgb & 0xFFFFFF);
-    lastError_.clear();
-    framesDrawn_ = 0;
-    // 排掉宿主/上一上下文残留的错误码，避免误报到本帧自检。
-    while (glGetError() != GL_NO_ERROR) {
-    }
-    // 上下文真版本以 GL_VERSION 为准，不信宿主口头声明：
-    // ES3 才可用 VAO 与 GLSL ES 3.00，ES2 必须走降级路径，
-    // 否则 #version 300 es 着色器编译必挂、画面静默全白。
-    const char* version =
-        reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    es3_ = version != nullptr &&
-           std::strstr(version, "OpenGL ES 3") != nullptr;
-    std::fprintf(stderr, "[PeachFarm] GL_VERSION=%s es3=%d\n",
-                 version ? version : "(null)", es3_ ? 1 : 0);
-
-    std::string err;
-    if (es3_) {
-        mainProg_.id = buildProgram(kVertSrc, kFragSrc, "main(es3)", err);
-        depthProg_.id = buildProgram(kDepthVert, kDepthFrag, "depth(es3)", err);
-        skyProg_.id = buildProgram(kSkyVert, kSkyFrag, "sky(es3)", err);
-    }
-    if (!es3_ || mainProg_.id == 0 || skyProg_.id == 0) {
-        // 降级：GLSL ES 1.00（ES3 上下文同样接受）。阴影程序可缺
-        // （缺了只关阴影），主/天空程序必须有一个能用。
-        if (es3_) {
-            std::fprintf(stderr,
-                         "[PeachFarm] ES3 shaders failed (%s), "
-                         "falling back to GLSL ES 1.00\n", err.c_str());
-            if (mainProg_.id) { glDeleteProgram(mainProg_.id); mainProg_.id = 0; }
-            if (depthProg_.id) { glDeleteProgram(depthProg_.id); depthProg_.id = 0; }
-            if (skyProg_.id) { glDeleteProgram(skyProg_.id); skyProg_.id = 0; }
+        GLint range[2]={},bits=0;glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER,GL_HIGH_FLOAT,range,&bits);
+        bool high=es3||bits>=16;
+        view=program(viewV,viewF,high,error);
+        if(!view){view=program(viewV,basicF,high,error);if(!view)return;error="图形兼容模式：简化光照";}
+        depth=program(shadowV,shadowF,high,error);sky=program(skyV,skyF,high,error);
+        static constexpr float plane[]={-1,-1,0,3,-1,0,-1,3,0};
+        store(quad,GL_ARRAY_BUFFER,plane,sizeof(plane));glGenBuffers(1,&matrices);
+        glActiveTexture(GL_TEXTURE0);unsigned full=0xffffffffu;allocate(white,1,&full);
+        GLint maxtex=0,maxrb=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxtex);glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE,&maxrb);
+        resolution=std::min({es3?1280:768,maxtex,maxrb});
+        if(resolution>0&&depth){
+            allocate(shadowTex,resolution,nullptr);glGenFramebuffers(1,&shadow);glBindFramebuffer(GL_FRAMEBUFFER,shadow);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shadowTex,0);
+            glGenRenderbuffers(1,&depthRb);glBindRenderbuffer(GL_RENDERBUFFER,depthRb);
+            glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,resolution,resolution);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depthRb);
+            haveShadow=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
         }
-        std::string err2;
-        mainProg_.id = buildProgram(kVertSrcES2, kFragSrcES2, "main(es2)", err2);
-        depthProg_.id = buildProgram(kDepthVertES2, kDepthFragES2, "depth(es2)", err2);
-        skyProg_.id = buildProgram(kSkyVertES2, kSkyFragES2, "sky(es2)", err2);
-        if (mainProg_.id != 0 && skyProg_.id != 0) {
-            degraded_ = true;
-            lastError_ = es3_ ? ("ES3 shader failed, ES2 fallback in use: " + err)
-                              : "ES2 context, GLSL ES 1.00 path in use";
-        } else {
-            lastError_ = "shader build failed: " + (err2.empty() ? err : err2);
+        if(!haveShadow)logLine("阴影目标不可用，保留场景与接触阴影");
+        town.build();vao.resize(town.meshes.size());
+        for(size_t i=0;i<vao.size();i++){
+            auto& mesh=town.meshes[i];auto& gpu=vao[i];gpu.n=GLsizei(mesh.index.size());
+            store(gpu.vbo,GL_ARRAY_BUFFER,mesh.vertices.data(),mesh.vertices.size()*sizeof(Vertex));
+            store(gpu.ibo,GL_ELEMENT_ARRAY_BUFFER,mesh.index.data(),mesh.index.size()*sizeof(uint16_t));
+            std::vector<Vertex>().swap(mesh.vertices);std::vector<uint16_t>().swap(mesh.index);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER,0);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);glBindTexture(GL_TEXTURE_2D,white);
+    }
+    void uploadInstances(){
+        if(!drawInst)return;
+        poses.clear();for(size_t i=0;i<vao.size();++i){auto& batch=town.batches[i];
+            if(batch.size()<2)continue;
+            vao[i].base=poses.size()*sizeof(Pose);poses.insert(poses.end(),batch.begin(),batch.end());}
+        if(!poses.empty()){
+            glBindBuffer(GL_ARRAY_BUFFER,matrices);glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(poses.size()*sizeof(Pose)),poses.data(),GL_STREAM_DRAW);
         }
     }
-    auto loc = [](GLuint prog, const char* name) {
-        return prog ? glGetUniformLocation(prog, name) : -1;
-    };
-    mainProg_.uVP = loc(mainProg_.id, "uVP");
-    mainProg_.uLightVP = loc(mainProg_.id, "uLightVP");
-    mainProg_.uSunDir = loc(mainProg_.id, "uSunDir");
-    mainProg_.uSunColor = loc(mainProg_.id, "uSunColor");
-    mainProg_.uAmbient = loc(mainProg_.id, "uAmbient");
-    mainProg_.uFogColor = loc(mainProg_.id, "uFogColor");
-    mainProg_.uCamPos = loc(mainProg_.id, "uCamPos");
-    mainProg_.uEmissive = loc(mainProg_.id, "uEmissive");
-    mainProg_.uShadow = loc(mainProg_.id, "uShadow");
-    mainProg_.uShadowOn = loc(mainProg_.id, "uShadowOn");
-    depthProg_.uVP = loc(depthProg_.id, "uVP");
-    skyProg_.uTop = loc(skyProg_.id, "uTop");
-    skyProg_.uHorizon = loc(skyProg_.id, "uHorizon");
-
-    makeMeshVao(staticVao_, staticVbo_, es3_);
-    makeMeshVao(dynamicVao_, dynamicVbo_, es3_);
-    makeMeshVao(emissiveVao_, emissiveVbo_, es3_);
-    skyVao_ = 0;
-    if (es3_) glGenVertexArrays(1, &skyVao_);
-    glGenBuffers(1, &skyVbo_);
-    if (es3_) glBindVertexArray(skyVao_);
-    glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
-    const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
-    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    if (es3_) glBindVertexArray(0);
-
-    // 阴影贴图 FBO（深度纹理，PCF 手工采样）
-    glGenTextures(1, &shadowTex_);
-    glBindTexture(GL_TEXTURE_2D, shadowTex_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (es3_) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 1024, 1024, 0,
-                     GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    } else {
-        // ES2 深度纹理（OES_depth_texture）：16 位 + UNSIGNED_SHORT。
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, 1024, 1024, 0,
-                     GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
-    }
-    glGenFramebuffers(1, &shadowFbo_);
-    GLint viewFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &viewFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           shadowTex_, 0);
-    if (es3_) {
-        // GLES 3.0 没有桌面 GL 的 glDrawBuffer；用 glDrawBuffers(1, {GL_NONE})
-        // 声明颜色附件为空（仅深度阴影 FBO 的标准写法）。ES2 无此 API。
-        const GLenum noColor = GL_NONE;
-        glDrawBuffers(1, &noColor);
-        glReadBuffer(GL_NONE);
-    }
-    shadowReady_ = depthProg_.id != 0 &&
-        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    if (!shadowReady_) {
-        std::fprintf(stderr, "[PeachFarm] shadow FBO incomplete, shadows off\n");
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(viewFbo));
-    // 1x1 白纹理：阴影关时绑它，避免采样未完整深度纹理
-    // （ES2 未完整纹理采样返回黑，部分驱动还会报错）。
-    glGenTextures(1, &dummyTex_);
-    glBindTexture(GL_TEXTURE_2D, dummyTex_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    const unsigned char white[4] = {255, 255, 255, 255};
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, white);
-    staticCount_ = 0;  // 上下文重建：静态网格下帧重新上传
-    // ready_ 只表示主/天空程序可用；不可用时 drawFrame 仍清天空色
-    // 并保留 lastError_ 给宿主显示，绝不再静默白屏。
-    ready_ = mainProg_.id != 0 && skyProg_.id != 0;
-    GLenum glErr = glGetError();
-    if (glErr != GL_NO_ERROR && lastError_.empty()) {
-        char buf[96];
-        std::snprintf(buf, sizeof(buf), "glGetError 0x%x after surfaceCreated",
-                      static_cast<unsigned>(glErr));
-        lastError_ = buf;
-        std::fprintf(stderr, "[PeachFarm] %s\n", lastError_.c_str());
-    }
-    std::fprintf(stderr,
-                 "[PeachFarm] surfaceCreated ready=%d degraded=%d shadow=%d\n",
-                 ready_ ? 1 : 0, degraded_ ? 1 : 0, shadowReady_ ? 1 : 0);
-}
-
-void FarmRenderer::surfaceChanged(int width, int height) {
-    width_ = std::max(width, 1);
-    height_ = std::max(height, 1);
-}
-
-void FarmRenderer::adaptQuality(float dt, PfHud& hud) {
-    frameEmaMs_ = frameEmaMs_ * 0.95f + dt * 1000.0f * 0.05f;
-    qualityTimer_ += dt;
-    hud.qualityChanged = 0;
-    if (qualityTimer_ < 2.5f) return;
-    qualityTimer_ = 0;
-    const float scales[3] = {1.0f, 0.85f, 0.7f};
-    if (frameEmaMs_ > 24.0f && qualityTier_ < 2) {
-        qualityTier_++;
-        hud.qualityScale = scales[qualityTier_];
-        hud.qualityChanged = 1;
-    } else if (frameEmaMs_ < 13.0f && qualityTier_ > 0) {
-        qualityTier_--;
-        hud.qualityScale = scales[qualityTier_];
-        hud.qualityChanged = 1;
-    }
-}
-
-bool FarmRenderer::drawFrame(FarmGame& game, float dtRaw, float joyX, float joyY,
-                             float camYaw, float camPitch, bool firstPerson,
-                             PfHud& hud) {
-    float dt = clampf(dtRaw, 0.001f, 0.05f);
-    elapsed_ += dt;
-
-    // 摇杆（屏幕方向）-> 世界方向（按相机偏航）
-    float fwdX = std::sin(camYaw), fwdZ = -std::cos(camYaw);
-    float rightX = std::cos(camYaw), rightZ = std::sin(camYaw);
-    float moveX = rightX * joyX + fwdX * (-joyY);
-    float moveZ = rightZ * joyX + fwdZ * (-joyY);
-    bool enteredNear = game.update(dt, moveX, moveZ);
-
-    if (hud.qualityScale == 0) hud.qualityScale = 1.0f;
-    adaptQuality(dt, hud);
-
-    SunState sun = sunStateForHour(game.hour);
-
-    // 静态场景只构建一次（上下文重建后 staticBuilder 仍在，重新上传）
-    if (staticBuilder_.data.empty()) buildStaticScene(staticBuilder_, game);
-    if (ready_ && staticCount_ == 0) {
-        uploadMesh(staticVao_, staticVbo_, staticBuilder_, false, es3_);
-        staticCount_ = staticBuilder_.vertexCount();
-    }
-    buildDynamicScene(dynamicBuilder_, emissiveBuilder_, game, sun, elapsed_,
-                      firstPerson, taColor_);
-
-    // 相机：斜45度 / 第一人称（横竖屏由宽高比自适应）
-    float cam[6];
-    if (firstPerson) {
-        float eyeY = game.playerSitting ? 1.25f : 1.62f;
-        float pitch = clampf(camPitch, -1.1f, 1.1f);
-        cam[0] = game.playerX; cam[1] = eyeY; cam[2] = game.playerZ;
-        cam[3] = game.playerX + std::sin(camYaw) * std::cos(pitch) * 6.0f;
-        cam[4] = eyeY + std::sin(pitch) * 6.0f;
-        cam[5] = game.playerZ - std::cos(camYaw) * std::cos(pitch) * 6.0f;
-    } else {
-        float dist = 25.0f, pitch = 0.785f;  // 斜45度
-        cam[0] = game.playerX - std::sin(camYaw) * std::cos(pitch) * dist;
-        cam[1] = std::sin(pitch) * dist + 1.2f;
-        cam[2] = game.playerZ + std::cos(camYaw) * std::cos(pitch) * dist;
-        cam[3] = game.playerX; cam[4] = 1.2f; cam[5] = game.playerZ;
-    }
-    float proj[16], view[16], vp[16], lightVp[16];
-    perspective(proj, firstPerson ? 68.0f : 46.0f,
-                static_cast<float>(width_) / height_, 0.1f, 220.0f);
-    lookAt(view, cam[0], cam[1], cam[2], cam[3], cam[4], cam[5]);
-    multiply(vp, proj, view);
-
-    // TA 头顶气泡投影（宿主原生气泡跟随此比例坐标）
-    hud.coins = game.coins;
-    hud.day = game.day;
-    hud.hour = game.hour;
-    hud.toastSeq = game.toastSeq;
-    hud.nearTa = game.nearTa ? 1 : 0;
-    hud.bubbleVisible = 0;
-    hud.bubbleX = 0.5f;
-    hud.bubbleY = 0.3f;
-    if (game.bubbleActive(nowMsSteady())) {
-        float head[4] = {game.taX, 2.25f, game.taZ, 1.0f};
-        float clip[4];
-        for (int row = 0; row < 4; row++)
-            clip[row] = vp[row] * head[0] + vp[4 + row] * head[1] +
-                        vp[8 + row] * head[2] + vp[12 + row] * head[3];
-        if (clip[3] > 0.1f) {
-            float bx = clip[0] / clip[3] * 0.5f + 0.5f;
-            float by = 0.5f - clip[1] / clip[3] * 0.5f;
-            hud.bubbleX = bx;
-            hud.bubbleY = by;
-            hud.bubbleVisible =
-                (bx >= -0.1f && bx <= 1.1f && by >= -0.1f && by <= 1.1f) ? 1 : 0;
+    void pass(int layer){
+        bool depthOnly=layer<0;
+        for(size_t i=0;i<vao.size();++i){auto& batch=town.batches[i];if(batch.empty())continue;
+            auto& m=town.meshes[i];if(depthOnly?!m.shadow:m.layer!=layer)continue;
+            const auto& g=vao[i];glBindBuffer(GL_ARRAY_BUFFER,g.vbo);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,g.ibo);
+            attach(0,3,GL_FLOAT,false,sizeof(Vertex),offsetof(Vertex,xyz));
+            if(!depthOnly){attach(1,4,GL_BYTE,true,sizeof(Vertex),offsetof(Vertex,normal));attach(2,4,GL_UNSIGNED_BYTE,true,sizeof(Vertex),offsetof(Vertex,color));attach(3,4,GL_UNSIGNED_BYTE,true,sizeof(Vertex),offsetof(Vertex,material));}
+            if(batch.size()>1&&drawInst){
+                glBindBuffer(GL_ARRAY_BUFFER,matrices);
+                for(int j=0;j<3;j++){attach(j+4,4,GL_FLOAT,false,sizeof(Pose),g.base+sizeof(float)*4*j);divisor(j+4,1);}
+                drawInst(GL_TRIANGLES,g.n,GL_UNSIGNED_SHORT,nullptr,GLsizei(batch.size()));
+                for(int j=4;j<7;j++){divisor(j,0);glDisableVertexAttribArray(j);}
+            }else for(auto& a:batch){
+                for(int j=0;j<3;j++)glVertexAttrib4fv(4+j,a.row[j]);
+                glDrawElements(GL_TRIANGLES,g.n,GL_UNSIGNED_SHORT,nullptr);
+            }
         }
     }
-
-    framesDrawn_++;
-    if (!ready_) {
-        // 程序全挂也每帧清天空色 + 留诊断，绝不留白屏（fix52 前
-        // 直接 return，连清屏都没有，宿主白底透出来就是整屏白）。
-        glViewport(0, 0, width_, height_);
-        glClearColor(sun.horizon[0], sun.horizon[1], sun.horizon[2], 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        return enteredNear;
-    }
-
-    uploadMesh(dynamicVao_, dynamicVbo_, dynamicBuilder_, true, es3_);
-    uploadMesh(emissiveVao_, emissiveVbo_, emissiveBuilder_, true, es3_);
-
-    // 阴影贴图
-    bool shadowOn = shadowReady_ && sun.elevation > 0.03f;
-    if (shadowOn) {
-        float lightProj[16], lightView[16];
-        ortho(lightProj, -34, 34, -34, 34, 1, 120);
-        lookAt(lightView, game.playerX + sun.dir[0] * 55, sun.dir[1] * 55,
-               game.playerZ + sun.dir[2] * 55, game.playerX, 0, game.playerZ);
-        multiply(lightVp, lightProj, lightView);
-        // GLKView 绑定的绘制目标并非 0，旋转或缩放还可能重建它。
-        GLint viewFbo = 0;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &viewFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
-        glViewport(0, 0, 1024, 1024);
-        glClear(GL_DEPTH_BUFFER_BIT);
-        glEnable(GL_DEPTH_TEST);
-        glUseProgram(depthProg_.id);
-        glUniformMatrix4fv(depthProg_.uVP, 1, GL_FALSE, lightVp);
-        bindMesh(staticVao_, staticVbo_, es3_, true, false);
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(staticCount_));
-        bindMesh(dynamicVao_, dynamicVbo_, es3_, true, false);
-        glDrawArrays(GL_TRIANGLES, 0,
-                     static_cast<GLsizei>(dynamicBuilder_.vertexCount()));
-        unbindMesh(es3_);
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(viewFbo));
-    } else {
-        std::memset(lightVp, 0, sizeof(lightVp));
-        lightVp[0] = lightVp[5] = lightVp[10] = lightVp[15] = 1.0f;
-    }
-
-    glViewport(0, 0, width_, height_);
-    glClearColor(sun.horizon[0], sun.horizon[1], sun.horizon[2], 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    // 天空渐变
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glUseProgram(skyProg_.id);
-    glUniform3fv(skyProg_.uTop, 1, sun.skyTop);
-    glUniform3fv(skyProg_.uHorizon, 1, sun.horizon);
-    bindMesh(skyVao_, skyVbo_, es3_, true, true);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    unbindMesh(es3_);
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    auto drawMesh = [&](GLuint vao, GLuint vbo, size_t count, float emissive,
-                        bool useShadow) {
-        if (count == 0) return;
-        glUseProgram(mainProg_.id);
-        glUniformMatrix4fv(mainProg_.uVP, 1, GL_FALSE, vp);
-        glUniformMatrix4fv(mainProg_.uLightVP, 1, GL_FALSE, lightVp);
-        glUniform3fv(mainProg_.uSunDir, 1, sun.dir);
-        glUniform3fv(mainProg_.uSunColor, 1, sun.color);
-        glUniform3fv(mainProg_.uAmbient, 1, sun.ambient);
-        glUniform3fv(mainProg_.uFogColor, 1, sun.horizon);
-        glUniform3f(mainProg_.uCamPos, cam[0], cam[1], cam[2]);
-        glUniform1f(mainProg_.uEmissive, emissive);
-        glUniform1f(mainProg_.uShadowOn, useShadow ? 1.0f : 0.0f);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, useShadow ? shadowTex_ : dummyTex_);
-        glUniform1i(mainProg_.uShadow, 0);
-        bindMesh(vao, vbo, es3_, false, false);
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
-    };
-    drawMesh(staticVao_, staticVbo_, staticCount_, 0.0f, shadowOn);
-    drawMesh(dynamicVao_, dynamicVbo_, dynamicBuilder_.vertexCount(), 0.0f,
-             shadowOn);
-    drawMesh(emissiveVao_, emissiveVbo_, emissiveBuilder_.vertexCount(), 1.0f,
-             false);
-    unbindMesh(es3_);
-    // 渲染自检：前几帧查 GL 错误与几何非空，异常记 lastError_
-    // 供宿主显示，不等用户截图报白屏。
-    if (framesDrawn_ <= 3) {
-        GLenum glErr = glGetError();
-        if (glErr != GL_NO_ERROR && lastError_.empty()) {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), "glGetError 0x%x on frame %d",
-                          static_cast<unsigned>(glErr), framesDrawn_);
-            lastError_ = buf;
-            std::fprintf(stderr, "[PeachFarm] %s\n", lastError_.c_str());
+    void render(FarmGame& game,int width,int height,float dt,std::string& error){
+        auto sun=sunStateForHour(game.hour);float night=sun.night;V dir{sun.dir[0],sun.dir[1],sun.dir[2]};
+        town.frame(game,shot,dt,quality);uploadInstances();
+        glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);glDepthFunc(GL_LEQUAL);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        for(int i=0;i<7;i++)glDisableVertexAttribArray(i);
+        glEnable(GL_DEPTH_TEST);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,white);
+        cooldown-=dt;
+        bool use=haveShadow&&quality<3;
+        if(use&&(cooldown<=0||shot.room!=shadowRoom)){
+            Surface preserve;shadowRoom=shot.room;
+            cooldown=quality==0?.22f:quality==1?.35f:.55f;
+            V center=shot.pan>.4f?V{}:V{floorf(game.playerX),0,floorf(game.playerZ)};
+            light=Mat::lens(1,shot.pan>.4f?25.f:shot.fp?22.f:15.f,false)*Mat::look(center+dir*42,center);
+            glBindFramebuffer(GL_FRAMEBUFFER,shadow);glViewport(0,0,resolution,resolution);
+            glClearColor(1,1,1,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            glUseProgram(depth);set(depth,"vp",light);pass(-1);
         }
-        if (staticCount_ == 0 && lastError_.empty()) {
-            lastError_ = "static scene geometry is empty";
-            std::fprintf(stderr, "[PeachFarm] %s\n", lastError_.c_str());
-        }
+        glViewport(0,0,width,height);glClearColor(1,.84f,.85f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        if(sky){glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glUseProgram(sky);set(sky,"night",night);
+            glBindBuffer(GL_ARRAY_BUFFER,quad);attach(0,3,GL_FLOAT,false,12,0);glDrawArrays(GL_TRIANGLES,0,3);}
+        glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glUseProgram(view);
+        constexpr V styles[]={{-1,0,0},{.035f,.47f,.41f},{.38f,.2f,.65f},{.91f,.36f,.046f},{.056f,.18f,.46f}};
+        set(view,"clothing",styles[std::clamp(game.outfit,0,4)]);
+        set(view,"vp",shot.vp);set(view,"lightVP",light);set(view,"night",night);set(view,"sunDir",dir);
+        set(view,"clockT",shot.clock);set(view,"eye",shot.eye);set(view,"fogStart",shot.fp?9.f:45.f+shot.pan*28.f);
+        set(view,"indoor",shot.room<0?0.f:1.f);set(view,"texel",use?1.f/resolution:0.f);
+        glBindTexture(GL_TEXTURE_2D,use?shadowTex:white);glUniform1i(glGetUniformLocation(view,"lightMap"),0);
+        pass(0);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
+        pass(1);pass(2);pass(3);
+        for(int i=0;i<7;i++)glDisableVertexAttribArray(i);
+        glDisable(GL_BLEND);glDepthMask(GL_TRUE);glBindBuffer(GL_ARRAY_BUFFER,0);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
+        glUseProgram(0);glBindTexture(GL_TEXTURE_2D,0);
+        if(projected<3){GLenum e=glGetError();if(e!=GL_NO_ERROR&&error.empty()){
+            char b[112];std::snprintf(b,sizeof(b),"绘制状态异常 0x%x",unsigned(e));error=b;logLine(b);}}
+        ++projected;
     }
-    return enteredNear;
+    void camera(FarmGame& game,float dt,float aspect,int width,int height,float yaw,float pitch,bool fp){
+        float x=game.playerX,z=game.playerZ,y=footHeight(x,z);int room=roomIndex(x,z);
+        if(room<0&&z>=-4.35f&&z< -4.f)for(int i=0;i<4;i++){
+            constexpr float door[]={-4.25f,-12.75f,4.25f,12.75f};if(fabsf(x-door[i])<.86f)room=i;}
+        if(fp||room>=0||game.playerMoving||game.playerWork!=WorkKind::None||
+           fabsf(yaw-previousYaw)>.00001f||fabsf(pitch-previousPitch)>.00001f)game.vista=false;
+        previousPitch=pitch;previousYaw=yaw;
+        auto& s=shot;const bool fromEye=s.fp&&!fp;
+        if(s.fp!=fp||s.room!=room)cooldown=0;
+        s.yaw=yaw;s.clock+=dt;s.fp=fp;
+        if(!fp&&s.room>=0&&room<0)eyeY=-1;
+        s.room=room;
+        CameraInput a(yaw);
+        if(fp){
+            s.pan=0;s.pitch=std::clamp(pitch-.06f,-1.23f,1.23f);
+            float goal=mix(y+1.62f,game.playerSleeping?1.18f:1.32f,game.playerPoseBlend);
+            eyeY=eyeY<0?goal:mix(eyeY,goal,1-expf(-dt*16));
+            s.eye={x,eyeY+(game.playerMoving?.027f*fabsf(sinf(game.playerWalkPhase)):0),z};
+            V forward={a.forwardX*cosf(s.pitch),sinf(s.pitch),a.forwardZ*cosf(s.pitch)};
+            s.vp=Mat::lens(aspect,1,true)*Mat::look(s.eye,s.eye+forward);return;
+        }
+        eyeY=-1;
+        float gaze=game.vista?1.f:0.f;
+        s.pan=room>=0?0.f:mix(s.pan,gaze,1-expf(-dt*6.1f));if(fabsf(s.pan-gaze)<.002f)s.pan=gaze;
+        float close=room>=0?.855f:.62f;
+        float tilt=std::clamp(mix(close,.69f,s.pan)-pitch,.16f,1.45f);
+        s.pitch=-tilt;
+        V direction={-a.forwardX*cosf(tilt),sinf(tilt),-a.forwardZ*cosf(tilt)};
+        float padding=width>height?std::clamp(width*.18f,86.f,153.f):14.f;
+        // The HTML formula clamps padding in CSS points. Preserve the same framing at Retina resolutions.
+        if(width>height)padding=std::clamp(width*.18f/height*414.f,86.f,153.f)*height/414.f;
+        float full=std::max(14.85f,20.72f*height/std::max(1.f,width-2*padding));
+        s.half=room>=0?std::max(4.78f,3.93f/aspect):mix(std::max(4.2f,3.8f/aspect),full,s.pan);
+        V target{x+.71f*a.rightX,y+.62f,z+.71f*a.rightZ-.324f};
+        if(room>=0){constexpr float cx[]={-4.25f,-12.75f,4.25f,12.75f}, cz[]={-8.05f,-6.95f,-7.125f,-6.93f};
+            target={mix(cx[room],x,.18f),.94f,mix(cz[room],z,.22f)};}
+        float k=projected>0&&!fromEye?1-expf(-dt*(room<0?7.5f:12.f)):1.f;
+        focusX=mix(focusX,target.x,k);focusY=mix(focusY,target.y,k);focusZ=mix(focusZ,target.z,k);
+        target=mix({focusX,focusY,focusZ},{0,1.47f,0},s.pan);s.eye=target+direction*(38+s.pan*24);
+        s.vp=Mat::lens(aspect,s.half,false)*Mat::look(s.eye,target);
+    }
+};
+FarmRenderer::FarmRenderer()=default;
+FarmRenderer::~FarmRenderer()=default; // destruction may be off GL-thread; surface contexts are private to this farm
+void FarmRenderer::surfaceCreated(uint32_t){
+    state_=std::make_unique<State>();error_.clear();frames_=0;
+    for(int i=0;i<8&&glGetError()!=GL_NO_ERROR;i++){}
+    state_->init(error_);
 }
-
-}  // namespace peachfarm
-
+void FarmRenderer::surfaceChanged(int w,int h){if(w>0&&h>0){width_=w;height_=h;}}
+bool FarmRenderer::drawFrame(FarmGame& g,float delta,float jx,float jy,float yaw,float pitch,bool fp,PfHud& hud){
+    float dt=std::clamp(delta,.001f,.08f);
+    auto move=CameraInput(yaw).motion(jx,jy);bool near=g.update(dt,move.first,move.second);
+    hud.qualityScale=1;hud.qualityChanged=0;hud.bubbleVisible=0;hud.nearTa=g.nearTa;
+    if(!state_||!state_->view){glClearColor(.98f,.8f,.81f,1.f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return near;}
+    auto& s=*state_;s.ema=mix(s.ema,dt,.055f);
+    if((s.hold-=dt)<=0){int before=s.quality;
+        if(s.ema>.021f)s.quality=std::min(3,s.quality+1);
+        if(s.ema<.0178f)s.quality=std::max(0,s.quality-1);
+        if(s.quality!=before){s.hold=2;s.cooldown=0;}}
+    s.camera(g,dt,float(width_)/height_,width_,height_,yaw,pitch,fp);
+    s.render(g,width_,height_,dt,error_);++frames_;
+    if(g.bubbleActive(nowMsSteady())&&roomIndex(g.taX,g.taZ)==roomIndex(g.playerX,g.playerZ))
+        hud.bubbleVisible=s.shot.vp.project(s.town.head,hud.bubbleX,hud.bubbleY);
+    return near;
+}
+} // peachfarm
 extern "C" {
-
-void pf_gl_surface_created(PfGame* game, uint32_t taColorArgb) {
-    if (game) game->renderer.surfaceCreated(taColorArgb);
+void pf_gl_surface_created(PfGame* g,uint32_t c){if(g)g->renderer.surfaceCreated(c);}
+void pf_gl_surface_changed(PfGame* g,int w,int h){if(g)g->renderer.surfaceChanged(w,h);}
+int pf_gl_draw_frame(PfGame* g,float dt,float x,float y,float yaw,float pitch,int fp){
+    return g&&g->renderer.drawFrame(g->game,dt,x,y,yaw,pitch,fp!=0,g->hud);}
+int pf_gl_last_error(PfGame* g,char* out,int cap){
+    if(!g)return 0;
+    auto& s=g->renderer.lastError();if(out&&cap>int(s.size()))std::memcpy(out,s.c_str(),s.size()+1);return int(s.size());}
+int pf_gl_frames_drawn(PfGame* g){return g?g->renderer.framesDrawn():0;}
 }
-void pf_gl_surface_changed(PfGame* game, int width, int height) {
-    if (game) game->renderer.surfaceChanged(width, height);
-}
-int pf_gl_draw_frame(PfGame* game, float dt, float joyX, float joyY,
-                     float camYaw, float camPitch, int firstPerson) {
-    if (!game) return 0;
-    return game->renderer.drawFrame(game->game, dt, joyX, joyY, camYaw, camPitch,
-                                    firstPerson != 0, game->hud)
-               ? 1 : 0;
-}
-// 渲染诊断（fix53）：返回长度语义同 pf_save_json；空串=无异常。
-// 内容含降级说明（ES2 回退在用）或着色器/GL 错误原文。
-int pf_gl_last_error(PfGame* game, char* buf, int cap) {
-    if (!game || !buf || cap <= 0) return 0;
-    const std::string& text = game->renderer.lastError();
-    int needed = static_cast<int>(text.size());
-    if (needed >= cap) return needed;
-    std::memcpy(buf, text.c_str(), text.size() + 1);
-    return needed;
-}
-int pf_gl_frames_drawn(PfGame* game) {
-    return game ? game->renderer.framesDrawn() : 0;
-}
-
-}  // extern "C"

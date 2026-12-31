@@ -1,3 +1,8 @@
+## fix54（0.7.1 build124，基线 fix53 的 GLKView 画布恢复版）
+- 按《花田长街》V7 从建模参数生成原生共享场景，四栋房子、80 垄、8 种四期作物和 5 种动物；同伴实际到场执行任务。新增统一相机、碰撞、动画、短句过滤、v3 存档。详见根目录 AVENUE.md。
+- Swift 只接入现有模型、人设、语音和平台窗口/交互；右滑右转，上滑抬头，底栏避开两侧控件并跟随键盘。保留手动临时签名、屏幕时间权限和 4 个扩展。
+- 已做本机 C++ 编译、实际离屏绘制和逻辑回归；未跑 Xcode 整包和真机，未测真实帧率。先备份旧档和安装包、小范围安装验收。
+
 ## fix53 (0.7.0 build123，基线 fix52 0.6.9 build122，用户实测农场整屏白只有 HUD、不自动横屏)
 - 白屏根因（确切代码问题）：`PeachFarmGLView` 设了 `GLKView.enableSetNeedsDisplay=false` 却没有 GLKViewController 也没有 CADisplayLink 逐帧调 `display()`，注释误以为关掉即持续渲染——draw 回调根本不持续跑，首帧还可能在 `session.start()` 前被 guard 挡掉，连清屏都没发生，SwiftUI 白底透出=整屏白只有 HUD。修：Coordinator 持 CADisplayLink（ProMotion 120Hz、.common 模式）逐帧 `display()`，进后台暂停/回前台恢复，离屏 dismantle 注销；drawable 尺寸改用 `drawableWidth/Height` 实测值；底色给天空色，首帧前也不白。
 - 横屏根因：生成的 Info.plist 缺 `UISupportedInterfaceOrientations`（只有 project.yml 的 INFOPLIST_KEY，与显式 info 文件并存时不进 Info.plist）且无人请求旋转。修：Info.plist 与 project.yml info.properties 双写竖+左右横；新增 `OrientationLock`（默认竖屏）+ AppDelegate `supportedInterfaceOrientationsFor` 动态掩码；进农场 `requestGeometryUpdate(.iOS(interfaceOrientations:.landscape))`（iOS16+，呈现动画后 450ms 补一次、已退出不补）自动横屏全屏，旧系统 KVC+attemptRotation 兼容路径保留（部署目标 iOS18 实际走不到）；退出/消失恢复竖屏。状态栏隐藏 + Home 指示条隐藏，底部 tab 在 fullScreenCover 下天然被盖。
