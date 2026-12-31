@@ -1,65 +1,69 @@
-// 蜜桃农场程序化建模几何（平台无关，零外部模型文件）：
-// 盒/柱/锥/球/棱柱拼低多边形场景，输出交错顶点缓冲
-// pos3 + normal3 + color4（含 alpha），步长 10 float，与渲染层约定一致。
 #pragma once
-
-#include <cstdint>
-#include <vector>
-
 #include "farm_core.h"
+#include <array>
+#include <cmath>
+#include <algorithm>
 
-namespace peachfarm {
-
-struct Color { float r, g, b; };
-inline Color rgb(uint32_t hex) {
-    return {((hex >> 16) & 0xFF) / 255.0f, ((hex >> 8) & 0xFF) / 255.0f,
-            (hex & 0xFF) / 255.0f};
-}
-inline Color lerpColor(Color a, Color b, float t) {
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
-}
-
-// 列主序 4x4 矩阵（与 OpenGL/Android Matrix 一致）。
-struct Mat4 {
-    float m[16];
-    static Mat4 identity();
-    void translate(float x, float y, float z);
-    void rotateDeg(float deg, float ax, float ay, float az);
+namespace peachfarm { namespace avenue {
+constexpr float pi=3.14159265358979323846f, tau=2*pi;
+inline float sat(float x){return std::clamp(x,0.f,1.f);}
+inline float ease(float a,float b,float x){auto t=sat((x-a)/(b-a));return t*t*(3-2*t);}
+struct V {
+    float x=0,y=0,z=0;
+    V operator +(V a) const{return {x+a.x,y+a.y,z+a.z};}
+    V operator -(V a) const{return {x-a.x,y-a.y,z-a.z};}
+    V operator *(float f) const{return {x*f,y*f,z*f};}
+    float dot(V a) const{return x*a.x+y*a.y+z*a.z;}
+    V cross(V b) const{return {y*b.z-z*b.y,z*b.x-x*b.z,x*b.y-y*b.x};}
+    float length() const{return std::sqrt(dot(*this));}
+    V unit() const{float s=length();return s>1e-8f?(*this)*(1/s):V{0,1,0};}
 };
-
-class MeshBuilder {
-  public:
-    std::vector<float> data;  // 交错顶点，size()/10 = 顶点数
-    const Mat4* transform = nullptr;  // 可选姿态变换（角色/风车叶片）
-
-    void clear() { data.clear(); }
-    size_t vertexCount() const { return data.size() / 10; }
-    void vertex(float x, float y, float z, float nx, float ny, float nz,
-                Color c, float alpha = 1.0f);
-    void quad(float ax, float ay, float az, float bx, float by, float bz,
-              float cx, float cy, float cz, float dx, float dy, float dz,
-              float nx, float ny, float nz, Color c, float alpha = 1.0f);
-    // 轴对齐/绕 Y 旋转的盒子，中心 + 全尺寸。
-    void box(float cx, float cy, float cz, float sx, float sy, float sz,
-             Color c, float rotY = 0.0f, float alpha = 1.0f);
-    void ground(float cx, float y, float cz, float sx, float sz, Color c);
-    void cylinder(float cx, float cy, float cz, float radius, float height,
-                  Color c, int segments = 10, float radiusTop = -1.0f);
-    void cone(float cx, float cy, float cz, float radius, float height,
-              Color c, int segments = 10);
-    void sphere(float cx, float cy, float cz, float rx, float ry, float rz,
-                Color c, int segments = 10, int rings = 7);
-    // 三角棱柱屋顶：脊沿 Z 轴，底面 y=cy，脊高 height。
-    void roofZ(float cx, float cy, float cz, float width, float depth,
-               float height, Color c);
+inline V mix(V a,V b,float t){return a+(b-a)*t;}
+inline float mix(float a,float b,float t){return a+(b-a)*t;}
+// Column-major affine matrices. Stored as 12 floats; never reinterpret as mat4.
+struct M34 {
+    V a{1,0,0},b{0,1,0},c{0,0,1},p{};
+    V dir(V q) const{return a*q.x+b*q.y+c*q.z;}
+    V pt(V q) const{return p+dir(q);}
+    V normal(V n)const{return (b.cross(c)*n.x+c.cross(a)*n.y+a.cross(b)*n.z).unit();}
+    M34 operator*(const M34& m)const{return {dir(m.a),dir(m.b),dir(m.c),pt(m.p)};}
 };
-
-// 静态场景：花田长街/小屋（不透明）/谷仓/花房/菜畦/葡萄架/畜栏/家具四件。
-void buildStaticScene(MeshBuilder& b, const FarmGame& game);
-// 动态场景：屋顶开合、门窗、电视、路灯、太阳月亮星云、风车、作物、
-// 动物（鸡羊狗牛猫）、玩家与 TA。glow 为自发光层（夜灯/屏幕/星月）。
-void buildDynamicScene(MeshBuilder& b, MeshBuilder& glow, const FarmGame& game,
-                       const SunState& sun, float elapsed, bool firstPerson,
-                       Color taColor);
-
-}  // namespace peachfarm
+inline M34 at(float x,float y,float z){M34 a; a.p={x,y,z};return a;}
+inline M34 size3(float x,float y,float z){return {{x,0,0},{0,y,0},{0,0,z},{}};}
+inline M34 scale(float x){return size3(x,x,x);}
+inline M34 rx(float r){float s=std::sin(r),c=std::cos(r);return {{1,0,0},{0,c,s},{0,-s,c},{}};}
+inline M34 ry(float r){float s=std::sin(r),c=std::cos(r);return {{c,0,-s},{0,1,0},{s,0,c},{}};}
+inline M34 rz(float r){float s=std::sin(r),c=std::cos(r);return {{c,s,0},{-s,c,0},{0,0,1},{}};}
+struct Mat {
+    float m[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    Mat operator*(const Mat& b)const;
+    static Mat look(V eye,V center);
+    static Mat lens(float aspect,float half,bool fp);
+    float row(int i,V p)const{return m[i]*p.x+m[i+4]*p.y+m[i+8]*p.z+m[i+12];}
+    bool visible(V center,float radius)const;
+    bool project(V p,float& x,float& y)const;
+};
+struct Vertex {float xyz[3];int8_t normal[4]; uint8_t color[4],material[4];};
+struct Mesh {
+    std::vector<Vertex> vertices;std::vector<uint16_t> index;
+    V center{}; float radius=0;int layer=0;bool shadow=false;
+    void bound();
+};
+struct Pose {float row[3][4];};
+struct Part {std::vector<int> chunks;};
+struct Shot { Mat vp;V eye;bool fp=false;int room=-1;float pan=1,clock=0;float yaw=0,pitch=0;float half=15; };
+class Village {
+public:
+    std::vector<Mesh> meshes;
+    std::vector<std::vector<Pose>> batches;
+    V head;
+    void build();
+    void frame(FarmGame&,const Shot&,float dt,int quality);
+private:
+    std::vector<Part> parts;
+    std::array<float,4> doors{};
+    float wardrobe=0,heading[2]={.35f,-.22f},stride[2]={};
+    int ao=-1,pen=-1,blob=-1;
+    void add(int part,const M34& world,const Shot& shot);
+};
+} }

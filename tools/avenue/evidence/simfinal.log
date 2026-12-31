@@ -1,0 +1,22 @@
+world OK
+player OK
+t=0 TA -1.51,2.81 0 jobs=1 fed=0 coins=60
+t=10 TA 0.81,2.68 0 jobs=15 fed=0 coins=80
+t=20 TA -3.63929,2.04172 3 jobs=31 fed=24 coins=90
+t=30 TA -11.97,0.125294 0 jobs=63 fed=25 coins=96
+t=40 TA -11.686,12.0971 1 jobs=63 fed=25 coins=128
+t=50 TA 3.20519,19.2972 3 jobs=63 fed=29 coins=140
+t=60 TA 1.01682,14.8594 1 jobs=63 fed=31 coins=180
+t=70 TA -9.27567,-1.44281 0 jobs=63 fed=31 coins=192
+t=80 TA -1.58,-8.96 4 jobs=63 fed=31 coins=192
+t=90 TA -4.88645,-2.00587 1 jobs=63 fed=31 coins=192
+t=100 TA -7.69,2.68 0 jobs=63 fed=31 coins=229
+t=110 TA -9.18821,1.46735 0 jobs=63 fed=31 coins=255
+t=120 TA -10.9532,-1.61117 1 jobs=63 fed=31 coins=267
+t=130 TA -5.20361,5.25867 1 jobs=63 fed=31 coins=267
+t=140 TA -0.935761,16.8623 1 jobs=63 fed=31 coins=299
+t=150 TA 8.95516,19.6607 3 jobs=63 fed=31 coins=319
+t=160 TA -11.8662,2.13433 3 jobs=63 fed=31 coins=345
+t=170 TA -1.58,-8.96 4 jobs=63 fed=31 coins=351
+assistant OK
+bridge OK

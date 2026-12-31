@@ -1,0 +1,20 @@
+build farm_geometry
+build farm_render_gl
+t=170 TA -1.58,-8.96 4 jobs=63 fed=31 coins=351
+assistant OK
+bridge OK
+OpenGL ES 3.2 Mesa 24.2.8 llvmpipe (LLVM 19.1.4, 128 bits) 1344x621
+[Avenue] OpenGL ES 3.2 Mesa 24.2.8
+vista frame=1 diag=
+first frame=2 diag=
+near frame=3 diag=
+right frame=4 diag=
+entry frame=5 diag=
+interior frame=6 diag=
+night frame=7 diag=
+GLES regression OK
+OpenGL ES 2.0 Mesa 24.2.8 llvmpipe (LLVM 19.1.4, 128 bits) 672x311
+[Avenue] OpenGL ES 2.0 Mesa 24.2.8
+vista frame=1 diag=
+FINISHED
+0

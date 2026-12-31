@@ -25,8 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) float bubbleY;
 @property(nonatomic, readonly) BOOL bubbleVisible;
 @property(nonatomic, readonly) BOOL nearTa;
-/// C++ 帧率自适应分辨率倍率（1/0.85/0.7）；qualityChanged 时
-/// 宿主把 GLKView contentScaleFactor 改为 nativeScale×倍率。
+/// 兼容原 PfHud；fix54 固定全分辨率，仅调场景复杂度和宿主帧率。
 @property(nonatomic, readonly) float qualityScale;
 @property(nonatomic, readonly) BOOL qualityChanged;
 @property(nonatomic, readonly, copy) NSString *actionLabel; // 空串=无动作
@@ -41,12 +40,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithSeed:(uint64_t)seed taColorARGB:(uint32_t)taColorARGB;
 
 /// 存档：序列化/反序列化在 C++，宿主只负责按人设落盘/读出。
-/// json 为 nil 表示无存档；旧格式由宿主先迁移成核心 v2 再传入。
+/// json 为 nil 表示无存档；v2/v3 原样透传；只有旧 Swift 对象需适配。
 - (void)loadSaveJSON:(nullable NSString *)json;
 - (NSString *)saveJSON;
 - (NSString *)taStateJSON;
 @property(nonatomic, readonly) BOOL saveDirty;
 - (void)clearSaveDirty;
+
+/// 同一条口语短句用于 TTS 和气泡；不建立游戏实例。
++ (NSString *)shortSpeech:(NSString *)input NS_SWIFT_NAME(shortSpeech(_:));
 
 /// 玩家/AI 动作（AI 决策结果下发 C++ 状态机）。
 - (void)interact;
