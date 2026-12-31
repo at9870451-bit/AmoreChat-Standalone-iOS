@@ -23,8 +23,8 @@ targets:
         excludes:
           - "Resources/PeachFarm.html"
       - path: Shared
-    resources:
       - path: AmoreChat/Resources/PeachFarm.html
+        buildPhase: resources
     dependencies:
       - target: AmoreChatWidgets
         embed: true
