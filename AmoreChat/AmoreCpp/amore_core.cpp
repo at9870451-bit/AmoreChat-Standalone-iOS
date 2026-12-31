@@ -1832,7 +1832,9 @@ int amore_history_search(const uint8_t* json, size_t jsonLen,
 }
 
 // ---- ContextLibrary.recall + tokens 复刻 ----
-std::vector<U16> recallTokens(const U16& text) {
+// static：extern "C" 区块内的内部辅助函数，C 链接无法返回 C++ 类型
+// （Xcode clang 默认 -Werror=return-type-c-linkage）。
+static std::vector<U16> recallTokens(const U16& text) {
     U16 lowered = lowerFull(text);
     U16 cleaned;
     bool inSep = false;
