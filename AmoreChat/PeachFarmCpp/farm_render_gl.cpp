@@ -237,7 +237,10 @@ void FarmRenderer::surfaceCreated(uint32_t taColorArgb) {
     glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
                            shadowTex_, 0);
-    glDrawBuffer(GL_NONE);
+    // GLES 3.0 没有桌面 GL 的 glDrawBuffer；用 glDrawBuffers(1, {GL_NONE})
+    // 声明颜色附件为空（仅深度阴影 FBO 的标准写法）。
+    const GLenum noColor = GL_NONE;
+    glDrawBuffers(1, &noColor);
     glReadBuffer(GL_NONE);
     shadowReady_ =
         glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;

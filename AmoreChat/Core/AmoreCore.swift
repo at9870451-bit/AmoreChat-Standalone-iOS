@@ -53,8 +53,8 @@ enum AmoreCore {
         guard let ok = AmoreCoreBridge.utf8Validate(data, state: boxed),
               boxed.count == 3,
               let remaining = (boxed[0] as? NSNumber)?.intValue,
-              let lo = (boxed[1] as? NSNumber)?.unsignedCharValue,
-              let hi = (boxed[2] as? NSNumber)?.unsignedCharValue else { return nil }
+              let lo = (boxed[1] as? NSNumber)?.uint8Value,
+              let hi = (boxed[2] as? NSNumber)?.uint8Value else { return nil }
         state.remaining = remaining
         state.lo = lo
         state.hi = hi

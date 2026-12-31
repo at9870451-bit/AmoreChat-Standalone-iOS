@@ -1046,7 +1046,6 @@ private struct PeachFarmGLView: UIViewRepresentable {
         view.drawableDepthFormat = .format24
         view.drawableMultisample = .multisample4X   // MSAA 抗锯齿
         view.contentScaleFactor = UIScreen.main.nativeScale // 全分辨率
-        view.preferredFramesPerSecond = 120          // ProMotion 120Hz
         view.enableSetNeedsDisplay = false           // 持续渲染
         view.backgroundColor = .black
         context.coordinator.attach(view)
@@ -1093,9 +1092,8 @@ private struct PeachFarmGLView: UIViewRepresentable {
             if drawable != lastDrawableSize, drawable.width > 0,
                drawable.height > 0 {
                 lastDrawableSize = drawable
-                session.bridge.glSurfaceChanged(
-                    width: Int(drawable.width),
-                    height: Int(drawable.height))
+                session.bridge.glSurfaceChangedWidth(
+                    Int(drawable.width), height: Int(drawable.height))
             }
             let now = CACurrentMediaTime()
             let dt = lastDrawAt == 0 ? Float(1.0 / 60.0)
