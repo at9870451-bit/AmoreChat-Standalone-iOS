@@ -454,6 +454,8 @@ void FarmRenderer::surfaceCreated(uint32_t taColorArgb) {
                      GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
     }
     glGenFramebuffers(1, &shadowFbo_);
+    GLint viewFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &viewFbo);
     glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
                            shadowTex_, 0);
@@ -469,7 +471,7 @@ void FarmRenderer::surfaceCreated(uint32_t taColorArgb) {
     if (!shadowReady_) {
         std::fprintf(stderr, "[PeachFarm] shadow FBO incomplete, shadows off\n");
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(viewFbo));
     // 1x1 白纹理：阴影关时绑它，避免采样未完整深度纹理
     // （ES2 未完整纹理采样返回黑，部分驱动还会报错）。
     glGenTextures(1, &dummyTex_);
@@ -614,6 +616,9 @@ bool FarmRenderer::drawFrame(FarmGame& game, float dtRaw, float joyX, float joyY
         lookAt(lightView, game.playerX + sun.dir[0] * 55, sun.dir[1] * 55,
                game.playerZ + sun.dir[2] * 55, game.playerX, 0, game.playerZ);
         multiply(lightVp, lightProj, lightView);
+        // GLKView 绑定的绘制目标并非 0，旋转或缩放还可能重建它。
+        GLint viewFbo = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &viewFbo);
         glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
         glViewport(0, 0, 1024, 1024);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -626,7 +631,7 @@ bool FarmRenderer::drawFrame(FarmGame& game, float dtRaw, float joyX, float joyY
         glDrawArrays(GL_TRIANGLES, 0,
                      static_cast<GLsizei>(dynamicBuilder_.vertexCount()));
         unbindMesh(es3_);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(viewFbo));
     } else {
         std::memset(lightVp, 0, sizeof(lightVp));
         lightVp[0] = lightVp[5] = lightVp[10] = lightVp[15] = 1.0f;
