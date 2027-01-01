@@ -31,12 +31,13 @@ final class ThemeManager {
     private let bundledThemes: [Int64: String] = [-1: "christmas", -2: "spring", -3: "amore-pink", -4: "amore-yujie",
         -5: "amore-shaonian", -6: "amore-guofeng", -7: "amore-cyber", -8: "amore-senxi",
         -9: "amore-bazong", -10: "amore-xuezhang", -11: "amore-gongzi", -12: "amore-saibo",
-        -13: "amore-knight", -14: "amore-vampire", -15: "amore-doctor", -16: "amore-esports"]
+        -13: "amore-knight", -14: "amore-vampire", -15: "amore-doctor", -16: "amore-esports",
+        -17: "amore-deepseek"]
     /// 「蜜桃云朵 · 粉蓝梦境」是默认主题：首次启动、无已选主题、重置后都套用它；
     /// 用户自己切走的主题保存在 localState.applied，不会被默认逻辑覆盖。
-    static let defaultThemeID: Int64 = -3
-    static let defaultThemeCode = "amore-pink"
-    static let defaultThemeName = "蜜桃云朵 · 粉蓝梦境"
+    static let defaultThemeID: Int64 = -17
+    static let defaultThemeCode = "amore-deepseek"
+    static let defaultThemeName = "DeepSeek · 纯黑"
     @ObservationIgnored private var presetCache: [Int64: (ThemeConfig, ThemeJSONValue)] = [:]
     @ObservationIgnored private var personaConfigCache: (personaID: String, config: ThemeConfig)?
     private var revision: UInt64 = 0

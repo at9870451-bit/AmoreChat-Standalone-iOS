@@ -149,6 +149,8 @@ struct SettingsView: View {
                             AmoreSticker(name: "yujie_woman", width: 92, maxHeight: 104).equatable()
                             AmoreSticker(name: "yujie_pearl", width: 24).equatable().offset(x: -14, y: 4)
                         }
+                    } else if ThemeManager.shared.activeCategory == "amore-deepseek" {
+                        WhaleMark(size: 84)
                     } else if let hero = AmoreThemed.heroImage {
                         AmoreSticker(name: hero, width: 92, maxHeight: 104).equatable()
                     }

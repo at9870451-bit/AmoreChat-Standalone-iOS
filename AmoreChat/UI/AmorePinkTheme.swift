@@ -302,6 +302,7 @@ struct AmoreThemeMotif: View {
         case "amore-vampire": return "moon.stars.fill"
         case "amore-doctor": return "cross.case.fill"
         case "amore-esports": return "trophy.fill"
+        case "amore-deepseek": return "water.waves"
         default: return "sparkles"
         }
     }
@@ -659,6 +660,18 @@ enum AmoreThemePalettes {
             glowTop: amoreHex(0xCDEEE6), glowBottom: amoreHex(0xDCEEFF),
             dot: .white, sparkle: false),
         // 电竞 · 少年：紫蓝深色，强制深色。
+        // DeepSeek · 纯黑（默认）：纯黑背景、深灰卡片、白字、蓝强调，无贴纸主图。
+        "amore-deepseek": AmoreThemePalette(
+            category: "amore-deepseek", isDark: true,
+            text: amoreHex(0xFFFFFF), muted: amoreHex(0xA6A6A6), primary: amoreHex(0x4D6BFE),
+            accentText: amoreHex(0x8FA8FF), tint: amoreHex(0x4D6BFE),
+            sheetBackground: amoreHex(0x000000), fieldBackground: amoreHex(0x1F1F1F),
+            card: amoreHex(0x1A1A1A), dash: amoreHex(0x2E2E2E),
+            iconCycle: [amoreHex(0x2A2A2A), amoreHex(0x26315E), amoreHex(0x2A2A2A)],
+            heroImage: nil,
+            gradient: [amoreHex(0x000000), amoreHex(0x000000), amoreHex(0x000000), amoreHex(0x000000)],
+            glowTop: amoreHex(0x000000), glowBottom: amoreHex(0x000000),
+            dot: amoreHex(0x000000), sparkle: false),
         "amore-esports": AmoreThemePalette(
             category: "amore-esports", isDark: true,
             text: amoreHex(0xE9E6FF), muted: amoreHex(0xA39BD4), primary: amoreHex(0x6D28D9),

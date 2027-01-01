@@ -122,7 +122,9 @@ struct ThemeStudioView: View {
                         LinearGradient(colors: palette.gradient,
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     } else { ChatTheme.raised }
-                    if let hero = palette?.heroImage {
+                    if palette?.category == "amore-deepseek" {
+                        WhaleMark(size: 84)
+                    } else if let hero = palette?.heroImage {
                         Image(hero).resizable().scaledToFit().frame(height: 96)
                     } else {
                         Image(systemName: "paintpalette").font(.title2)

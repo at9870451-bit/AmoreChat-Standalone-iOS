@@ -190,7 +190,11 @@ struct TranscriptView: View {
     /// 空状态主图区：主图只出现在这里（中央）与设置横幅；小贴纸少量环绕、
     /// 全部收进固定容器并按视口缩放，不挡问候文字。
     @ViewBuilder private var emptyHero: some View {
-        if AmorePink.isActive {
+        if ThemeManager.shared.activeCategory == "amore-deepseek" {
+            WhaleMark(size: 150)
+                .frame(width: 320, height: 170)
+                .modifier(EmptyHeroScale(height: 170))
+        } else if AmorePink.isActive {
             ZStack {
                 AmoreSticker(name: "amore_girl_cloud", width: 220, maxHeight: 170).equatable()
                     .offset(y: 14)

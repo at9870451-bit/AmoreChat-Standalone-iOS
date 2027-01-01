@@ -139,6 +139,12 @@ struct AmoreVisualStyle {
                          borderWidth: 1, dash: [], doubleBorder: false, glow: false,
                          texture: .plusGrid, titleDesign: .default, titleTracking: 0.2,
                          leadingAccentBar: false)
+        case "amore-deepseek": // DeepSeek 纯黑：圆角实线细边、无纹理
+            return .init(cardShape: .rounded, bubbleShape: .rounded, iconShape: .capsule,
+                         tabShape: .capsule, cardRadius: 20, bubbleRadius: 20,
+                         borderWidth: 1, dash: [], doubleBorder: false, glow: false,
+                         texture: .dots, titleDesign: .default, titleTracking: 0,
+                         leadingAccentBar: false)
         case "amore-esports": // 电竞：紫蓝斜切发光
             return .init(cardShape: .slant, bubbleShape: .slant, iconShape: .slant,
                          tabShape: .slant, cardRadius: 12, bubbleRadius: 12,

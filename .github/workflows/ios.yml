@@ -25,14 +25,14 @@ jobs:
         run: bash scripts/native_selfcheck.sh
       - name: Package artifact
         run: |
-          cp build/AmoreChat-unsigned.ipa AmoreChat-Standalone-0.7.1-unsigned.ipa
-          unzip -tq AmoreChat-Standalone-0.7.1-unsigned.ipa
-          shasum -a 256 AmoreChat-Standalone-0.7.1-unsigned.ipa > SHA256.txt
+          cp build/AmoreChat-unsigned.ipa AmoreChat-Standalone-0.7.3-unsigned.ipa
+          unzip -tq AmoreChat-Standalone-0.7.3-unsigned.ipa
+          shasum -a 256 AmoreChat-Standalone-0.7.3-unsigned.ipa > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: standalone-ios-unsigned
           path: |
-            AmoreChat-Standalone-0.7.1-unsigned.ipa
+            AmoreChat-Standalone-0.7.3-unsigned.ipa
             SHA256.txt
           if-no-files-found: error
           retention-days: 30
