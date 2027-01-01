@@ -235,6 +235,7 @@ import UIKit
 
 /// 抽屉行 equatable：sessions 变化时未变行不重算 body，抽屉滑动/滚动只合成。
 private struct SidebarRowView: View, Equatable {
+    @Environment(\.colorScheme) private var colorScheme
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session == rhs.session && lhs.selected == rhs.selected
             && lhs.managing == rhs.managing && lhs.height == rhs.height
@@ -271,7 +272,7 @@ private struct SidebarRowView: View, Equatable {
                         .lineLimit(1)
                 }
                 .font(.system(size: itemFontSize))
-                .foregroundStyle(selected ? ChatTheme.accent : ChatTheme.text)
+                .foregroundStyle(selected ? (colorScheme == .dark ? Color.white : ChatTheme.accent) : ChatTheme.text)
                 .padding(.leading, 6)
                 .padding(.trailing, 6)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)

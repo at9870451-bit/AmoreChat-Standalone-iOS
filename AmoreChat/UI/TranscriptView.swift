@@ -431,10 +431,6 @@ private struct MessageRow: View, Equatable {
                             RichTextView(source: shownContent, isStreaming: message.status == .streaming,
                                          assistantBubble: assistantBubble, operit: operit, themeVersion: themeVersion)
                                 .equatable()
-                                .overlay(alignment: .topLeading) {
-                                    // 主题气泡挂件：贴在左上角外侧，不挡文字和按钮。
-                                    if AmoreThemed.isActive { AmoreThemeMotif(size: 16).offset(x: -10, y: -10) }
-                                }
                         }
                     }
                 } else if (message.status == .streaming || (voiceForm && message.voice == nil))

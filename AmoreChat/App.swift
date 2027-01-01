@@ -179,8 +179,15 @@ private struct ChatCardChrome<Content: View>: View {
         // 左缘落在 drawerWidth（约 82% 屏宽）：offset 补偿缩放的居中内缩。
         let offset = progress * (drawerWidth - size.width * 0.0175)
         content
+            // fix59：抽屉打开时右侧聊天卡自带不透明主题背景（粉波点/纯黑），
+            // 不靠下层透出；圆角描边+阴影让 18% 露出段完整成卡。
+            .background { ThemeCanvas() }
             .clipShape(RoundedRectangle(cornerRadius: 30 * progress, style: .continuous))
-            .shadow(color: .black.opacity(0.28 * progress), radius: 24, x: -8, y: 0)
+            .overlay {
+                RoundedRectangle(cornerRadius: 30 * progress, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22 * progress), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.45 * progress), radius: 24, x: -8, y: 0)
             .scaleEffect(scale)
             .offset(x: offset)
     }
@@ -985,6 +992,9 @@ struct RootView: View {
     }
     private func tabForeground(selected: Bool) -> Color {
         if selected { return AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
+        if ThemeManager.shared.activeCategory == "amore-deepseek" {
+            return Color(red: 0xC7 / 255, green: 0xD4 / 255, blue: 0xFF / 255)
+        }
         if AmoreThemed.isActive { return AmoreThemed.accentText }
         return ChatTheme.muted
     }

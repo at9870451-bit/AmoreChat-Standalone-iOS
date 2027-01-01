@@ -664,10 +664,10 @@ enum AmoreThemePalettes {
         "amore-deepseek": AmoreThemePalette(
             category: "amore-deepseek", isDark: true,
             text: amoreHex(0xFFFFFF), muted: amoreHex(0xA6A6A6), primary: amoreHex(0x4D6BFE),
-            accentText: amoreHex(0x8FA8FF), tint: amoreHex(0x4D6BFE),
+            accentText: amoreHex(0xB9C8FF), tint: amoreHex(0x4D6BFE),
             sheetBackground: amoreHex(0x000000), fieldBackground: amoreHex(0x1F1F1F),
             card: amoreHex(0x1A1A1A), dash: amoreHex(0x2E2E2E),
-            iconCycle: [amoreHex(0x2A2A2A), amoreHex(0x26315E), amoreHex(0x2A2A2A)],
+            iconCycle: [amoreHex(0x232946), amoreHex(0x2B3560), amoreHex(0x232946)],
             heroImage: nil,
             gradient: [amoreHex(0x000000), amoreHex(0x000000), amoreHex(0x000000), amoreHex(0x000000)],
             glowTop: amoreHex(0x000000), glowBottom: amoreHex(0x000000),

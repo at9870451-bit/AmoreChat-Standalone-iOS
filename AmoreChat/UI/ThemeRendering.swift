@@ -229,9 +229,9 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                           weight: Self.weight(bubble?.fontWeight),
                           design: visual?.titleDesign ?? .default))
             .foregroundStyle(color)
-            .padding(.leading, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_left" : "bubble_ai_content_padding_left", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
-            .padding(.trailing, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_right" : "bubble_ai_content_padding_right", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 0)))
-            .padding(.vertical, CGFloat(ThemeProtocol.clamped(bubble?.paddingY, 0...48, fallback: isUser ? 11 : 0)))
+            .padding(.leading, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_left" : "bubble_ai_content_padding_left", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 14)))
+            .padding(.trailing, operit.map { CGFloat($0.string("chat_style") == "bubble" ? $0.bounded(isUser ? "bubble_content_padding_right" : "bubble_ai_content_padding_right", 0...32) : 0) } ?? CGFloat(ThemeProtocol.clamped(bubble?.paddingX, 0...48, fallback: isUser ? 15 : 14)))
+            .padding(.vertical, CGFloat(ThemeProtocol.clamped(bubble?.paddingY, 0...48, fallback: isUser ? 11 : 10)))
             .background {
                 let alpha = ThemeProtocol.clamped(bubble?.alpha, 0...1, fallback: 1)
                 ZStack {
@@ -268,7 +268,7 @@ struct ThemedMessageBubbleStyle: ViewModifier {
                 // 气泡角小挂件：压在边框角上、向外偏 7pt，不挡气泡内文字。
                 if showsMotif && AmoreThemed.isActive && hasBubbleFill {
                     AmoreThemeMotif(size: 16)
-                        .offset(x: isUser ? 7 : -7, y: -7)
+                        .offset(x: isUser ? -4 : 4, y: -4)
                 }
             }
             // 无气泡底色时保留原行为（阴影来自内容本身）；有底色时形状层已带阴影。

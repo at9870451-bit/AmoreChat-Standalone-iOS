@@ -189,7 +189,15 @@ struct PhoneSpaceView: View {
     private var onPrimaryColor: Color { AmoreThemed.isActive ? AmoreThemed.onPrimary : .white }
     private var dashColor: Color { AmoreThemed.isActive ? AmoreThemed.dash : ChatTheme.line }
 
+    private var isDeepSeekTheme: Bool { ThemeManager.shared.activeCategory == "amore-deepseek" }
+
     private func iconTint(_ index: Int) -> Color {
+        // DeepSeek 纯黑：iconCycle 是图标底色（#232946），前景必须白/亮蓝，
+        // 否则深灰底深蓝图标看不清。
+        if isDeepSeekTheme {
+            let bright: [Color] = [.white, Color(red: 0xA8 / 255, green: 0xBC / 255, blue: 0xFF / 255)]
+            return bright[abs(index) % bright.count]
+        }
         let cycle = AmoreThemed.isActive ? AmoreThemed.iconCycle : [ChatTheme.accent]
         return cycle[abs(index) % cycle.count]
     }
@@ -681,7 +689,15 @@ struct PhoneSpaceView: View {
                         .font(.system(size: 27, weight: .medium))
                         .foregroundStyle(tint)
                         .frame(width: 62, height: 62)
-                        .amoreGlass(radius: 19, tint: tint, thin: true)
+                        .background(isDeepSeekTheme
+                                    ? Color(red: 0x23 / 255, green: 0x29 / 255, blue: 0x46 / 255)
+                                    : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .amoreGlass(radius: 19,
+                                    tint: isDeepSeekTheme
+                                        ? Color(red: 0x4D / 255, green: 0x6B / 255, blue: 0xFE / 255)
+                                        : tint,
+                                    thin: true)
                     if let badge {
                         Text("\(badge)")
                             .font(.system(size: 11, weight: .bold))

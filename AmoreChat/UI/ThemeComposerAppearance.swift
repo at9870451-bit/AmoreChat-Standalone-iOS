@@ -74,7 +74,7 @@ struct ThemeComposerAppearance {
         return value < 0 ? nil : value
     }
 
-    func layer(defaultBackground: Color, defaultBorder: Color) -> some View {
+    func layer(defaultBackground: Color, defaultBorder: Color, expanded: Bool = false) -> some View {
         let fill = paint(original?.bg ?? navigation?.bg, \.bg, fallback: defaultBackground)
         let border = paint(original?.borderColor ?? navigation?.borderColor, \.borderColor, fallback: defaultBorder)
         let shadow = paint(original?.shadowColor, \.shadowColor, fallback: .black.opacity(0.25))
@@ -84,8 +84,9 @@ struct ThemeComposerAppearance {
         let stroke = number(original?.borderWidth, \.borderWidth, 0...8, 0.7)
         // 阴影半径封顶 6：大模糊在输入/滚动时逐帧离屏合成，降级后视觉差很小。
         let depth = min(6, number(original?.shadow ?? navigation?.shadow, \.shadow, 0...64, 0))
-        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
-        let shape = Capsule(style: .continuous)
+        // 单行胶囊；展开附件/多行时改圆角矩形，避免高度变大后胶囊变大椭圆。
+        let shape = expanded ? AnyShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                             : AnyShape(Capsule(style: .continuous))
         return ZStack(alignment: .bottomTrailing) {
                 ZStack {
                     if blur > 0 { shape.fill(.ultraThinMaterial).opacity(1 - glass * 0.75) }
@@ -100,7 +101,7 @@ struct ThemeComposerAppearance {
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.clipShape(shape)
-        .overlay { shape.strokeBorder(border, lineWidth: CGFloat(stroke)) }
+        .overlay { shape.stroke(border, lineWidth: CGFloat(stroke)) }
         .shadow(color: shadow, radius: CGFloat(depth), y: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -160,14 +161,15 @@ struct ThemeComposerButtonStyle: ButtonStyle {
         let pressedAlpha = ThemeProtocol.clamped(token?.pressedAlpha, 0...1, fallback: scaleOnPress ? 0.70 : 0.85)
         let opacity = ThemeProtocol.clamped(variant?.alpha, 0...1,
             fallback: alpha * (!enabled ? fallbackOpacity : (configuration.isPressed ? pressedAlpha : 1)))
-        // 输入栏填充统一完整胶囊（与主题形状解耦），radius 仅保留给玻璃/测试语义。
-        let shape = Capsule(style: .continuous)
+        // 附件瓷砖用圆角矩形，小按钮保持胶囊，避免瓷砖变椭圆。
+        let shape = surfaceSized ? AnyShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                 : AnyShape(Capsule(style: .continuous))
         configuration.label
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: surfaceSized ? nil : visual, height: surfaceSized ? nil : visual)
             .background(fill, in: shape)
-            .overlay { shape.strokeBorder(border, lineWidth: width).allowsHitTesting(false) }
+            .overlay { shape.stroke(border, lineWidth: width).allowsHitTesting(false) }
             .opacity(opacity)
             .scaleEffect(configuration.isPressed && scaleOnPress && !reduceMotion ? 0.94 : 1)
             .frame(minWidth: hit, minHeight: hit)

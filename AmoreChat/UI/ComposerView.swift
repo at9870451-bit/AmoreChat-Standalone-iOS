@@ -196,20 +196,22 @@ struct ComposerView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("composer.attach.folder")
                 }
-                .padding(.horizontal, 4)
-                .padding(.top, 15)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .background {
             if presentation.waterGlass || presentation.liquidGlass {
                 OperitGlass(water: presentation.waterGlass, radius: 24)
-            } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder) }
+            } else { appearance.layer(defaultBackground: ComposerColors.baseCard, defaultBorder: ComposerColors.baseBorder, expanded: attachmentsOpen) }
         }
         .overlay {
             // 玻璃高光描边：上亮下淡的白边，输入栏带毛玻璃反光感。
-            Capsule(style: .continuous)
-                .strokeBorder(
+            (attachmentsOpen ? AnyShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                             : AnyShape(Capsule(style: .continuous)))
+                .stroke(
                     LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.18)],
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 0.9)
@@ -217,8 +219,9 @@ struct ComposerView: View {
             // 输入栏形状与主题解耦：任何主题都是完整胶囊，不斜切/切角溢出，
             // 图标与点击区始终在框内；主题特色只保留边框颜色/虚线/发光。
             if let visual = AmoreThemed.style, visual.borderWidth > 0 {
-                Capsule(style: .continuous)
-                    .strokeBorder(AmoreThemed.dash,
+                (attachmentsOpen ? AnyShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                 : AnyShape(Capsule(style: .continuous)))
+                    .stroke(AmoreThemed.dash,
                                   style: visual.strokeStyle(lineWidth: 1.5))
                     .shadow(color: visual.glow ? AmoreThemed.dash.opacity(0.5) : .clear,
                             radius: visual.glow ? 8 : 0)
@@ -227,8 +230,10 @@ struct ComposerView: View {
         }
         .overlay(alignment: .topTrailing) {
             // 像素小人趴在输入栏上沿（偏右、避开发送键正上方），连点三下戳一戳。
-            PixelPokeCompanion(controller: controller)
-                .offset(x: -58, y: -26)
+            if !attachmentsOpen {
+                PixelPokeCompanion(controller: controller)
+                    .offset(x: -58, y: -26)
+            }
         }
         .padding(.horizontal, presentation.horizontalInset)
         .padding(.bottom, presentation.bottomInset(appearance: appearance, safeArea: bottomSafeAreaInset))
@@ -501,7 +506,7 @@ struct ComposerView: View {
                         .font(.system(size: chipSize, weight: .regular)).foregroundStyle(ComposerColors.text)
                         .padding(.horizontal, 11).padding(.vertical, 8)
                         .background(ComposerColors.card, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(ChatTheme.line, lineWidth: 0.5).allowsHitTesting(false) }
+                        .overlay { RoundedRectangle(cornerRadius: 10).stroke(ChatTheme.line, lineWidth: 0.5).allowsHitTesting(false) }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -531,7 +536,7 @@ struct ComposerView: View {
             .accessibilityLabel("拍照添加附件")
             .accessibilityIdentifier("composer.attach.camera")
             .frame(maxWidth: .infinity)
-            .frame(height: 86)
+            .frame(height: 76)
 
             PhotosPicker(selection: $pickedPhoto, matching: .images) {
                 tileLabel("相册", symbol: "photo", kind: "image")
@@ -542,7 +547,7 @@ struct ComposerView: View {
             .accessibilityLabel("从相册选取照片")
             .accessibilityIdentifier("composer.attach.photos")
             .frame(maxWidth: .infinity)
-            .frame(height: 86)
+            .frame(height: 76)
 
             Button { showingFileImporter = true } label: {
                 tileLabel("文件", symbol: "paperclip", kind: "file")
@@ -553,7 +558,7 @@ struct ComposerView: View {
             .accessibilityLabel("从文件选取附件")
             .accessibilityIdentifier("composer.attach.file")
             .frame(maxWidth: .infinity)
-            .frame(height: 86)
+            .frame(height: 76)
         }
     }
 

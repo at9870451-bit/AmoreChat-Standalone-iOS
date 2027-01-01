@@ -69,7 +69,7 @@ struct UserMessageBubble: View, Equatable {
                 }
                 .overlay(alignment: .topTrailing) {
                     if showsThemeMotif && AmoreThemed.isActive {
-                        AmoreThemeMotif(size: 16).offset(x: 7, y: -7)
+                        AmoreThemeMotif(size: 16).offset(x: -4, y: -4)
                     }
                 }
                 .modifier(IntrinsicMessageBubbleLayout(maximumWidth: maximumWidth, natural: true))

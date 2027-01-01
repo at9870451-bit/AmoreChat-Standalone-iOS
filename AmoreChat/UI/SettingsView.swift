@@ -110,7 +110,7 @@ struct SettingsView: View {
                 Spacer()
                 if AmorePink.isActive { AmoreSticker(name: "amore_bow_pink", width: 36).equatable() }
                 else if AmoreYujie.isActive { AmoreSticker(name: "yujie_crown", width: 34).equatable() }
-                else if AmoreThemed.isActive { AmoreThemeMotif(size: 26) }
+                else if AmoreThemed.isActive && ThemeManager.shared.activeCategory != "amore-deepseek" { AmoreThemeMotif(size: 26) }
                 Text("设置").font(AmoreThemed.isActive ? .system(size: 28, weight: .bold)
                                                       : .headline.weight(.semibold))
                     .foregroundStyle(AmoreThemed.isActive ? AmoreThemed.text : ChatTheme.text)
@@ -139,7 +139,8 @@ struct SettingsView: View {
             }
             .overlay(alignment: .leading) { Color.clear.frame(width: 42, height: 42) }
             // 设置横幅：主图只出现在这里与聊天空状态，预留 104 高不压下方卡片。
-            if AmoreThemed.isActive {
+            // DeepSeek 纯黑主题去掉顶部 logo 横幅，标题干净居中、顶部不留大空白。
+            if AmoreThemed.isActive && ThemeManager.shared.activeCategory != "amore-deepseek" {
                 HStack(alignment: .bottom) {
                     Spacer(minLength: 0)
                     if AmorePink.isActive {
@@ -149,8 +150,6 @@ struct SettingsView: View {
                             AmoreSticker(name: "yujie_woman", width: 92, maxHeight: 104).equatable()
                             AmoreSticker(name: "yujie_pearl", width: 24).equatable().offset(x: -14, y: 4)
                         }
-                    } else if ThemeManager.shared.activeCategory == "amore-deepseek" {
-                        WhaleMark(size: 84)
                     } else if let hero = AmoreThemed.heroImage {
                         AmoreSticker(name: hero, width: 92, maxHeight: 104).equatable()
                     }
@@ -159,7 +158,7 @@ struct SettingsView: View {
                 .allowsHitTesting(false)
             }
         }
-        .padding(.top, 6)
+        .padding(.top, 2)
     }
 
     @ViewBuilder private var separator: some View {
